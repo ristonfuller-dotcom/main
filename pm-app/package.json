@@ -9,14 +9,17 @@
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:db": "bash scripts/test-db.sh"
+    "test:db": "bash scripts/test-db.sh",
+    "local": "next build && next start -H 127.0.0.1 -p 3000"
   },
   "dependencies": {
+    "@electric-sql/pglite": "^0.3.16",
     "@supabase/ssr": "0.12.7",
     "@supabase/supabase-js": "2.120.0",
     "next": "15.5.29",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "server-only": "^0.0.1"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3",

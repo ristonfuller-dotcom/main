@@ -12,9 +12,25 @@ export function supabaseEnv() {
   return { url, key };
 }
 
-/** Supabase client for server components, server actions and route handlers. */
-export async function createClient() {
-  const cookieStore = await cookies();
+export function isLocalMode(): boolean {
+  if (process.env.PM_LOCAL !== "1") return false;
+  if (process.env.VERCEL) throw new Error("Local mode (PM_LOCAL=1) must not run on a hosted server.");
+  return true;
+}
+
+/**
+ * Supabase client for server components, server actions and route handlers.
+ * In local mode this is a stand-in backed by a built-in Postgres (see lib/local).
+ */
+export async function createClient(): Promise<ReturnType<typeof supabaseClient>> {
+  if (isLocalMode()) {
+    const { createLocalClient } = await import("../local/client");
+    return (await createLocalClient()) as unknown as ReturnType<typeof supabaseClient>;
+  }
+  return supabaseClient(await cookies());
+}
+
+function supabaseClient(cookieStore: Awaited<ReturnType<typeof cookies>>) {
   const { url, key } = supabaseEnv();
   return createServerClient(url, key, {
     cookies: {

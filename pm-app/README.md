@@ -31,7 +31,21 @@ in one database function so the contract price, budget and lock can't get out of
 | Sub | (later module) | Nothing yet |
 | Waiting | Anyone else who signs in | Nothing until the owner gives a role |
 
-## Set up
+## Run it on your own computer (no accounts)
+
+Local mode keeps everything on your computer: a built-in database in the `.local-data` folder and sign-in
+without emails (type any email; the first one becomes the owner). Nothing to sign up for.
+
+**Windows:** install Node.js (the LTS version from nodejs.org), then double-click `Start Job Manager.bat`.
+The first run installs for a few minutes. Your browser opens at http://localhost:3000. Keep the black window
+open while you use it; close it to stop. To start over with an empty database, delete the `.local-data` folder.
+
+**Mac or Linux:** `echo PM_LOCAL=1 > .env.local && npm install && npm run local`.
+
+Local mode only listens on this computer, so clients can't reach it. For real client logins, set up Supabase
+and hosting below.
+
+## Set up for real use (Supabase)
 
 1. Create a free Supabase project. In the SQL editor run `supabase/migrations/*.sql`, then `supabase/seed.sql`
    (or use the Supabase CLI: `supabase db push`).

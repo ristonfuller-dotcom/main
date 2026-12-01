@@ -1,6 +1,6 @@
--- Test-only stand-in for the parts of Supabase the migration relies on, so the
--- schema, row-level security and signing can be tested against plain Postgres.
--- Never run this against a real Supabase project.
+-- Stand-in for the parts of Supabase the migration relies on, so the schema,
+-- row-level security and signing run on plain Postgres: used by the database
+-- tests and by local mode (PM_LOCAL=1). Never run this on a real Supabase project.
 
 create role anon nologin;
 create role authenticated nologin;
