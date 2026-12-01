@@ -1,0 +1,49 @@
+# Job Manager (construction project management)
+
+Our own web app for running construction jobs. This first part covers the
+**Projects** and **Estimates** modules from the plan:
+
+- **Projects and clients**: job record (status Lead → Bidding → Signed → Active → Punch list → Done / Lost,
+  fixed price or cost-plus, sales tax, dates), clients with extra contacts.
+- **Price list**: items with cost code, cost type, unit, your cost and markup. Cost codes and types are editable.
+- **Estimates**: build from the price list or custom lines, groups, optional items (client picks), allowances,
+  taxable lines, live cost / profit / margin, versions, branded proposal you can print or save as PDF.
+- **Client login and e-sign**: the client signs in with the email on their client record, sees prices only
+  (never your costs or markup), chooses options, types their name to sign or declines. You can also record an
+  in-person signature.
+- **Signing sets the contract and budget**: the signed total becomes the project's contract price, each included
+  line becomes a budget line, and the estimate locks. Later changes go through change orders (next module).
+
+## Stack
+
+Next.js 15 (App Router, TypeScript) · Supabase (Postgres, email sign-in links, row-level security) · deploys to Vercel.
+
+Security lives in the database (`supabase/migrations`): row-level security decides who sees what, and signing runs
+in one database function so the contract price, budget and lock can't get out of step.
+
+## Who can do what
+
+| Role | How they get it | Can |
+|---|---|---|
+| Owner | First person to sign in | Everything, plus company settings and team roles |
+| Crew | Owner sets it in Settings | Everything except settings |
+| Client | Signs in with the email on a client record | See their own projects and sent estimates, sign or decline |
+| Sub | (later module) | Nothing yet |
+| Waiting | Anyone else who signs in | Nothing until the owner gives a role |
+
+## Set up
+
+1. Create a free Supabase project. In the SQL editor run `supabase/migrations/*.sql`, then `supabase/seed.sql`
+   (or use the Supabase CLI: `supabase db push`).
+2. In Supabase → Authentication → URL configuration, set the Site URL to where the app runs and add
+   `<site>/auth/confirm` to the redirect URLs. For links that work on any device, change the Magic Link email
+   template's link to `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email`.
+3. `cp .env.example .env.local` and fill in the project URL and anon key.
+4. `npm install` then `npm run dev`. Sign in first with your own email so you become the owner.
+
+## Tests
+
+- `npm test` runs the money-math tests.
+- `npm run test:db` starts a throwaway local Postgres, applies the migration and seed, and checks logins, roles,
+  row-level security, signing, the budget and the lock (needs Postgres server binaries installed).
+- `npm run typecheck`, `npm run lint`, `npm run build`.

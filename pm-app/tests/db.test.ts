@@ -1,0 +1,297 @@
+// Database rules: logins and roles, row-level security, signing and the budget.
+// Runs against a throwaway Postgres prepared by scripts/test-db.sh, which sets
+// TEST_DATABASE_URL. Skipped when that is not set.
+import { Client } from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { estimateTotals } from "@/lib/estimate-math";
+
+const url = process.env.TEST_DATABASE_URL;
+const d = url ? describe : describe.skip;
+
+let db: Client;
+
+async function admin<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T[]> {
+  return (await db.query(sql, params)).rows as T[];
+}
+
+/** Run SQL as a signed-in app user, the way Supabase's API does. */
+async function as<T = Record<string, unknown>>(uid: string, sql: string, params: unknown[] = []): Promise<T[]> {
+  await db.query("begin");
+  try {
+    await db.query("set local role authenticated");
+    await db.query("select set_config('request.jwt.claim.sub', $1, true)", [uid]);
+    const res = await db.query(sql, params);
+    await db.query("commit");
+    return res.rows as T[];
+  } catch (e) {
+    await db.query("rollback");
+    throw e;
+  }
+}
+
+async function signUp(email: string): Promise<string> {
+  const [row] = await admin<{ id: string }>("insert into auth.users (email) values ($1) returning id", [email]);
+  return row.id;
+}
+
+d("database rules", () => {
+  let owner: string, crew: string, stranger: string, clientUser: string, otherClientUser: string;
+  let clientId: string, otherClientId: string, projectId: string, estimateId: string;
+  let optLineId: string;
+
+  beforeAll(async () => {
+    db = new Client({ connectionString: url });
+    await db.connect();
+  });
+  afterAll(async () => {
+    await db?.end();
+  });
+
+  it("makes the first login the owner and holds unknown people as pending", async () => {
+    owner = await signUp("owner@example.com");
+    crew = await signUp("crew@example.com");
+    stranger = await signUp("stranger@example.com");
+    const roles = await admin<{ email: string; role: string }>("select email, role from profiles order by created_at");
+    expect(roles.map((r) => r.role)).toEqual(["owner", "pending", "pending"]);
+
+    await as(owner, "update profiles set role = 'crew' where id = $1", [crew]);
+    const [c] = await admin<{ role: string }>("select role from profiles where id = $1", [crew]);
+    expect(c.role).toBe("crew");
+  });
+
+  it("blocks anyone but the owner from changing roles", async () => {
+    await expect(as(crew, "update profiles set role = 'owner' where id = $1", [crew])).rejects.toThrow(/owner/);
+    await expect(as(stranger, "update profiles set role = 'crew' where id = $1", [stranger])).rejects.toThrow(/owner/);
+    // People may still change their own name.
+    await as(stranger, "update profiles set full_name = 'Stan' where id = $1", [stranger]);
+  });
+
+  it("links a client login by email, whether the client record or the login comes first", async () => {
+    const [c1] = await as<{ id: string }>(
+      crew,
+      "insert into clients (name, email) values ('Jane Smith', 'Jane@Example.com') returning id",
+    );
+    clientId = c1.id;
+    clientUser = await signUp("jane@example.com");
+    const [p1] = await admin<{ role: string; client_id: string }>("select role, client_id from profiles where id = $1", [clientUser]);
+    expect(p1).toEqual({ role: "client", client_id: clientId });
+
+    otherClientUser = await signUp("bob@example.com");
+    const [c2] = await as<{ id: string }>(
+      crew,
+      "insert into clients (name, email) values ('Bob Jones', 'bob@example.com') returning id",
+    );
+    otherClientId = c2.id;
+    const [p2] = await admin<{ role: string; client_id: string }>("select role, client_id from profiles where id = $1", [otherClientUser]);
+    expect(p2).toEqual({ role: "client", client_id: otherClientId });
+  });
+
+  it("lets staff build a project and an estimate from the price list", async () => {
+    const [p] = await as<{ id: string }>(
+      crew,
+      "insert into projects (name, client_id, tax_rate) values ('Smith bath', $1, 0.05) returning id",
+      [clientId],
+    );
+    projectId = p.id;
+    await as(crew, "insert into projects (name, client_id) values ('Jones deck', $1)", [otherClientId]);
+
+    const [e] = await as<{ id: string; version: number }>(
+      crew,
+      "insert into estimates (project_id, title) values ($1, 'Bathroom remodel') returning id, version",
+      [projectId],
+    );
+    estimateId = e.id;
+    expect(e.version).toBe(1);
+    const [e2] = await as<{ version: number }>(crew, "insert into estimates (project_id) values ($1) returning version", [projectId]);
+    expect(e2.version).toBe(2);
+
+    await as(
+      crew,
+      `insert into estimate_lines (estimate_id, sort, catalog_item_id, cost_code_id, cost_type_id, name, quantity, unit, unit_cost, markup_pct, taxable)
+       select $1, row_number() over (order by name), id, cost_code_id, cost_type_id, name, 3, unit, unit_cost, markup_pct, true
+       from catalog_items where name in ('Drywall, 1/2 in, 4x8', 'Carpenter')`,
+      [estimateId],
+    );
+    const [opt] = await as<{ id: string }>(
+      crew,
+      `insert into estimate_lines (estimate_id, sort, name, quantity, unit, unit_cost, markup_pct, is_optional, is_selected)
+       values ($1, 10, 'Heated floor', 1, 'ea', 800, 25, true, false) returning id`,
+      [estimateId],
+    );
+    optLineId = opt.id;
+    await as(
+      crew,
+      `insert into estimate_lines (estimate_id, sort, name, quantity, unit, unit_cost, markup_pct, is_allowance)
+       values ($1, 11, 'Tile allowance', 60, 'sf', 8, 0, true)`,
+      [estimateId],
+    );
+  });
+
+  it("computes the same totals in SQL as in the app", async () => {
+    const lines = await as<Record<string, string | boolean>>(crew, "select * from estimate_lines where estimate_id = $1", [estimateId]);
+    const js = estimateTotals(
+      lines.map((l) => ({
+        quantity: Number(l.quantity),
+        unit_cost: Number(l.unit_cost),
+        markup_pct: Number(l.markup_pct),
+        taxable: l.taxable as boolean,
+        is_optional: l.is_optional as boolean,
+        is_selected: l.is_selected as boolean,
+      })),
+      0.05,
+    );
+    const [sql] = await as<Record<string, string>>(crew, "select * from estimate_totals($1)", [estimateId]);
+    expect(Number(sql.cost)).toBe(js.cost);
+    expect(Number(sql.subtotal)).toBe(js.subtotal);
+    expect(Number(sql.tax)).toBe(js.tax);
+    expect(Number(sql.total)).toBe(js.total);
+  });
+
+  it("keeps drafts, costs and the price list away from clients", async () => {
+    expect(await as(clientUser, "select id from estimates")).toHaveLength(0);
+    await expect(as(clientUser, "select get_client_estimate($1)", [estimateId])).rejects.toThrow(/not found/);
+    expect(await as(clientUser, "select id from estimate_lines")).toHaveLength(0);
+    expect(await as(clientUser, "select id from catalog_items")).toHaveLength(0);
+    expect(await as(clientUser, "select id from budget_lines")).toHaveLength(0);
+    expect(await as(clientUser, "select * from estimate_totals($1)", [estimateId])).toEqual([
+      { cost: "0.00", subtotal: "0.00", tax: "0.00", total: "0.00" },
+    ]);
+    const projects = await as<{ name: string }>(clientUser, "select name from projects");
+    expect(projects.map((p) => p.name)).toEqual(["Smith bath"]);
+    expect(await as(stranger, "select id from projects")).toHaveLength(0);
+    expect(await as(stranger, "select id from clients")).toHaveLength(0);
+  });
+
+  it("shows a sent estimate to its client with prices only, and marks it viewed", async () => {
+    await as(crew, "update estimates set status = 'sent', sent_at = now() where id = $1", [estimateId]);
+    const [{ get_client_estimate: est }] = await as<{ get_client_estimate: Record<string, unknown> }>(
+      clientUser,
+      "select get_client_estimate($1)",
+      [estimateId],
+    );
+    expect(est.status).toBe("viewed");
+    const json = JSON.stringify(est);
+    expect(json).not.toContain("unit_cost");
+    expect(json).not.toContain("markup");
+    expect((est.lines as unknown[]).length).toBe(4);
+    const [after] = await admin<{ status: string }>("select status from estimates where id = $1", [estimateId]);
+    expect(after.status).toBe("viewed");
+
+    await expect(as(otherClientUser, "select get_client_estimate($1)", [estimateId])).rejects.toThrow(/not found/);
+    await expect(as(stranger, "select get_client_estimate($1)", [estimateId])).rejects.toThrow(/not found/);
+  });
+
+  it("does not let other people sign", async () => {
+    await expect(
+      as(otherClientUser, "select sign_estimate($1, 'Bob', '{}', null, null)", [estimateId]),
+    ).rejects.toThrow(/not found/);
+    await expect(as(stranger, "select sign_estimate($1, 'Stan', '{}', null, null)", [estimateId])).rejects.toThrow(
+      /not found/,
+    );
+    await expect(as(clientUser, "select sign_estimate($1, '  ', '{}', null, null)", [estimateId])).rejects.toThrow(
+      /full name/,
+    );
+    // A client cannot just write the status either.
+    await as(clientUser, "update estimates set status = 'signed' where id = $1", [estimateId]);
+    const [still] = await admin<{ status: string }>("select status from estimates where id = $1", [estimateId]);
+    expect(still.status).toBe("viewed");
+  });
+
+  it("signing sets the contract price and budget, and locks the estimate", async () => {
+    const [{ sign_estimate: res }] = await as<{ sign_estimate: { total: number } }>(
+      clientUser,
+      "select sign_estimate($1, 'Jane Smith', $2::uuid[], '203.0.113.7', 'test-agent')",
+      [estimateId, [optLineId]],
+    );
+    const [totals] = await as<Record<string, string>>(crew, "select * from estimate_totals($1)", [estimateId]);
+    expect(Number(res.total)).toBe(Number(totals.total));
+
+    const [proj] = await admin<{ contract_price: string; status: string; signed_estimate_id: string }>(
+      "select contract_price, status, signed_estimate_id from projects where id = $1",
+      [projectId],
+    );
+    expect(Number(proj.contract_price)).toBe(Number(totals.total));
+    expect(proj.status).toBe("signed");
+    expect(proj.signed_estimate_id).toBe(estimateId);
+
+    const budget = await as<{ name: string; budgeted_cost: string; price: string; is_allowance: boolean }>(
+      crew,
+      "select name, budgeted_cost, price, is_allowance from budget_lines where project_id = $1 order by name",
+      [projectId],
+    );
+    expect(budget.map((b) => b.name)).toEqual(["Carpenter", "Drywall, 1/2 in, 4x8", "Heated floor", "Tile allowance"]);
+    const budgetPrice = budget.reduce((s, b) => s + Number(b.price), 0);
+    expect(Math.round(budgetPrice * 100) / 100).toBe(Number(totals.subtotal));
+    expect(budget.find((b) => b.name === "Tile allowance")?.is_allowance).toBe(true);
+
+    const [sig] = await admin<{ signer_name: string; ip: string; signer_email: string; signed_in_person: boolean }>(
+      "select signer_name, ip, signer_email, signed_in_person from estimate_signatures where estimate_id = $1",
+      [estimateId],
+    );
+    expect(sig).toEqual({ signer_name: "Jane Smith", ip: "203.0.113.7", signer_email: "jane@example.com", signed_in_person: false });
+
+    // Locked, even for staff.
+    await expect(as(crew, "update estimates set title = 'x' where id = $1", [estimateId])).rejects.toThrow(/locked/);
+    await expect(as(crew, "update estimate_lines set unit_cost = 1 where estimate_id = $1", [estimateId])).rejects.toThrow(/locked/);
+    await expect(
+      as(crew, "insert into estimate_lines (estimate_id, name) values ($1, 'sneaky')", [estimateId]),
+    ).rejects.toThrow(/locked/);
+    await expect(as(owner, "delete from estimates where id = $1", [estimateId])).rejects.toThrow(/locked/);
+    await expect(as(owner, "delete from projects where id = $1", [projectId])).rejects.toThrow(/locked/);
+    await expect(as(clientUser, "select sign_estimate($1, 'Jane', '{}', null, null)", [estimateId])).rejects.toThrow(
+      /Only a sent estimate/,
+    );
+  });
+
+  it("refuses a second signed estimate on the same job", async () => {
+    const [v2] = await as<{ id: string }>(crew, "select id from estimates where project_id = $1 and version = 2", [projectId]);
+    await as(crew, "insert into estimate_lines (estimate_id, name, unit_cost) values ($1, 'Extra', 10)", [v2.id]);
+    await as(crew, "update estimates set status = 'sent' where id = $1", [v2.id]);
+    await expect(as(clientUser, "select sign_estimate($1, 'Jane', '{}', null, null)", [v2.id])).rejects.toThrow(
+      /already has a signed estimate/,
+    );
+  });
+
+  it("lets staff record an in-person signature and a client decline", async () => {
+    const [p] = await as<{ id: string }>(crew, "select id from projects where name = 'Jones deck'");
+    const [e] = await as<{ id: string }>(crew, "insert into estimates (project_id, status) values ($1, 'sent') returning id", [p.id]);
+    await as(crew, "insert into estimate_lines (estimate_id, name, unit_cost, markup_pct) values ($1, 'Deck', 1000, 10)", [e.id]);
+    await as(owner, "select sign_estimate($1, 'Bob Jones', '{}', null, null)", [e.id]);
+    const [sig] = await admin<{ signed_in_person: boolean; total: string }>(
+      "select signed_in_person, total from estimate_signatures where estimate_id = $1",
+      [e.id],
+    );
+    expect(sig).toEqual({ signed_in_person: true, total: "1100.00" });
+
+    const [p3] = await as<{ id: string }>(crew, "insert into projects (name, client_id) values ('Jones shed', $1) returning id", [
+      otherClientId,
+    ]);
+    const [e3] = await as<{ id: string }>(crew, "insert into estimates (project_id, status) values ($1, 'sent') returning id", [p3.id]);
+    await as(otherClientUser, "select decline_estimate($1, 'Too much')", [e3.id]);
+    const [d3] = await admin<{ status: string; decline_reason: string }>(
+      "select status, decline_reason from estimates where id = $1",
+      [e3.id],
+    );
+    expect(d3).toEqual({ status: "declined", decline_reason: "Too much" });
+  });
+
+  it("only the owner edits company settings", async () => {
+    await as(crew, "update company_settings set name = 'Crew Co'");
+    expect((await admin<{ name: string }>("select name from company_settings"))[0].name).toBe("Your Company");
+    await as(owner, "update company_settings set name = 'Fuller Construction'");
+    expect((await admin<{ name: string }>("select name from company_settings"))[0].name).toBe("Fuller Construction");
+    expect((await as<{ name: string }>(clientUser, "select name from company_settings"))[0].name).toBe("Fuller Construction");
+  });
+
+  it("anonymous visitors get nothing", async () => {
+    await db.query("begin");
+    await db.query("set local role anon");
+    const rows = (await db.query("select id from projects")).rows;
+    await db.query("rollback");
+    expect(rows).toHaveLength(0);
+    await db.query("begin");
+    await db.query("set local role anon");
+    await expect(db.query("select get_client_estimate($1)", [estimateId])).rejects.toThrow(/permission denied/);
+    await db.query("rollback");
+  });
+});

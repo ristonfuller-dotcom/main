@@ -1,0 +1,82 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { requireStaff } from "@/lib/auth";
+import { bool, percentAsFraction, text } from "@/lib/form";
+import { PROJECT_STATUSES, type ProjectStatus } from "@/lib/format";
+import { createClient } from "@/lib/supabase/server";
+
+function projectFields(fd: FormData) {
+  const status = text(fd, "status") as ProjectStatus | null;
+  const contractType = text(fd, "contract_type");
+  return {
+    name: text(fd, "name") ?? "Untitled project",
+    client_id: text(fd, "client_id"),
+    address: text(fd, "address"),
+    status: status && PROJECT_STATUSES.includes(status) ? status : "lead",
+    contract_type: contractType === "cost_plus" ? "cost_plus" : "fixed_price",
+    tax_rate: percentAsFraction(fd, "tax_rate_pct"),
+    start_date: text(fd, "start_date"),
+    target_date: text(fd, "target_date"),
+    notes: text(fd, "notes"),
+  };
+}
+
+/** Creates a client inline when the "new client" name box was filled in. */
+async function resolveClient(fd: FormData, supabase: Awaited<ReturnType<typeof createClient>>) {
+  const newName = text(fd, "new_client_name");
+  if (!newName) return text(fd, "client_id");
+  const { data, error } = await supabase
+    .from("clients")
+    .insert({ name: newName, email: text(fd, "new_client_email")?.toLowerCase() ?? null, phone: text(fd, "new_client_phone") })
+    .select("id")
+    .single();
+  if (error) throw new Error(error.message);
+  return data.id as string;
+}
+
+export async function createProject(fd: FormData) {
+  await requireStaff();
+  const supabase = await createClient();
+  let id: string;
+  try {
+    const clientId = await resolveClient(fd, supabase);
+    const { data, error } = await supabase
+      .from("projects")
+      .insert({ ...projectFields(fd), client_id: clientId })
+      .select("id")
+      .single();
+    if (error) throw new Error(error.message);
+    id = data.id;
+  } catch (e) {
+    redirect("/projects/new?error=" + encodeURIComponent((e as Error).message));
+  }
+  revalidatePath("/projects");
+  redirect(`/projects/${id}`);
+}
+
+export async function updateProject(fd: FormData) {
+  await requireStaff();
+  const id = text(fd, "id");
+  if (!id) return;
+  const supabase = await createClient();
+  const { error } = await supabase.from("projects").update(projectFields(fd)).eq("id", id);
+  if (error) redirect(`/projects/${id}?error=${encodeURIComponent(error.message)}`);
+  revalidatePath(`/projects/${id}`);
+  revalidatePath("/projects");
+  redirect(`/projects/${id}?saved=1`);
+}
+
+export async function deleteProject(fd: FormData) {
+  await requireStaff();
+  const id = text(fd, "id");
+  if (!id || !bool(fd, "confirm")) {
+    redirect(`/projects/${id}?error=${encodeURIComponent("Tick the box to confirm the delete.")}`);
+  }
+  const supabase = await createClient();
+  const { error } = await supabase.from("projects").delete().eq("id", id);
+  if (error) redirect(`/projects/${id}?error=${encodeURIComponent(error.message)}`);
+  revalidatePath("/projects");
+  redirect("/projects");
+}

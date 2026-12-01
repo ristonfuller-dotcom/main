@@ -1,0 +1,42 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { headers } from "next/headers";
+import { redirect } from "next/navigation";
+import { requireClient } from "@/lib/auth";
+import { bool, text } from "@/lib/form";
+import { createClient } from "@/lib/supabase/server";
+
+export async function clientSign(fd: FormData) {
+  await requireClient();
+  const id = text(fd, "id");
+  if (!id) return;
+  const name = text(fd, "signer_name");
+  const back = (msg: string): never => redirect(`/portal/estimates/${id}?error=${encodeURIComponent(msg)}`);
+  if (!name) back("Type your full name to sign.");
+  if (!bool(fd, "agree")) back("Tick the box to agree to the proposal and terms.");
+
+  const h = await headers();
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("sign_estimate", {
+    p_estimate_id: id,
+    p_signer_name: name,
+    p_selected_optional: fd.getAll("opt").map(String),
+    p_ip: h.get("x-forwarded-for")?.split(",")[0]?.trim() ?? h.get("x-real-ip"),
+    p_user_agent: h.get("user-agent"),
+  });
+  if (error) back(error.message);
+  revalidatePath("/portal");
+  redirect(`/portal/estimates/${id}?signed=1`);
+}
+
+export async function clientDecline(fd: FormData) {
+  await requireClient();
+  const id = text(fd, "id");
+  if (!id) return;
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("decline_estimate", { p_estimate_id: id, p_reason: text(fd, "reason") });
+  if (error) redirect(`/portal/estimates/${id}?error=${encodeURIComponent(error.message)}`);
+  revalidatePath("/portal");
+  redirect(`/portal/estimates/${id}`);
+}

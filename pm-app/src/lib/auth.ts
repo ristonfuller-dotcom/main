@@ -1,0 +1,45 @@
+import { redirect } from "next/navigation";
+import { createClient } from "./supabase/server";
+import type { Profile } from "./types";
+
+/** The signed-in person's profile, or null when signed out. */
+export async function getProfile(): Promise<Profile | null> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return null;
+  const { data } = await supabase
+    .from("profiles")
+    .select("id, email, full_name, role, client_id")
+    .eq("id", user.id)
+    .single();
+  return (data as Profile | null) ?? null;
+}
+
+export function homeFor(profile: Profile | null): string {
+  if (!profile) return "/login";
+  if (profile.role === "owner" || profile.role === "crew") return "/projects";
+  if (profile.role === "client") return "/portal";
+  return "/pending";
+}
+
+export async function requireStaff(): Promise<Profile> {
+  const profile = await getProfile();
+  if (!profile) redirect("/login");
+  if (profile.role !== "owner" && profile.role !== "crew") redirect(homeFor(profile));
+  return profile;
+}
+
+export async function requireOwner(): Promise<Profile> {
+  const profile = await requireStaff();
+  if (profile.role !== "owner") redirect("/projects");
+  return profile;
+}
+
+export async function requireClient(): Promise<Profile> {
+  const profile = await getProfile();
+  if (!profile) redirect("/login");
+  if (profile.role !== "client") redirect(homeFor(profile));
+  return profile;
+}
