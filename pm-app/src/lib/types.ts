@@ -43,6 +43,12 @@ export type Project = {
   signed_estimate_id: string | null;
   notes: string | null;
   created_at: string;
+  square_feet: number | null;
+  units: number | null;
+  project_type: string | null;
+  lender: string | null;
+  use_for_pricing: boolean;
+  pricing_basis: "actual" | "budget";
 };
 
 export type CostCode = { id: string; code: string; name: string; sort: number };

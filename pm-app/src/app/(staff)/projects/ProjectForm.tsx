@@ -24,7 +24,7 @@ export function ProjectFields({
       <label>
         Client
         <select name="client_id" defaultValue={project?.client_id ?? defaultClientId ?? ""}>
-          <option value="">No client yet</option>
+          <option value="">No client (in-house job)</option>
           {clients.map((c) => (
             <option key={c.id} value={c.id}>
               {c.name}
@@ -86,6 +86,37 @@ export function ProjectFields({
       <label>
         Target finish
         <input name="target_date" type="date" defaultValue={project?.target_date ?? ""} />
+      </label>
+      <label>
+        Square feet (heated)
+        <input name="square_feet" type="number" step="1" min="0" defaultValue={project?.square_feet ?? ""} />
+      </label>
+      <label>
+        Units
+        <input name="units" type="number" step="1" min="0" defaultValue={project?.units ?? ""} />
+      </label>
+      <label>
+        Type of job
+        <input name="project_type" list="project-types" defaultValue={project?.project_type ?? ""} placeholder="4-plex, single family, shop…" />
+        <datalist id="project-types">
+          {["Single family", "Duplex", "4-plex", "Multifamily", "Industrial building", "Commercial building", "Site work", "Remodel", "Addition", "Garage / shop"].map((t) => (
+            <option key={t} value={t} />
+          ))}
+        </datalist>
+      </label>
+      <label>
+        Lender (for draws)
+        <input name="lender" defaultValue={project?.lender ?? ""} placeholder="Northrim Bank" />
+      </label>
+      <label className="check" style={{ alignSelf: "end" }}>
+        <input type="checkbox" name="use_for_pricing" defaultChecked={project?.use_for_pricing ?? false} /> Use this job in the bid helper
+      </label>
+      <label>
+        Bid helper uses
+        <select name="pricing_basis" defaultValue={project?.pricing_basis ?? "actual"}>
+          <option value="actual">Actual costs (finished job)</option>
+          <option value="budget">Budget (job still running)</option>
+        </select>
       </label>
       <label className="wide">
         Notes

@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireStaff } from "@/lib/auth";
-import { bool, percentAsFraction, text } from "@/lib/form";
+import { bool, num, percentAsFraction, text } from "@/lib/form";
 import { PROJECT_STATUSES, type ProjectStatus } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
 
@@ -20,6 +20,12 @@ function projectFields(fd: FormData) {
     start_date: text(fd, "start_date"),
     target_date: text(fd, "target_date"),
     notes: text(fd, "notes"),
+    square_feet: num(fd, "square_feet") > 0 ? num(fd, "square_feet") : null,
+    units: num(fd, "units") > 0 ? Math.round(num(fd, "units")) : null,
+    project_type: text(fd, "project_type"),
+    lender: text(fd, "lender"),
+    use_for_pricing: bool(fd, "use_for_pricing"),
+    pricing_basis: text(fd, "pricing_basis") === "budget" ? "budget" : "actual",
   };
 }
 

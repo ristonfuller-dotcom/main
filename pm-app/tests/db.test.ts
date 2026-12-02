@@ -283,6 +283,51 @@ d("database rules", () => {
     expect((await as<{ name: string }>(clientUser, "select name from company_settings"))[0].name).toBe("Fuller Construction");
   });
 
+  it("keeps budgets, costs and draws to staff", async () => {
+    const [p] = await as<{ id: string }>(crew, "insert into projects (name, square_feet) values ('In-house fourplex', 4000) returning id");
+    const [line] = await as<{ id: string }>(
+      crew,
+      "insert into budget_lines (project_id, name, category, budgeted_cost, price, source) values ($1, 'Framing', 'Framing', 50000, 50000, 'manual') returning id",
+      [p.id],
+    );
+    await as(crew, "insert into cost_entries (project_id, budget_line_id, amount, vendor) values ($1, $2, 1200, 'Spenard Builders')", [p.id, line.id]);
+    expect(await as(clientUser, "select id from cost_entries")).toHaveLength(0);
+    expect(await as(stranger, "select id from draws")).toHaveLength(0);
+    await expect(as(clientUser, "insert into cost_entries (project_id, amount) values ($1, 5)", [p.id])).rejects.toThrow(/row-level security/);
+    expect(await as(crew, "select id from cost_entries where project_id = $1", [p.id])).toHaveLength(1);
+  });
+
+  it("numbers draws per job and freezes amounts once submitted", async () => {
+    const [p] = await as<{ id: string }>(crew, "insert into projects (name) values ('Draw job') returning id");
+    const [line] = await as<{ id: string }>(
+      crew,
+      "insert into budget_lines (project_id, name, budgeted_cost, price, source) values ($1, 'Site', 10000, 10000, 'manual') returning id",
+      [p.id],
+    );
+    const [d1] = await as<{ id: string; number: number }>(crew, "insert into draws (project_id) values ($1) returning id, number", [p.id]);
+    const [d2] = await as<{ number: number }>(crew, "insert into draws (project_id) values ($1) returning number", [p.id]);
+    expect([d1.number, d2.number]).toEqual([1, 2]);
+    await as(crew, "insert into draw_lines (draw_id, budget_line_id, amount) values ($1, $2, 2500)", [d1.id, line.id]);
+    await as(crew, "update draws set status = 'submitted' where id = $1", [d1.id]);
+    await expect(as(crew, "update draw_lines set amount = 3000 where draw_id = $1", [d1.id])).rejects.toThrow(/submitted/);
+    await as(crew, "update draws set status = 'draft' where id = $1", [d1.id]);
+    await as(crew, "update draw_lines set amount = 3000 where draw_id = $1", [d1.id]);
+    const [dl] = await admin<{ amount: string }>("select amount from draw_lines where draw_id = $1", [d1.id]);
+    expect(dl.amount).toBe("3000.00");
+  });
+
+  it("approves an in-house estimate as the budget with no client", async () => {
+    const [p] = await as<{ id: string }>(crew, "insert into projects (name) values ('Spec house') returning id");
+    const [e] = await as<{ id: string }>(crew, "insert into estimates (project_id) values ($1) returning id", [p.id]);
+    await as(crew, "insert into estimate_lines (estimate_id, name, unit_cost, markup_pct) values ($1, 'Foundation', 20000, 0)", [e.id]);
+    await expect(as(clientUser, "select approve_estimate_internal($1)", [e.id])).rejects.toThrow(/not found/);
+    await as(crew, "select approve_estimate_internal($1)", [e.id]);
+    const [proj] = await admin<{ contract_price: string }>("select contract_price from projects where id = $1", [p.id]);
+    expect(proj.contract_price).toBe("20000.00");
+    const lines = await admin("select name from budget_lines where project_id = $1", [p.id]);
+    expect(lines).toHaveLength(1);
+  });
+
   it("anonymous visitors get nothing", async () => {
     await db.query("begin");
     await db.query("set local role anon");

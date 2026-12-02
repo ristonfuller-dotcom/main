@@ -4,7 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { ESTIMATE_STATUS_LABEL, date, money } from "@/lib/format";
 import type { CatalogItem, CostCode, CostType, Estimate, EstimateLine, Project } from "@/lib/types";
 import { linePrice } from "@/lib/estimate-math";
-import { backToDraft, copyEstimate, declineForClient, deleteEstimate, sendEstimate, signInPerson } from "../actions";
+import { approveInHouse, backToDraft, copyEstimate, declineForClient, deleteEstimate, sendEstimate, signInPerson } from "../actions";
 import { EstimateEditor } from "./EstimateEditor";
 import { CopyLink } from "./CopyLink";
 
@@ -60,7 +60,18 @@ export default async function EstimatePage({
           <Link className="btn" href={`/estimates/${est.id}/proposal`}>
             Proposal preview
           </Link>
-          {editable ? (
+          {(editable || canSign) && !p.signed_estimate_id ? (
+            <form action={approveInHouse}>
+              <input type="hidden" name="id" value={est.id} />
+              <button
+                className={p.client_id ? "btn" : "btn primary"}
+                title="Lock this estimate and make it the job budget, without a client signature"
+              >
+                Approve as budget
+              </button>
+            </form>
+          ) : null}
+          {editable && p.client_id ? (
             <form action={sendEstimate}>
               <input type="hidden" name="id" value={est.id} />
               <button className="btn primary" title="Save your changes first">
@@ -90,7 +101,12 @@ export default async function EstimatePage({
           sign it.
         </p>
       ) : null}
-      {signed ? <p className="success">Signed. The contract price and budget are set on the project.</p> : null}
+      {signed ? (
+        <p className="success">
+          {p.client_id ? "Signed. The contract price and budget are set on the project." : "Approved. The budget is set on the project."}{" "}
+          <Link href={`/projects/${p.id}/budget`}>See the budget</Link>
+        </p>
+      ) : null}
       {est.status === "declined" ? (
         <p className="error">
           Declined {date(est.declined_at)}

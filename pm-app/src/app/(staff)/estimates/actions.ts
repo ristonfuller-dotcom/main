@@ -219,3 +219,13 @@ export async function declineForClient(fd: FormData) {
   const { error } = await supabase.rpc("decline_estimate", { p_estimate_id: id, p_reason: text(fd, "reason") });
   done(id, error?.message);
 }
+
+export async function approveInHouse(fd: FormData) {
+  await requireStaff();
+  const id = text(fd, "id");
+  if (!id) return;
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("approve_estimate_internal", { p_estimate_id: id });
+  revalidatePath("/projects");
+  done(id, error?.message, "?signed=1");
+}

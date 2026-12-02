@@ -1,19 +1,14 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import {
-  CONTRACT_TYPE_LABEL,
-  ESTIMATE_STATUS_LABEL,
-  PROJECT_STATUS_LABEL,
-  date,
-  money,
-  pct,
-} from "@/lib/format";
-import type { BudgetLine, Client, CostCode, CostType, Estimate, Project } from "@/lib/types";
+import { CONTRACT_TYPE_LABEL, ESTIMATE_STATUS_LABEL, PROJECT_STATUS_LABEL, date, money, pct } from "@/lib/format";
+import type { Client, Estimate, Project } from "@/lib/types";
+import { loadBudget } from "@/lib/budget";
 import { round2 } from "@/lib/estimate-math";
 import { deleteProject, updateProject } from "../actions";
 import { createEstimate } from "../../estimates/actions";
 import { ProjectFields } from "../ProjectForm";
+import { ProjectTabs } from "./ProjectTabs";
 
 export default async function ProjectPage({
   params,
@@ -30,17 +25,13 @@ export default async function ProjectPage({
   if (!project) notFound();
   const p = project as Project;
 
-  const [{ data: client }, { data: clients }, { data: estimates }, { data: budget }, { data: codes }, { data: types }] =
-    await Promise.all([
-      p.client_id
-        ? supabase.from("clients").select("*").eq("id", p.client_id).maybeSingle()
-        : Promise.resolve({ data: null }),
-      supabase.from("clients").select("id, name").order("name"),
-      supabase.from("estimates").select("*").eq("project_id", id).order("version", { ascending: false }),
-      supabase.from("budget_lines").select("*").eq("project_id", id).order("created_at"),
-      supabase.from("cost_codes").select("*"),
-      supabase.from("cost_types").select("*"),
-    ]);
+  const [{ data: client }, { data: clients }, { data: estimates }, budget, { data: draws }] = await Promise.all([
+    p.client_id ? supabase.from("clients").select("*").eq("id", p.client_id).maybeSingle() : Promise.resolve({ data: null }),
+    supabase.from("clients").select("id, name").order("name"),
+    supabase.from("estimates").select("*").eq("project_id", id).order("version", { ascending: false }),
+    loadBudget(supabase, id),
+    supabase.from("draws").select("status, funded_amount").eq("project_id", id),
+  ]);
 
   const ests = (estimates ?? []) as Estimate[];
   const totals = await Promise.all(
@@ -51,13 +42,10 @@ export default async function ProjectPage({
     }),
   );
   const totalById = new Map(totals);
-
-  const budgetLines = (budget ?? []) as BudgetLine[];
-  const codeById = new Map(((codes ?? []) as CostCode[]).map((c) => [c.id, c]));
-  const typeById = new Map(((types ?? []) as CostType[]).map((t) => [t.id, t]));
-  const budgetCost = round2(budgetLines.reduce((s, b) => s + Number(b.budgeted_cost), 0));
-  const budgetPrice = round2(budgetLines.reduce((s, b) => s + Number(b.price), 0));
   const c = client as Client | null;
+  const sf = Number(p.square_feet) || 0;
+  const funded = round2((draws ?? []).filter((d) => d.status === "funded").reduce((s, d) => s + Number(d.funded_amount ?? 0), 0));
+  const hasBudget = budget.rows.some((r) => r.id);
 
   return (
     <>
@@ -69,45 +57,75 @@ export default async function ProjectPage({
           <h1>{p.name}</h1>
           <div className="row small muted">
             <span className={`badge ${p.status}`}>{PROJECT_STATUS_LABEL[p.status]}</span>
-            <span>{CONTRACT_TYPE_LABEL[p.contract_type]}</span>
+            <span>{c ? CONTRACT_TYPE_LABEL[p.contract_type] : "In-house job"}</span>
+            {p.project_type ? <span>{p.project_type}</span> : null}
+            {sf ? <span>{sf.toLocaleString()} sq ft</span> : null}
+            {p.units ? <span>{p.units} units</span> : null}
             {p.address ? <span>{p.address}</span> : null}
           </div>
         </div>
         <form action={createEstimate}>
           <input type="hidden" name="project_id" value={p.id} />
-          <button className="btn primary" disabled={!!p.signed_estimate_id} title={p.signed_estimate_id ? "This job has a signed estimate. Changes go through change orders." : undefined}>
+          <button
+            className="btn primary"
+            disabled={!!p.signed_estimate_id}
+            title={p.signed_estimate_id ? "This job has a signed estimate. Changes go through change orders." : undefined}
+          >
             New estimate
           </button>
         </form>
       </div>
+      <ProjectTabs id={p.id} active="overview" />
       {saved ? <p className="success">Saved.</p> : null}
       {error ? <p className="error">{error}</p> : null}
 
       <div className="stats" style={{ marginBottom: "1rem" }}>
+        {c ? (
+          <div className="stat">
+            <div className="label">Contract price</div>
+            <div className="value">{money(p.contract_price)}</div>
+          </div>
+        ) : null}
         <div className="stat">
-          <div className="label">Contract price</div>
-          <div className="value">{money(p.contract_price)}</div>
+          <div className="label">Budget</div>
+          <div className="value">{hasBudget ? money(budget.totals.budget) : "—"}</div>
         </div>
         <div className="stat">
-          <div className="label">Budgeted cost</div>
-          <div className="value">{budgetLines.length ? money(budgetCost) : "—"}</div>
+          <div className="label">Spent</div>
+          <div className="value">{money(budget.totals.actual)}</div>
         </div>
         <div className="stat">
-          <div className="label">Budgeted profit</div>
-          <div className="value">{budgetLines.length ? money(round2(budgetPrice - budgetCost)) : "—"}</div>
+          <div className="label">Left in budget</div>
+          <div className="value">{hasBudget ? money(budget.totals.remaining) : "—"}</div>
+        </div>
+        <div className="stat">
+          <div className="label">Cost per sq ft</div>
+          <div className="value">{sf ? money(round2(budget.totals.actual / sf)) : "—"}</div>
+        </div>
+        <div className="stat">
+          <div className="label">Draws funded</div>
+          <div className="value">{money(funded)}</div>
         </div>
         <div className="stat">
           <div className="label">Client</div>
           <div className="value" style={{ fontSize: "1rem" }}>
-            {c ? <Link href={`/clients/${c.id}`}>{c.name}</Link> : "None yet"}
+            {c ? <Link href={`/clients/${c.id}`}>{c.name}</Link> : "In-house"}
           </div>
         </div>
       </div>
 
+      {!hasBudget ? (
+        <p className="notice">
+          No budget yet. Build an estimate and approve it ({c ? "the client signs it, or" : ""} use “Approve as budget”
+          for in-house jobs), type a budget in on <Link href={`/projects/${p.id}/budget`}>Budget and costs</Link>, or{" "}
+          <Link href="/import">import one from Yardi</Link>.
+        </p>
+      ) : null}
+
       <section className="card">
         <h2>Estimates</h2>
         {ests.length === 0 ? (
-          <p className="muted">No estimates yet. Start one with New estimate.</p>
+          <p className="muted">No estimates yet.</p>
         ) : (
           <div className="table-wrap">
             <table>
@@ -129,7 +147,7 @@ export default async function ProjectPage({
                       <Link href={`/estimates/${e.id}`}>{e.title}</Link>
                     </td>
                     <td>
-                      <span className={`badge ${e.status}`}>{ESTIMATE_STATUS_LABEL[e.status]}</span>
+                      <span className={`badge ${e.status}`}>{e.status === "signed" && !c ? "Approved" : ESTIMATE_STATUS_LABEL[e.status]}</span>
                     </td>
                     <td className="num">{money(totalById.get(e.id)?.cost)}</td>
                     <td className="num">{money(totalById.get(e.id)?.total)}</td>
@@ -137,54 +155,6 @@ export default async function ProjectPage({
                   </tr>
                 ))}
               </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-
-      <section className="card">
-        <h2>Budget</h2>
-        {budgetLines.length === 0 ? (
-          <p className="muted">The budget fills in when the client signs an estimate.</p>
-        ) : (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Cost code</th>
-                  <th>Type</th>
-                  <th>Item</th>
-                  <th className="num">Budgeted cost</th>
-                  <th className="num">Price</th>
-                  <th className="num hide-sm">Actual cost</th>
-                </tr>
-              </thead>
-              <tbody>
-                {budgetLines.map((b) => {
-                  const code = b.cost_code_id ? codeById.get(b.cost_code_id) : null;
-                  return (
-                    <tr key={b.id}>
-                      <td>{code ? `${code.code} ${code.name}` : <span className="muted">—</span>}</td>
-                      <td>{b.cost_type_id ? typeById.get(b.cost_type_id)?.name : "—"}</td>
-                      <td>
-                        {b.name}
-                        {b.is_allowance ? <span className="badge" style={{ marginLeft: 6 }}>Allowance</span> : null}
-                      </td>
-                      <td className="num">{money(b.budgeted_cost)}</td>
-                      <td className="num">{money(b.price)}</td>
-                      <td className="num muted hide-sm">Coming with job costing</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-              <tfoot>
-                <tr>
-                  <td colSpan={3}>Total (before tax)</td>
-                  <td className="num">{money(budgetCost)}</td>
-                  <td className="num">{money(budgetPrice)}</td>
-                  <td className="hide-sm" />
-                </tr>
-              </tfoot>
             </table>
           </div>
         )}
@@ -207,12 +177,12 @@ export default async function ProjectPage({
         <form action={deleteProject} className="row" style={{ marginTop: "0.75rem" }}>
           <input type="hidden" name="id" value={p.id} />
           <label className="check">
-            <input type="checkbox" name="confirm" /> Delete this project with its estimates and budget
+            <input type="checkbox" name="confirm" /> Delete this project with its estimates, budget, costs and draws
           </label>
           <button className="btn danger" disabled={!!p.signed_estimate_id}>
             Delete
           </button>
-          {p.signed_estimate_id ? <span className="small muted">Signed jobs can&apos;t be deleted.</span> : null}
+          {p.signed_estimate_id ? <span className="small muted">Jobs with a signed estimate can&apos;t be deleted.</span> : null}
         </form>
       </details>
     </>

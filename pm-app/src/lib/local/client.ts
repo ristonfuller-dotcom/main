@@ -157,8 +157,9 @@ class Query implements PromiseLike<Result> {
     );
     let sql = `insert into ${t} (${columns.map(ident).join(", ")}) values ${rows.join(", ")}`;
     if (this.op === "upsert") {
-      const updates = columns.filter((c) => c !== this.onConflict).map((c) => `${ident(c)} = excluded.${ident(c)}`);
-      sql += ` on conflict (${ident(this.onConflict)}) do update set ${updates.join(", ")}`;
+      const keys = this.onConflict.split(",").map((k) => k.trim());
+      const updates = columns.filter((c) => !keys.includes(c)).map((c) => `${ident(c)} = excluded.${ident(c)}`);
+      sql += ` on conflict (${keys.map(ident).join(", ")}) do update set ${updates.join(", ")}`;
     }
     return { sql: sql + ret(), params };
   }
