@@ -1,7 +1,10 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { date, todayLocal } from "@/lib/format";
 import { Gantt } from "@/components/Gantt";
+import { MiniCalendar } from "@/components/MiniCalendar";
+import { taskMarks } from "@/lib/calendar-marks";
 import { jobProgress } from "@/lib/schedule";
 import { ProjectHeader } from "@/components/ProjectHeader";
 import { delayTask, deleteTask, saveTask, setTaskStatus, shiftTasks } from "../../field-actions";
@@ -44,13 +47,27 @@ export default async function SchedulePage({ params, searchParams }: { params: P
 
   return (
     <>
-      <ProjectHeader id={id} name={project.name as string} title="Schedule" active="schedule" error={error} ok={ok} />
+      <ProjectHeader
+        id={id}
+        name={project.name as string}
+        title="Schedule"
+        active="schedule"
+        error={error}
+        ok={ok}
+        actions={tasks.length > 0 ? (
+          <div className="row no-print" style={{ gap: "0.5rem" }}>
+            <Link className="btn" href={`/projects/${id}/schedule/print`} target="_blank">Print / Save as PDF</Link>
+            <a className="btn" href={`/exports/schedule?project=${id}`}>Download Excel</a>
+          </div>
+        ) : undefined}
+      />
       {progress !== null && (
         <p className="small" style={{ margin: "0 0 0.5rem" }}>
           <strong>{progress}% complete</strong> <span className="muted">(each task&apos;s % done, weighted by how many days it runs)</span>
         </p>
       )}
       {late.length > 0 && <p className="error">{late.length} task{late.length > 1 ? "s are" : " is"} past the end date: {late.map((t) => t.name).join(", ")}.</p>}
+      <div className="sched-wrap">
       <section className="card">
         {tasks.length === 0 ? <p className="muted">No tasks yet. Add the first one below.</p> : (
           <Gantt tasks={tasks.map((t) => ({ ...t, who: t.sub_id ? subName.get(t.sub_id) : null }))} />
@@ -113,6 +130,8 @@ export default async function SchedulePage({ params, searchParams }: { params: P
           </div>
         )}
       </section>
+      <aside className="card sched-cal no-print"><MiniCalendar today={today} marks={taskMarks(tasks)} /></aside>
+      </div>
 
       <div className="grid-2">
         <form action={saveTask} className="card stack">
