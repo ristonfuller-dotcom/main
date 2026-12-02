@@ -223,3 +223,7 @@ details summary { cursor: pointer; font-weight: 600; }
 .photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 0.5rem; }
 .photo-grid img { width: 100%; height: 110px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); }
 .done-row td { color: var(--muted); text-decoration: line-through; }
+.checks { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.35rem; }
+.checks li.ok strong { color: var(--good); }
+.checks li.bad strong { color: var(--bad); }
+td.good { color: var(--good); }

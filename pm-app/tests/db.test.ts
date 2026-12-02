@@ -497,6 +497,43 @@ d("database rules", () => {
     });
   });
 
+  describe("bank reconciliation", () => {
+    it("keeps bank data owner-only, checks the math, and locks a reconciled month", async () => {
+      const [a] = await as<{ id: string }>(owner, "insert into bank_accounts (name, last4, opening_balance) values ('Checking', '4821', 1000) returning id");
+      expect(await as(crew, "select id from bank_accounts")).toHaveLength(0);
+      await expect(as(crew, "insert into bank_accounts (name) values ('x')")).rejects.toThrow();
+      const [s1] = await as<{ id: string }>(owner,
+        "insert into bank_statements (account_id, period_start, period_end, opening_balance, closing_balance, deposits_total, withdrawals_total) values ($1, '2026-10-01', '2026-10-31', 1000, 1400, 500, 100) returning id", [a.id]);
+      await as(owner, "insert into bank_lines (statement_id, line_date, description, amount) values ($1, '2026-10-05', 'DEPOSIT', 500), ($1, '2026-10-09', 'CHECK 1001', -99.99)", [s1.id]);
+      const [c1] = await as<{ lines_ok: boolean; difference: string; chain_ok: boolean }>(owner, "select * from bank_statement_checks($1)", [s1.id]);
+      expect(c1.lines_ok).toBe(false);
+      expect(Number(c1.difference)).toBe(-0.01);
+      expect(c1.chain_ok).toBe(true);
+      await expect(as(owner, "select reconcile_bank_statement($1, 'R')", [s1.id])).rejects.toThrow(/off by/);
+      await as(owner, "update bank_lines set amount = -100 where statement_id = $1 and amount < 0", [s1.id]);
+      await expect(as(owner, "select reconcile_bank_statement($1, 'R')", [s1.id])).rejects.toThrow(/need a match or a label/);
+      await as(owner, "update bank_lines set label = 'Other' where statement_id = $1", [s1.id]);
+      await expect(as(crew, "select reconcile_bank_statement($1, 'R')", [s1.id])).rejects.toThrow(/owner/);
+      await as(owner, "select reconcile_bank_statement($1, 'R')", [s1.id]);
+      await expect(as(owner, "update bank_lines set note = 'x' where statement_id = $1", [s1.id])).rejects.toThrow(/reconciled/);
+      await expect(as(owner, "delete from bank_statements where id = $1", [s1.id])).rejects.toThrow(/Reopen/);
+
+      // Next month must open where this one closed.
+      const [s2] = await as<{ id: string }>(owner,
+        "insert into bank_statements (account_id, period_start, period_end, opening_balance, closing_balance) values ($1, '2026-11-01', '2026-11-30', 1400.01, 1400.01) returning id", [a.id]);
+      await expect(as(owner, "select reconcile_bank_statement($1, 'R')", [s2.id])).rejects.toThrow(/last month/);
+    });
+
+    it("lets one record clear the bank only once", async () => {
+      const [a] = await as<{ id: string }>(owner, "insert into bank_accounts (name) values ('Second') returning id");
+      const [s] = await as<{ id: string }>(owner,
+        "insert into bank_statements (account_id, period_start, period_end, opening_balance, closing_balance) values ($1, '2026-11-01', '2026-11-30', 0, 0) returning id", [a.id]);
+      const [b] = await as<{ id: string }>(owner, "insert into bank_book_entries (entry_date, amount) values ('2026-11-02', -50) returning id");
+      await as(owner, "insert into bank_lines (statement_id, line_date, amount, match_kind, match_id) values ($1, '2026-11-03', -50, 'book_entry', $2)", [s.id, b.id]);
+      await expect(as(owner, "insert into bank_lines (statement_id, line_date, amount, match_kind, match_id) values ($1, '2026-11-04', -50, 'book_entry', $2)", [s.id, b.id])).rejects.toThrow(/duplicate|unique/);
+    });
+  });
+
   it("anonymous visitors get nothing", async () => {
     await db.query("begin");
     await db.query("set local role anon");
