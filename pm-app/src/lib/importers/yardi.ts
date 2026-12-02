@@ -175,8 +175,10 @@ export function isConstructionAccount(account: string): boolean {
 }
 
 // ---------------------------------------------------------------------------
-// Category guessing for ledger rows. A vendor the user has already sorted
-// wins; otherwise keywords in the vendor name and description.
+// Category guessing for ledger rows. Keywords in the vendor name and bill
+// description come first (a roofing bill from the framing sub is still
+// roofing); when they find nothing, the category the user picked for that
+// vendor is used.
 // ---------------------------------------------------------------------------
 
 const RULES: [RegExp, string][] = [
@@ -211,12 +213,14 @@ const RULES: [RegExp, string][] = [
   [/lumber|builders choice|builders supply|builders firstsource|lowes|home depot|spenard/, "Lumber & Materials"],
 ];
 
-export function guessCategory(vendor: string, description: string, known?: Map<string, string>): string | null {
-  const k = known?.get(vendor.trim().toLowerCase());
-  if (k) return k;
-  const text = `${vendor} ${description}`.toLowerCase();
-  for (const [re, cat] of RULES) if (re.test(text)) return cat;
+const byRules = (text: string): string | null => {
+  const t = text.toLowerCase();
+  for (const [re, cat] of RULES) if (re.test(t)) return cat;
   return null;
+};
+
+export function guessCategory(vendor: string, description: string, known?: Map<string, string>): string | null {
+  return byRules(`${vendor} ${description}`) ?? known?.get(vendor.trim().toLowerCase()) ?? null;
 }
 
 export const UNCATEGORIZED = "Uncategorized";

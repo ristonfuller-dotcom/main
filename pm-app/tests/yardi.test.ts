@@ -64,6 +64,7 @@ describe("Payee Ledger", () => {
     expect(guessCategory("Matanuska Electric Association", "")).toBe("Utilities");
     expect(guessCategory("ABC Plumbing", "")).toBe("Plumbing");
     expect(guessCategory("Joe", "misc", new Map([["joe", "Drywall"]]))).toBe("Drywall");
+    expect(guessCategory("Joe", "roof repair", new Map([["joe", "Drywall"]]))).toBe("Roofing");
     expect(guessCategory("Joe", "misc")).toBeNull();
   });
 });
