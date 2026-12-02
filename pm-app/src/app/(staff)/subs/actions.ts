@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { requireStaff } from "@/lib/auth";
 import { num, text } from "@/lib/form";
 import { createClient } from "@/lib/supabase/server";
+import { submitInvoiceFromForm } from "@/lib/sub-invoice";
 
 const go = (path: string, error?: string): never => {
   revalidatePath(path);
@@ -209,16 +210,42 @@ export async function markInvoicePaid(fd: FormData) {
   go(backTo(fd, "/subs"), error?.message);
 }
 
-/** Staff type in a paper invoice from a sub. */
+/** Staff drop in an invoice (and its PDF) that a sub emailed or mailed. */
 export async function enterInvoice(fd: FormData) {
   await requireStaff();
   const supabase = await createClient();
-  const { error } = await supabase.rpc("submit_sub_invoice", {
-    p_subcontract_id: text(fd, "subcontract_id"),
-    p_invoice_no: text(fd, "invoice_no") ?? "",
-    p_invoice_date: text(fd, "invoice_date"),
-    p_amount: num(fd, "amount"),
-    p_description: text(fd, "description") ?? "",
-  });
-  go(backTo(fd, "/subs"), error?.message);
+  const error = await submitInvoiceFromForm(supabase, fd);
+  go(backTo(fd, "/subs"), error ?? undefined);
+}
+
+/** Month-end: approve every ticked invoice in one click. */
+export async function approveInvoices(fd: FormData) {
+  await requireStaff();
+  const ids = fd.getAll("invoice_ids").map(String).filter(Boolean);
+  if (!ids.length) go(backTo(fd, "/subs"), "Tick the invoices to approve.");
+  const supabase = await createClient();
+  const failed: string[] = [];
+  for (const id of ids) {
+    const { error } = await supabase.rpc("approve_sub_invoice", { p_invoice_id: id });
+    if (error) failed.push(error.message);
+  }
+  const back = backTo(fd, "/subs");
+  if (failed.length) go(back, `${ids.length - failed.length} approved, ${failed.length} not: ${failed[0]}`);
+  revalidatePath(back);
+  redirect(`${back}${back.includes("?") ? "&" : "?"}approved=${ids.length}`);
+}
+
+/** Mark every ticked approved invoice as paid. */
+export async function payInvoices(fd: FormData) {
+  await requireStaff();
+  const ids = fd.getAll("invoice_ids").map(String).filter(Boolean);
+  const back = backTo(fd, "/subs");
+  if (!ids.length) go(back, "Tick the invoices you paid.");
+  const supabase = await createClient();
+  const { error } = await supabase
+    .from("sub_invoices")
+    .update({ status: "paid", paid_date: text(fd, "paid_date") ?? new Date().toISOString().slice(0, 10) })
+    .in("id", ids)
+    .eq("status", "approved");
+  go(back, error?.message);
 }

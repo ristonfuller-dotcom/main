@@ -42,10 +42,14 @@ async function migrate(db: PGlite) {
   }
 }
 
+export function localDataDir(): string {
+  return process.env.PM_LOCAL_DATA_DIR || path.join(process.cwd(), ".local-data");
+}
+
 export function getLocalDb(): Promise<PGlite> {
   if (!holder.__pmLocalDb!.db) {
     holder.__pmLocalDb!.db = (async () => {
-      const dataDir = process.env.PM_LOCAL_DATA_DIR || path.join(process.cwd(), ".local-data");
+      const dataDir = localDataDir();
       const db = new PGlite({ dataDir: dataDir === "memory" ? undefined : dataDir, extensions: { pgcrypto }, parsers });
       await migrate(db);
       return db;

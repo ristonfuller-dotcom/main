@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { requireSub } from "@/lib/auth";
 import { num, text } from "@/lib/form";
 import { createClient } from "@/lib/supabase/server";
+import { submitInvoiceFromForm } from "@/lib/sub-invoice";
 
 const go = (path: string, q: string): never => {
   revalidatePath(path);
@@ -24,15 +25,9 @@ export async function sendBid(fd: FormData) {
 
 export async function sendInvoice(fd: FormData) {
   await requireSub();
-  const contractId = text(fd, "subcontract_id")!;
-  const path = `/sub/contracts/${contractId}`;
+  const contractId = text(fd, "subcontract_id");
+  const back = text(fd, "back") === "home" ? "/sub" : `/sub/contracts/${contractId}`;
   const supabase = await createClient();
-  const { error } = await supabase.rpc("submit_sub_invoice", {
-    p_subcontract_id: contractId,
-    p_invoice_no: text(fd, "invoice_no") ?? "",
-    p_invoice_date: text(fd, "invoice_date"),
-    p_amount: num(fd, "amount"),
-    p_description: text(fd, "description") ?? "",
-  });
-  go(path, error ? `error=${encodeURIComponent(error.message)}` : "sent=1");
+  const error = await submitInvoiceFromForm(supabase, fd);
+  go(back, error ? `error=${encodeURIComponent(error)}` : "sent=1");
 }
