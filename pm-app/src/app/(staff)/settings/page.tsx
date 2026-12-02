@@ -1,3 +1,4 @@
+import { QuickBooksSection } from "./QuickBooksSection";
 import { createClient } from "@/lib/supabase/server";
 import { getProfile } from "@/lib/auth";
 import { ROLE_LABEL } from "@/lib/format";
@@ -9,9 +10,10 @@ export const metadata = { title: "Settings" };
 export default async function SettingsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ saved?: string; error?: string }>;
+  searchParams: Promise<Record<string, string | undefined>>;
 }) {
-  const { saved, error } = await searchParams;
+  const sp = await searchParams;
+  const { saved, error } = sp;
   const me = (await getProfile())!;
   const isOwner = me.role === "owner";
   const supabase = await createClient();
@@ -141,6 +143,7 @@ export default async function SettingsPage({
           </table>
         </div>
       </section>
+      <QuickBooksSection isOwner={isOwner} params={sp} />
     </>
   );
 }

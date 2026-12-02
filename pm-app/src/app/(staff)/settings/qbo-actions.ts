@@ -1,0 +1,58 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { requireOwner } from "@/lib/auth";
+import { text } from "@/lib/form";
+import { gatherBills, gatherInvoices, sendAllToQuickBooks } from "@/lib/qbo-sync";
+import { createClient } from "@/lib/supabase/server";
+
+const back = (q: string): never => {
+  revalidatePath("/settings");
+  redirect(`/settings?${q}#quickbooks`);
+};
+
+export async function saveQboSettings(fd: FormData) {
+  await requireOwner();
+  const supabase = await createClient();
+  const { error } = await supabase
+    .from("qbo_connection")
+    .update({ expense_account: text(fd, "expense_account") ?? "", income_item: text(fd, "income_item") ?? "" })
+    .eq("id", true);
+  back(error ? `qbo_error=${encodeURIComponent(error.message)}` : "qbo=saved");
+}
+
+export async function disconnectQbo() {
+  await requireOwner();
+  const supabase = await createClient();
+  await supabase.from("qbo_connection").delete().eq("id", true);
+  back("qbo=disconnected");
+}
+
+export async function sendToQuickBooks() {
+  await requireOwner();
+  const supabase = await createClient();
+  try {
+    const r = await sendAllToQuickBooks(supabase);
+    back(`qbo_sent=${r.bills},${r.invoices}${r.errors.length ? `&qbo_error=${encodeURIComponent(r.errors.slice(0, 3).join(" · "))}` : ""}`);
+  } catch (e) {
+    back(`qbo_error=${encodeURIComponent((e as Error).message)}`);
+  }
+}
+
+/** After importing the CSV into QuickBooks by hand: remember those as sent. */
+export async function markExportedAsSent() {
+  await requireOwner();
+  const supabase = await createClient();
+  const [bills, invoices] = await Promise.all([gatherBills(supabase, true), gatherInvoices(supabase, true)]);
+  const now = new Date().toISOString();
+  const rows = [
+    ...bills.map((b) => ({ entity: "sub_invoice", local_id: b.id, qbo_id: "csv", synced_at: now, error: null })),
+    ...invoices.map((i) => ({ entity: "client_invoice", local_id: i.id, qbo_id: "csv", synced_at: now, error: null })),
+  ];
+  if (rows.length) {
+    const { error } = await supabase.from("qbo_links").upsert(rows, { onConflict: "entity,local_id" });
+    if (error) back(`qbo_error=${encodeURIComponent(error.message)}`);
+  }
+  back(`qbo_marked=${rows.length}`);
+}

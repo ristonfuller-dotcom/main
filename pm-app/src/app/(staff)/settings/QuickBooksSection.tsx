@@ -1,0 +1,75 @@
+import { createClient } from "@/lib/supabase/server";
+import { qboConfig } from "@/lib/qbo";
+import { gatherBills, gatherInvoices } from "@/lib/qbo-sync";
+import { date } from "@/lib/format";
+import { disconnectQbo, markExportedAsSent, saveQboSettings, sendToQuickBooks } from "./qbo-actions";
+
+type Status = { connected: boolean; realm_id?: string; connected_at?: string; expense_account?: string; income_item?: string; refresh_expires_at?: string };
+
+export async function QuickBooksSection({ isOwner, params }: { isOwner: boolean; params: Record<string, string | undefined> }) {
+  const supabase = await createClient();
+  const { data } = await supabase.rpc("qbo_status");
+  const st = (data ?? { connected: false }) as Status;
+  const [bills, invoices] = await Promise.all([gatherBills(supabase, true), gatherInvoices(supabase, true)]);
+  const ready = !!qboConfig();
+  const sent = params.qbo_sent?.split(",");
+
+  return (
+    <section className="card stack" id="quickbooks">
+      <h2 style={{ margin: 0 }}>QuickBooks Online</h2>
+      {params.qbo === "connected" && <p className="success">QuickBooks is connected.</p>}
+      {params.qbo === "failed" && <p className="error">Connecting to QuickBooks didn&apos;t work{params.why ? `: ${params.why}` : ""}.</p>}
+      {sent && <p className="success">Sent {sent[0]} bill(s) and {sent[1]} invoice(s) to QuickBooks.</p>}
+      {params.qbo_marked && <p className="success">Marked {params.qbo_marked} item(s) as entered in QuickBooks.</p>}
+      {params.qbo_error && <p className="error">{params.qbo_error}</p>}
+
+      <p className="small" style={{ margin: 0 }}>
+        Waiting to go to QuickBooks: <strong>{bills.length}</strong> approved sub invoice(s) as bills, and{" "}
+        <strong>{invoices.length}</strong> client invoice(s).
+      </p>
+
+      {st.connected ? (
+        <>
+          <p className="small muted" style={{ margin: 0 }}>
+            Connected {date(st.connected_at)} (company {st.realm_id}).
+            {st.refresh_expires_at ? ` Reconnect before ${date(st.refresh_expires_at)}.` : ""}
+          </p>
+          {isOwner && (
+            <>
+              <form action={sendToQuickBooks}>
+                <button className="btn primary" disabled={!bills.length && !invoices.length}>Send to QuickBooks now</button>
+              </form>
+              <form action={saveQboSettings} className="row">
+                <label>Expense account for sub bills<input name="expense_account" defaultValue={st.expense_account} /></label>
+                <label>Product/service for client invoices<input name="income_item" defaultValue={st.income_item} /></label>
+                <button className="btn">Save</button>
+              </form>
+              <form action={disconnectQbo}><button className="btn danger small">Disconnect</button></form>
+            </>
+          )}
+        </>
+      ) : ready ? (
+        isOwner ? (
+          <div><a className="btn primary" href="/qbo/connect">Connect QuickBooks</a></div>
+        ) : (
+          <p className="small muted">The owner can connect QuickBooks here.</p>
+        )
+      ) : (
+        <p className="small muted" style={{ margin: 0 }}>
+          The direct link is built and turns on once there is an Intuit developer app (free) and the app runs online.
+          Until then, download the files below and use QuickBooks&apos; own import (Settings → Import data → Bills or Invoices).
+        </p>
+      )}
+
+      <div className="row">
+        <a className="btn" href="/exports/qbo-bills">Download bills for QuickBooks (CSV)</a>
+        <a className="btn" href="/exports/qbo-invoices">Download client invoices for QuickBooks (CSV)</a>
+        {isOwner && (bills.length > 0 || invoices.length > 0) && (
+          <form action={markExportedAsSent}>
+            <button className="btn small">I imported these, don&apos;t list them again</button>
+          </form>
+        )}
+      </div>
+    </section>
+  );
+}
