@@ -3,7 +3,7 @@ import { ProjectTabs } from "@/app/(staff)/projects/[id]/ProjectTabs";
 
 type Tab = Parameters<typeof ProjectTabs>[0]["active"];
 
-export function ProjectHeader({ id, name, title, active, error, actions }: { id: string; name: string; title: string; active: Tab; error?: string; actions?: React.ReactNode }) {
+export function ProjectHeader({ id, name, title, active, error, ok, actions }: { id: string; name: string; title: string; active: Tab; error?: string; ok?: string; actions?: React.ReactNode }) {
   return (
     <>
       <div className="crumbs no-print">
@@ -15,6 +15,7 @@ export function ProjectHeader({ id, name, title, active, error, actions }: { id:
       </div>
       <ProjectTabs id={id} active={active} />
       {error && <p className="error">{error}</p>}
+      {ok && <p className="success">{ok}</p>}
     </>
   );
 }

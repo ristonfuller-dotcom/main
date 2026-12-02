@@ -68,13 +68,12 @@ export default async function ImportPage({
             <input name="new_project_name" placeholder="Harbor View Estates" />
           </label>
           <label className="check">
-            <input type="checkbox" name="only_construction" defaultChecked /> Construction accounts only (152… Buildings).
-            Skips loan payments, utilities and rent items.
+            <input type="checkbox" name="job_cost_only" defaultChecked /> Job cost only (recommended). Brings in the
+            Buildings account plus loan interest, small loan and inspection fees, builders risk and liability
+            insurance, property tax and licenses. Leaves out card payments (the purchases are already counted), loan
+            draws, owner money and rental operating costs. Bills entered twice are skipped and listed for you.
           </label>
-          <label className="check">
-            <input type="checkbox" name="include_financing" defaultChecked /> Also bring in bank and loan costs: loan
-            interest, loan and inspection fees, bank fees, builders risk insurance. Loan principal is never a cost.
-          </label>
+          <p className="muted small">Importing the same job again replaces its last ledger import.</p>
           <div>
             <button className="btn primary">Import payee ledger</button>
           </div>

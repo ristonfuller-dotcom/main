@@ -60,25 +60,59 @@ describe("Payee Ledger", () => {
   it("tells construction accounts apart and guesses categories", () => {
     expect(isConstructionAccount("1520-0000 Buildings")).toBe(true);
     expect(isConstructionAccount("6100 Utilities")).toBe(false);
-    expect(guessCategory("Spenard Builders Supply", "")).toBe("Lumber & Materials");
-    expect(guessCategory("Matanuska Electric Association", "")).toBe("Utilities");
-    expect(guessCategory("ABC Plumbing", "")).toBe("Plumbing");
+    expect(guessCategory("Spenard Builders Supply", "")).toBe("Lumber & Building Materials");
+    expect(guessCategory("Spenard Builders Supply", "Roof Truss package")).toBe("Trusses");
+    expect(guessCategory("Builders Choice", "Building 1-A - Windows")).toBe("Windows");
+    expect(guessCategory("Matanuska Electric Association Inc (MEA)", "")).toBe("Utility Connections");
+    expect(guessCategory("Lowes Home Improvement", "Bathroom vanities")).toBe("Interior Finishes");
+    expect(guessCategory("Home Depot - Wasilla", "door knobs")).toBe("Doors & Hardware");
+    expect(guessCategory("Home Depot - Wasilla", "screws and tape")).toBe("Supplies, Tools & Small Materials");
+    expect(guessCategory("ABC Plumbing", "")).toBe("Plumbing & HVAC");
     expect(guessCategory("Joe", "misc", new Map([["joe", "Drywall"]]))).toBe("Drywall");
-    expect(guessCategory("Joe", "roof repair", new Map([["joe", "Drywall"]]))).toBe("Roofing");
     expect(guessCategory("Joe", "misc")).toBeNull();
   });
 });
 
-describe("bank and loan costs", () => {
-  it("finds interest, loan fees, bank fees and builders risk, but not principal", async () => {
-    const { financingCategory } = await import("@/lib/importers/yardi");
-    const f = (account: string, description: string) => financingCategory({ account, description, vendor: "" });
-    expect(f("70300000 – Note Payable Interest", "Monthly Interest Payment")).toBe("Construction Loan Interest");
-    expect(f("22200000 – Mortgage Principal - Northrim Bank", "Loan Fee Withdrawal 10/27/2025")).toBe("Loan Fees");
-    expect(f("22200000 – Mortgage Principal - Northrim Bank", "Inspection Fee 10/27/2025")).toBe("Loan Fees");
-    expect(f("22200000 – Mortgage Principal - Northrim Bank", "Northrim Construction Draw")).toBeNull();
-    expect(f("67400000 – Banking Fees", "Account Verification")).toBe("Bank Fees");
-    expect(f("51850000 – Insurance - Builders Risk Insurance", "Policy")).toBe("Builders Risk");
-    expect(f("56100000 – Utilities - Vacant Suite", "Electric")).toBeNull();
+describe("which ledger rows are job cost", () => {
+  it("keeps Buildings and the real job costs, leaves out card payments, draws and operating", async () => {
+    const { jobCostAccount } = await import("@/lib/importers/yardi");
+    const f = (account: string, description = "", amount = 100) => jobCostAccount({ account, description, amount });
+    expect(f("15200000 – Buildings")).toBe("");
+    expect(f("70300000 – Note Payable Interest", "Monthly Interest Payment")).toBe("Interest & Financing");
+    expect(f("22200000 – Mortgage Principal - Northrim Bank", "Loan Fee Withdrawal 10/27/2025", 380)).toBe("Interest & Financing");
+    expect(f("22200000 – Mortgage Principal - Northrim Bank", "Inspection Fee 10/27/2025", -380)).toBe("Interest & Financing");
+    expect(f("22200000 – Mortgage Principal - Northrim Bank", "Withdrawal Processed Twice", 283322.22)).toBeNull();
+    expect(f("51850000 – Insurance - Builders Risk Insurance")).toBe("Insurance");
+    expect(f("51800000 – Insurance - General Liability")).toBe("Insurance");
+    expect(f("54700000 – Real Property Tax")).toBe("Taxes & Fees");
+    expect(f("68500000 – Licenses, Fees & Permits")).toBe("Taxes & Fees");
+    expect(f("21650000 – Credit Card Suspense Account")).toBeNull();
+    expect(f("21600000 – Credit Card Accounts Payable Account")).toBeNull();
+    expect(f("31200000 – Owner Contribution")).toBeNull();
+    expect(f("67400000 – Banking Fees")).toBeNull();
+    expect(f("56100000 – Utilities - Vacant Suite")).toBeNull();
+  });
+});
+
+describe("bills entered twice", () => {
+  it("drops unpaid copies of paid bills and card double entries, keeps building splits", async () => {
+    const { findDuplicates } = await import("@/lib/importers/yardi");
+    const e = (vendor: string, invoiceNo: string, date: string, amount: number, unpaid: number, paymentNo: string, description = "x") => ({
+      vendor, invoiceNo, date, amount, unpaid, paymentNo, description, account: "15200000 – Buildings",
+    });
+    const rows = [
+      e("Lowes", "1", "2026-02-17", 468.2, 0, "N/A"),
+      e("Lowes", "1", "2026-02-18", 468.2, 468.2, ""), // unpaid copy -> dup
+      e("Home Depot", "WH4", "2026-08-11", 152.39, 0, "N/A", "Punch list"),
+      e("Home Depot", "WH4", "2026-08-11", 152.39, 0, "N/A", "Fire extinguishers - AMEX x2042"), // card copy -> dup
+      e("Wrucks", "CG5", "2025-10-06", 4719.1, 0, "116", "Building A Carpet"),
+      e("Wrucks", "CG5", "2025-10-06", 4719.1, 0, "116", "Building B Carpet"),
+      e("Denali Refuse", "01-2", "2026-01-28", 90, 0, "N/A", "Dumpster"),
+      e("Denali Refuse", "01-2", "2026-01-28", 90, 0, "N/A", "Dumpster"),
+      e("Lavender", "25-405", "2025-08-08", 570, 0, "106"),
+      e("Lavender", "25-405", "2025-08-08", 570, 570, ""), // kept: a reversal backs it out
+      e("Lavender", "25-405", "2025-08-28", -570, -570, ""),
+    ];
+    expect([...findDuplicates(rows).keys()].sort()).toEqual([1, 3]);
   });
 });

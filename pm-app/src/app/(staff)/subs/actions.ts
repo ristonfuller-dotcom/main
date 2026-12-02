@@ -44,11 +44,11 @@ export async function saveSub(fd: FormData) {
   const supabase = await createClient();
   if (id) {
     const { error } = await supabase.from("subs").update(fields).eq("id", id);
-    go(`/subs/${id}`, error?.message);
+    done(`/subs/${id}`, error?.message, "Saved.");
   }
   const { data, error } = await supabase.from("subs").insert(fields).select("id").single();
   if (error || !data) go("/subs", error?.message ?? "Could not add the sub.");
-  go(`/subs/${(data as { id: string }).id}`);
+  done(`/subs/${(data as { id: string }).id}`, null, "Sub added. Add their paperwork below when you have it.");
 }
 
 export async function deleteSub(fd: FormData) {
@@ -81,7 +81,7 @@ export async function saveScope(fd: FormData) {
   };
   if (id) {
     const { error } = await supabase.from("scopes").update(fields).eq("id", id);
-    go(`${base}/${id}`, error?.message);
+    done(`${base}/${id}`, error?.message, "Saved.");
   }
   const { data, error } = await supabase
     .from("scopes")

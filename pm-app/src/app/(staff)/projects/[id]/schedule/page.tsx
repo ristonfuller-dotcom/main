@@ -11,9 +11,9 @@ export const metadata = { title: "Schedule" };
 type Task = { id: string; name: string; start_date: string; end_date: string; sub_id: string | null; status: string; percent_complete: number; after_task_id: string | null; notes: string | null };
 const PCTS = [0, 10, 20, 25, 30, 40, 50, 60, 70, 75, 80, 90, 100];
 
-export default async function SchedulePage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string }> }) {
+export default async function SchedulePage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string; ok?: string }> }) {
   const { id } = await params;
-  const { error } = await searchParams;
+  const { error, ok } = await searchParams;
   const supabase = await createClient();
   const { data: project } = await supabase.from("projects").select("id, name").eq("id", id).maybeSingle();
   if (!project) notFound();
@@ -44,7 +44,7 @@ export default async function SchedulePage({ params, searchParams }: { params: P
 
   return (
     <>
-      <ProjectHeader id={id} name={project.name as string} title="Schedule" active="schedule" error={error} />
+      <ProjectHeader id={id} name={project.name as string} title="Schedule" active="schedule" error={error} ok={ok} />
       {progress !== null && (
         <p className="small" style={{ margin: "0 0 0.5rem" }}>
           <strong>{progress}% complete</strong> <span className="muted">(each task&apos;s % done, weighted by how many days it runs)</span>

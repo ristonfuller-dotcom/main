@@ -7,10 +7,10 @@ import { bool, text } from "@/lib/form";
 import { createClient } from "@/lib/supabase/server";
 import { readFirstSheet } from "@/lib/importers/xlsx";
 import {
-  UNCATEGORIZED,
-  financingCategory, guessCategory,
-  isConstructionAccount,
+  findDuplicates,
   isJobCostSummary,
+  jobCostAccount,
+  ledgerCategory,
   isPayeeLedger,
   parseJobCostSummary,
   parsePayeeLedger,
@@ -135,29 +135,31 @@ export async function importLedger(fd: FormData) {
     projectId = data.id as string;
   }
 
-  const onlyConstruction = bool(fd, "only_construction");
-  const withFinancing = bool(fd, "include_financing");
-  const picked = ledger.entries.filter(
-    (e) => !onlyConstruction || isConstructionAccount(e.account) || (withFinancing && financingCategory(e) !== null),
-  );
-  if (!picked.length) fail("No construction cost rows found. Untick 'construction accounts only' to import everything.");
+  const jobCostOnly = bool(fd, "job_cost_only");
+  const picked = ledger.entries.filter((e) => !jobCostOnly || jobCostAccount(e) !== null);
+  if (!picked.length) fail("No job cost rows found. Untick 'job cost only' to import everything.");
+  const dups = findDuplicates(picked);
+  const kept = picked.filter((_, i) => !dups.has(i));
 
   const { data: known } = await supabase.from("vendor_categories").select("vendor, category");
   const knownMap = new Map((known ?? []).map((k) => [String(k.vendor).toLowerCase(), String(k.category)]));
 
-  await supabase.from("cost_entries").delete().eq("project_id", projectId).eq("source", "yardi_payee_ledger");
+  // A re-import replaces the last one, so fixing the rules and importing again is safe.
+  const { error: clearError } = await supabase
+    .from("cost_entries")
+    .delete()
+    .eq("project_id", projectId)
+    .eq("source", "yardi_payee_ledger");
+  if (clearError) fail(clearError.message);
   const batch = crypto.randomUUID();
-  const toInsert = picked.map((e) => ({
+  const toInsert = kept.map((e) => ({
     project_id: projectId,
     entry_date: e.date,
     vendor: e.vendor,
     invoice_no: e.invoiceNo || null,
     description: e.description || null,
     account: e.account || null,
-    category:
-      (isConstructionAccount(e.account) ? null : financingCategory(e)) ??
-      guessCategory(e.vendor, e.description, knownMap) ??
-      UNCATEGORIZED,
+    category: ledgerCategory(e, knownMap),
     amount: e.amount,
     source: "yardi_payee_ledger",
     import_batch: batch,
@@ -166,6 +168,17 @@ export async function importLedger(fd: FormData) {
     const { error } = await supabase.from("cost_entries").insert(toInsert.slice(i, i + 200));
     if (error) fail(error.message);
   }
+  const money = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const q = new URLSearchParams({
+    imported: String(toInsert.length),
+    total: money(toInsert.reduce((s, e) => s + e.amount, 0)),
+    left_out: String(ledger.entries.length - picked.length),
+  });
+  const dupList = [...dups.keys()].map((i) => {
+    const e = picked[i];
+    return `${e.vendor} ${e.invoiceNo} ${money(e.amount)}${e.date ? ` (${e.date})` : ""}`;
+  });
+  if (dupList.length) q.set("dups", dupList.slice(0, 15).join("|"));
   revalidatePath(`/projects/${projectId}`);
-  redirect(`/projects/${projectId}/budget?imported=${toInsert.length}`);
+  redirect(`/projects/${projectId}/budget?${q}`);
 }

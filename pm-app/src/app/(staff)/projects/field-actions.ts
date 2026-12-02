@@ -8,10 +8,11 @@ import { money } from "@/lib/format";
 import { attachToDailyLog, pickedFiles } from "@/lib/files";
 import { createClient } from "@/lib/supabase/server";
 
-const go = (projectId: string, tab: string, error?: string): never => {
+const go = (projectId: string, tab: string, error?: string | null, ok?: string): never => {
   const path = `/projects/${projectId}/${tab}`;
   revalidatePath(path);
-  redirect(`${path}${error ? `?error=${encodeURIComponent(error)}` : ""}`);
+  revalidatePath(`/projects/${projectId}`);
+  redirect(`${path}${error ? `?error=${encodeURIComponent(error)}` : ok ? `?ok=${encodeURIComponent(ok)}` : ""}`);
 };
 const pid = (fd: FormData) => text(fd, "project_id")!;
 
@@ -47,7 +48,7 @@ export async function saveTask(fd: FormData) {
   const { error } = id
     ? await supabase.from("schedule_tasks").update(fields).eq("id", id)
     : await supabase.from("schedule_tasks").insert({ ...fields, project_id: projectId });
-  go(projectId, "schedule", error?.message);
+  go(projectId, "schedule", error?.message, id ? "Task saved." : "Task added.");
 }
 
 export async function setTaskStatus(fd: FormData) {
@@ -151,7 +152,7 @@ export async function saveDailyLog(fd: FormData) {
       go(projectId, "logs", `Log saved, but a photo didn't upload: ${(e as Error).message}`);
     }
   }
-  go(projectId, "logs");
+  go(projectId, "logs", null, `Log saved for ${date}.`);
 }
 
 export async function deleteDailyLog(fd: FormData) {
@@ -181,7 +182,7 @@ export async function addTodo(fd: FormData) {
       due_date: text(fd, "due_date"),
     })),
   );
-  go(projectId, "todos", error?.message);
+  go(projectId, "todos", error?.message, `Added ${lines.length} item${lines.length > 1 ? "s" : ""}.`);
 }
 
 export async function toggleTodo(fd: FormData) {

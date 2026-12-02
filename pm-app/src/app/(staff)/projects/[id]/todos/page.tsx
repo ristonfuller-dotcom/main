@@ -8,9 +8,9 @@ export const metadata = { title: "To-dos" };
 
 type Todo = { id: string; kind: string; title: string; location: string | null; assigned_sub_id: string | null; due_date: string | null; done_at: string | null; done_by_name: string | null };
 
-export default async function TodosPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string; show?: string }> }) {
+export default async function TodosPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string; ok?: string; show?: string }> }) {
   const { id } = await params;
-  const { error, show } = await searchParams;
+  const { error, show, ok } = await searchParams;
   const supabase = await createClient();
   const { data: project } = await supabase.from("projects").select("id, name").eq("id", id).maybeSingle();
   if (!project) notFound();
@@ -71,7 +71,7 @@ export default async function TodosPage({ params, searchParams }: { params: Prom
         name={project.name as string}
         title="To-dos and punch list"
         active="todos"
-        error={error}
+        error={error} ok={ok}
         actions={<a className="btn small" href={`/projects/${id}/todos${showDone ? "" : "?show=all"}`}>{showDone ? "Hide done items" : "Show done items"}</a>}
       />
       <form action={addTodo} className="card stack">

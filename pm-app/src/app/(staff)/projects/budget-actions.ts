@@ -6,10 +6,12 @@ import { requireStaff } from "@/lib/auth";
 import { num, text } from "@/lib/form";
 import { createClient } from "@/lib/supabase/server";
 
-function back(projectId: string, error?: string): never {
+function back(projectId: string, error?: string | null, ok?: string): never {
   revalidatePath(`/projects/${projectId}`);
   revalidatePath(`/projects/${projectId}/budget`);
-  redirect(`/projects/${projectId}/budget${error ? `?error=${encodeURIComponent(error)}` : ""}`);
+  redirect(
+    `/projects/${projectId}/budget${error ? `?error=${encodeURIComponent(error)}` : ok ? `?ok=${encodeURIComponent(ok)}` : ""}`,
+  );
 }
 
 export async function saveBudgetLine(fd: FormData) {
@@ -30,7 +32,7 @@ export async function saveBudgetLine(fd: FormData) {
     : await supabase
         .from("budget_lines")
         .insert({ ...fields, project_id: projectId, price: fields.budgeted_cost, source: "manual", sort: num(fd, "sort", 999) });
-  back(projectId, error?.message);
+  back(projectId, error?.message, "Budget line saved.");
 }
 
 export async function deleteBudgetLine(fd: FormData) {
@@ -64,7 +66,7 @@ export async function addCost(fd: FormData) {
     amount,
     source: "manual",
   });
-  back(projectId, error?.message);
+  back(projectId, error?.message, "Cost added.");
 }
 
 export async function deleteCost(fd: FormData) {
@@ -92,5 +94,5 @@ export async function setVendorCategory(fd: FormData) {
     .update({ category, budget_line_id: null })
     .eq("vendor", vendor)
     .eq("category", "Uncategorized");
-  back(projectId, e2?.message);
+  back(projectId, e2?.message, `Set ${vendor} to ${category}.`);
 }

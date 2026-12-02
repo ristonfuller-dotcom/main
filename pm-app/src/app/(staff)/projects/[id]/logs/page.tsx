@@ -10,9 +10,9 @@ export const metadata = { title: "Daily logs" };
 type Log = { id: string; log_date: string; weather: string | null; temp_f: number | null; crew_count: number | null; work_done: string | null; issues: string | null };
 type Doc = { id: string; file_name: string; content_type: string | null; daily_log_id: string };
 
-export default async function LogsPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string; edit?: string }> }) {
+export default async function LogsPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string; ok?: string; edit?: string }> }) {
   const { id } = await params;
-  const { error, edit } = await searchParams;
+  const { error, edit, ok } = await searchParams;
   const supabase = await createClient();
   const { data: project } = await supabase.from("projects").select("id, name").eq("id", id).maybeSingle();
   if (!project) notFound();
@@ -28,7 +28,7 @@ export default async function LogsPage({ params, searchParams }: { params: Promi
 
   return (
     <>
-      <ProjectHeader id={id} name={project.name as string} title="Daily logs" active="logs" error={error} />
+      <ProjectHeader id={id} name={project.name as string} title="Daily logs" active="logs" error={error} ok={ok} />
       <form action={saveDailyLog} className="card stack">
         <h2 style={{ margin: 0 }}>{editing ? `Log for ${date(editing.log_date)}` : "Today's log"}</h2>
         <p className="small muted" style={{ margin: 0 }}>One log per day. Saving the same date again updates it and adds any new photos.</p>

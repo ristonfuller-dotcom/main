@@ -27,10 +27,10 @@ export default async function BudgetPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ error?: string; imported?: string; all?: string }>;
+  searchParams: Promise<{ error?: string; ok?: string; imported?: string; all?: string; total?: string; left_out?: string; dups?: string }>;
 }) {
   const { id } = await params;
-  const { error, imported, all } = await searchParams;
+  const { error, imported, all, total, left_out, dups, ok } = await searchParams;
   const supabase = await createClient();
   const { data: project } = await supabase.from("projects").select("id, name, number, square_feet").eq("id", id).maybeSingle();
   if (!project) notFound();
@@ -64,7 +64,24 @@ export default async function BudgetPage({
       <h1>Budget and costs</h1>
       <ProjectTabs id={id} active="budget" />
       {error ? <p className="error">{error}</p> : null}
-      {imported ? <p className="success">Imported {imported} costs from the ledger.</p> : null}
+      {ok ? <p className="success">{ok}</p> : null}
+      {imported ? (
+        <p className="success">
+          Imported {imported} costs from the ledger{total ? `, totaling ${total}` : ""}.
+          {left_out && left_out !== "0" ? ` Left out ${left_out} rows that are not job cost.` : ""}
+        </p>
+      ) : null}
+      {dups ? (
+        <div className="notice">
+          <strong>Skipped these bills because they were entered twice in Yardi.</strong> Fix them in Yardi so the books
+          match:
+          <ul>
+            {dups.split("|").map((d) => (
+              <li key={d}>{d}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
 
       <div className="stats" style={{ marginBottom: "1rem" }}>
         <div className="stat"><div className="label">Budget</div><div className="value">{money(budget.totals.budget)}</div></div>
