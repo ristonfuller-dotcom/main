@@ -273,6 +273,7 @@ export async function savePaperwork(fd: FormData) {
     .update({
       insurance_expires: text(fd, "insurance_expires"),
       workers_comp_expires: text(fd, "workers_comp_expires"),
+      workers_comp_exempt: fd.get("workers_comp_exempt") === "on",
       w9_received: fd.get("w9_received") === "on" || !!w9,
       license_no: text(fd, "license_no"),
     })

@@ -45,13 +45,19 @@ export async function setMyTodoDone(fd: FormData) {
 /** A sub sends their insurance certificate or W-9. */
 export async function sendPaperwork(fd: FormData) {
   const me = await requireSub();
-  const kind = text(fd, "kind") === "w9" ? "w9" : "insurance";
   const supabase = await createClient();
   let msg: string | null = null;
   try {
-    const f = pickedFile(fd, "file");
-    if (!f) msg = "Pick the file to send.";
-    else await attachToSub(supabase, f, me.sub_id, kind);
+    const { error } = await supabase.rpc("sub_update_paperwork", {
+      p_insurance_expires: text(fd, "insurance_expires"),
+      p_workers_comp_expires: text(fd, "workers_comp_expires"),
+      p_workers_comp_exempt: fd.get("workers_comp_exempt") === "on",
+    });
+    if (error) throw new Error(error.message);
+    const coi = pickedFile(fd, "insurance_file");
+    if (coi) await attachToSub(supabase, coi, me.sub_id, "insurance");
+    const w9 = pickedFile(fd, "w9_file");
+    if (w9) await attachToSub(supabase, w9, me.sub_id, "w9");
   } catch (e) {
     msg = (e as Error).message;
   }

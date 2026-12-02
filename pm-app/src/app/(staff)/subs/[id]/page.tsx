@@ -69,7 +69,7 @@ export default async function SubPage({ params, searchParams }: { params: Promis
         <h2 style={{ margin: 0 }}>Paperwork</h2>
         <div className="row">
           <span className={`badge ${flag(ins)}`}>Insurance {ins ? `${ins < today ? "expired" : "good until"} ${date(ins)}` : "not on file"}</span>
-          <span className={`badge ${flag(wc)}`}>Workers comp {wc ? `${wc < today ? "expired" : "good until"} ${date(wc)}` : "not on file"}</span>
+          {sub.workers_comp_exempt ? <span className="badge signed">Workers comp: no employees</span> : <span className={`badge ${flag(wc)}`}>Workers comp {wc ? `${wc < today ? "expired" : "good until"} ${date(wc)}` : "not on file"}</span>}
           <span className={`badge ${sub.w9_received ? "signed" : "punch_list"}`}>{sub.w9_received ? "W-9 on file" : "No W-9"}</span>
         </div>
         {(coiFiles.length > 0 || w9Files.length > 0) && (
@@ -86,6 +86,7 @@ export default async function SubPage({ params, searchParams }: { params: Promis
               <label>Liability insurance good until<input type="date" name="insurance_expires" defaultValue={ins ?? ""} /></label>
               <label>Insurance certificate (PDF)<input type="file" name="insurance_file" accept="application/pdf,image/jpeg,image/png" /></label>
               <label>Workers comp good until<input type="date" name="workers_comp_expires" defaultValue={wc ?? ""} /></label>
+              <label className="row" style={{ flexDirection: "row", fontWeight: 400 }}><input type="checkbox" name="workers_comp_exempt" defaultChecked={!!sub.workers_comp_exempt} /> No employees (doesn&apos;t need workers comp)</label>
               <label>Contractor license #<input name="license_no" defaultValue={(sub.license_no as string) ?? ""} /></label>
               <label>W-9 (PDF)<input type="file" name="w9_file" accept="application/pdf,image/jpeg,image/png" /></label>
               <label className="row" style={{ flexDirection: "row", fontWeight: 400 }}><input type="checkbox" name="w9_received" defaultChecked={!!sub.w9_received} /> W-9 received</label>

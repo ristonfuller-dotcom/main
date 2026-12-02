@@ -33,7 +33,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
     supabase.from("change_orders").select("id, project_id, number, title, status, sent_at").eq("status", "sent"),
     supabase.from("client_invoices").select("id, project_id, number, due_date, status").eq("status", "sent"),
     supabase.from("draws").select("id, project_id, number, status, submitted_at").eq("status", "submitted"),
-    supabase.from("subs").select("id, name, insurance_expires, w9_received"),
+    supabase.from("subs").select("id, name, insurance_expires, workers_comp_expires, workers_comp_exempt, w9_received"),
     supabase.from("subcontracts").select("sub_id, project_id"),
     supabase.from("budget_lines").select("project_id, budgeted_cost"),
     supabase.from("cost_entries").select("project_id, amount"),
@@ -88,6 +88,8 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
     const exp = s.insurance_expires as string | null;
     if (exp && exp <= in30) needs.push({ text: `${s.name}: insurance ${exp < today ? "expired" : "expires"} ${date(exp)}`, href: `/subs/${s.id}`, tone: exp < today ? "bad" : undefined });
     else if (!exp) needs.push({ text: `${s.name}: no insurance certificate on file`, href: `/subs/${s.id}` });
+    const wc = s.workers_comp_expires as string | null;
+    if (!s.workers_comp_exempt && wc && wc <= in30) needs.push({ text: `${s.name}: workers comp ${wc < today ? "expired" : "expires"} ${date(wc)}`, href: `/subs/${s.id}`, tone: wc < today ? "bad" : undefined });
     if (!s.w9_received) needs.push({ text: `${s.name}: no W-9 on file`, href: `/subs/${s.id}` });
   }
   if (subsLate.length) needs.push({ text: `${subsLate.length} punch item${subsLate.length > 1 ? "s" : ""} past due with subs`, href: `/projects/${subsLate[0].project_id}/todos` });

@@ -75,12 +75,13 @@ export default async function BidHelperPage({ searchParams }: { searchParams: Pr
       {candidates.length === 0 ? (
         <div className="card stack">
           <p style={{ margin: 0 }}>
-            No past jobs are set up for pricing yet. Open a finished job, choose <strong>Edit</strong>, fill in its
-            square feet and tick <strong>Use this job for bid pricing</strong>.
+            No past jobs are set up for pricing yet. Open a finished job, click <strong>Add square feet</strong> under its
+            name, fill it in and tick <strong>Use this job in the bid helper</strong>.
           </p>
           {missingSf.length > 0 && (
             <p className="muted small" style={{ margin: 0 }}>
-              Ticked but missing square feet: {missingSf.map((p) => p.name).join(", ")}.
+              Ticked but missing square feet:{" "}
+              {missingSf.map((p, i) => <span key={p.id as string}>{i ? ", " : ""}<a href={`/projects/${p.id}?edit=1#details`}>{p.name as string}</a></span>)}.
             </p>
           )}
         </div>

@@ -22,6 +22,7 @@ export async function saveCompany(fd: FormData) {
       default_terms: text(fd, "default_terms") ?? "",
       payment_instructions: text(fd, "payment_instructions") ?? "",
       require_waiver: fd.get("require_waiver") === "on",
+      require_paperwork: fd.get("require_paperwork") === "on",
       retainage_enabled: fd.get("retainage_enabled") === "on",
     })
     .eq("id", true);

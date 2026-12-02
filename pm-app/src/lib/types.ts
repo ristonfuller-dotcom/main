@@ -161,5 +161,6 @@ export type CompanySettings = {
   default_terms: string;
   payment_instructions?: string | null;
   require_waiver?: boolean;
+  require_paperwork?: boolean;
   retainage_enabled?: boolean;
 };

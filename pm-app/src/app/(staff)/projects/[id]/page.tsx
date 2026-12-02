@@ -15,10 +15,10 @@ export default async function ProjectPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ saved?: string; error?: string }>;
+  searchParams: Promise<{ saved?: string; error?: string; edit?: string }>;
 }) {
   const { id } = await params;
-  const { saved, error } = await searchParams;
+  const { saved, error, edit } = await searchParams;
   const supabase = await createClient();
 
   const { data: project } = await supabase.from("projects").select("*").eq("id", id).maybeSingle();
@@ -59,7 +59,7 @@ export default async function ProjectPage({
             <span className={`badge ${p.status}`}>{PROJECT_STATUS_LABEL[p.status]}</span>
             <span>{c ? CONTRACT_TYPE_LABEL[p.contract_type] : "In-house job"}</span>
             {p.project_type ? <span>{p.project_type}</span> : null}
-            {sf ? <span>{sf.toLocaleString()} sq ft</span> : null}
+            {sf ? <a href="?edit=1#details">{sf.toLocaleString()} sq ft</a> : <a href="?edit=1#details">Add square feet</a>}
             {p.units ? <span>{p.units} units</span> : null}
             {p.address ? <span>{p.address}</span> : null}
           </div>
@@ -160,8 +160,8 @@ export default async function ProjectPage({
         )}
       </section>
 
-      <details className="card">
-        <summary>Project details</summary>
+      <details className="card" id="details" open={edit === "1"}>
+        <summary>Edit project details (name, address, square feet, units)</summary>
         <form action={updateProject} className="stack" style={{ marginTop: "0.75rem" }}>
           <input type="hidden" name="id" value={p.id} />
           <ProjectFields project={p} clients={clients ?? []} />

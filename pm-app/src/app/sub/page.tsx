@@ -26,7 +26,14 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
     supabase.from("schedule_tasks").select("id, project_id, name, start_date, end_date, status").neq("status", "done").order("start_date"),
     supabase.from("todos").select("id, project_id, kind, title, location, due_date, done_at").order("created_at"),
   ]);
-  const { data: myDocs } = await supabase.from("documents").select("id, file_name").eq("sub_id", me.sub_id).order("created_at", { ascending: false });
+  const [{ data: myDocs }, { data: mine }, { data: missingRows }, { data: rule }] = await Promise.all([
+    supabase.from("documents").select("id, file_name, doc_kind").eq("sub_id", me.sub_id).order("created_at", { ascending: false }),
+    supabase.from("subs").select("insurance_expires, workers_comp_expires, workers_comp_exempt, w9_received").eq("id", me.sub_id).maybeSingle(),
+    supabase.rpc("sub_paperwork_missing", { p_sub_id: me.sub_id }),
+    supabase.from("company_settings").select("require_paperwork").maybeSingle(),
+  ]);
+  const missing = ((missingRows as string[] | null) ?? []).filter(Boolean);
+  const blocked = missing.length > 0 && rule?.require_paperwork !== false;
   const myTasks = (taskRows ?? []) as { id: string; project_id: string; name: string; start_date: string; end_date: string; status: string }[];
   const myTodos = ((todoRows ?? []) as { id: string; project_id: string; kind: string; title: string; location: string | null; due_date: string | null; done_at: string | null }[])
     .filter((t) => !t.done_at);
@@ -39,12 +46,48 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
   const open = cs.filter((c) => ledger([c], inv.filter((i) => i.subcontract_id === c.id)).remaining > 0);
   const openScopes = (scopes ?? []).filter((s) => s.status === "bidding" || myBid.has(s.id as string));
 
+  const docsOf = (k: string) => ((myDocs ?? []) as { id: string; file_name: string; doc_kind: string }[]).filter((d) => d.doc_kind === k);
+  const paperworkCard = (
+    <form action={sendPaperwork} className="card stack">
+      <h2 style={{ margin: 0 }}>My paperwork</h2>
+      {missing.length > 0 ? (
+        <div className="notice small">
+          <strong>Still needed:</strong> {missing.join("; ")}.
+        </div>
+      ) : (
+        <p className="success small" style={{ margin: 0 }}>All set. Update it here whenever your insurance renews.</p>
+      )}
+      <p className="small muted" style={{ margin: 0 }}>
+        Your insurance agent can send you a certificate of insurance (COI). One certificate usually shows both your liability
+        insurance and your workers comp, with their end dates.
+      </p>
+      <div className="form-grid">
+        <label>Liability insurance good until<input type="date" name="insurance_expires" defaultValue={(mine?.insurance_expires as string) ?? ""} /></label>
+        <label>Workers comp good until<input type="date" name="workers_comp_expires" defaultValue={(mine?.workers_comp_expires as string) ?? ""} /></label>
+        <label>Certificate of insurance (PDF or photo)<input type="file" name="insurance_file" accept="application/pdf,image/jpeg,image/png" /></label>
+        <label className="check"><input type="checkbox" name="workers_comp_exempt" defaultChecked={!!mine?.workers_comp_exempt} /> I have no employees, so I don&apos;t carry workers comp</label>
+        <label>W-9 (PDF or photo){mine?.w9_received ? <span className="small" style={{ fontWeight: 400 }}>We have yours. Send a new one only if it changed.</span> : null}<input type="file" name="w9_file" accept="application/pdf,image/jpeg,image/png" /></label>
+      </div>
+      {(docsOf("insurance").length > 0 || docsOf("w9").length > 0) && (
+        <div className="small">
+          {[...docsOf("insurance"), ...docsOf("w9")].map((d) => <a key={d.id} href={`/files/${d.id}`} target="_blank" rel="noopener noreferrer" style={{ marginRight: 8 }}>📄 {d.file_name}</a>)}
+        </div>
+      )}
+      <div><button className="btn primary">Save paperwork</button></div>
+    </form>
+  );
+
   return (
     <>
       <h1>My work</h1>
       {error && <p className="error">{error}</p>}
       {sent && <p className="success">Invoice sent. You&apos;ll see it change to Approved, then Paid.</p>}
-      {open.length > 0 && (
+      {paperwork && <p className="success">Thanks, your paperwork is saved.</p>}
+      {(missing.length > 0 || paperwork) && paperworkCard}
+      {open.length > 0 && blocked && (
+        <p className="notice">You can send invoices as soon as your paperwork above is complete.</p>
+      )}
+      {open.length > 0 && !blocked && (
         <form action={sendInvoice} className="card stack">
           <h2 style={{ margin: 0 }}>Send an invoice</h2>
           <input type="hidden" name="back" value="home" />
@@ -125,24 +168,12 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
         </>
       )}
 
-      <details className="card">
-        <summary>My paperwork (insurance certificate, W-9)</summary>
-        {paperwork && <p className="success">Thanks, we got it.</p>}
-        <p className="small muted">Send a new insurance certificate whenever yours renews, so we can keep paying you without holdups.</p>
-        <form action={sendPaperwork} className="row">
-          <select name="kind" aria-label="What it is" defaultValue="insurance">
-            <option value="insurance">Insurance certificate</option>
-            <option value="w9">W-9</option>
-          </select>
-          <input type="file" name="file" accept="application/pdf,image/jpeg,image/png" required aria-label="File" />
-          <button className="btn">Send</button>
-        </form>
-        {(myDocs ?? []).length > 0 && (
-          <div className="small" style={{ marginTop: 6 }}>
-            {(myDocs ?? []).map((d) => <a key={d.id as string} href={`/files/${d.id}`} target="_blank" rel="noopener noreferrer" style={{ marginRight: 8 }}>📄 {d.file_name as string}</a>)}
-          </div>
-        )}
-      </details>
+      {missing.length === 0 && !paperwork && (
+        <details className="card">
+          <summary>My paperwork (all set{mine?.insurance_expires ? `, insurance good until ${date(mine.insurance_expires as string)}` : ""})</summary>
+          {paperworkCard}
+        </details>
+      )}
 
       <h2>Asked to bid</h2>
       <section className="card table-wrap">

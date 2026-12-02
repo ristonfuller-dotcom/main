@@ -89,6 +89,10 @@ export default async function SettingsPage({
               <textarea name="payment_instructions" defaultValue={c.payment_instructions ?? ""} />
             </label>
             <label className="wide row" style={{ flexDirection: "row", fontWeight: 400 }}>
+              <input type="checkbox" name="require_paperwork" defaultChecked={c.require_paperwork !== false} />
+              Subs can&apos;t send an invoice until their insurance, workers comp and W-9 are in and not expired
+            </label>
+            <label className="wide row" style={{ flexDirection: "row", fontWeight: 400 }}>
               <input type="checkbox" name="require_waiver" defaultChecked={!!c.require_waiver} />
               Require a lien waiver before a sub invoice can be approved
             </label>

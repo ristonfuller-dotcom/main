@@ -46,6 +46,7 @@ export default async function SubsPage({ searchParams }: { searchParams: Promise
     <>
       <div className="page-head">
         <h1>Subs</h1>
+        <Link className="btn" href="/subs/paperwork">Paperwork report</Link>
       </div>
       {error && <p className="error">{error}</p>}
       {approved && <p className="success">Approved {approved} invoice{approved === "1" ? "" : "s"}. They are now in each job&apos;s costs and ready for QuickBooks.</p>}

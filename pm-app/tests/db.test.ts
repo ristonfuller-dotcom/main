@@ -340,6 +340,8 @@ d("database rules", () => {
       [{ id: subB }] = await as<{ id: string }>(crew, "insert into subs (name, email) values ('Bay Plumbing', 'b@plumb.com') returning id");
       const roles = await admin<{ role: string; sub_id: string }>("select role, sub_id from profiles where id in ($1, $2) order by email", [subUserA, subUserB]);
       expect(roles).toEqual([{ role: "sub", sub_id: subA }, { role: "sub", sub_id: subB }]);
+      // Paperwork on file, so these subs can bill (the rule itself is tested below).
+      await admin("update subs set insurance_expires = current_date + 365, workers_comp_exempt = true, w9_received = true where id in ($1, $2)", [subA, subB]);
     });
 
     it("shows a sub only scopes they were invited to, without job prices", async () => {
@@ -563,6 +565,33 @@ d("database rules", () => {
       const [after] = await admin<{ total: string }>("select sum(amount) as total from cost_entries where project_id = $1", [p.id]);
       expect(after.total).toBe("10000.00");
       await as(owner, "update company_settings set retainage_enabled = false");
+    });
+  });
+
+  describe("sub paperwork before billing", () => {
+    it("blocks a sub's invoice until insurance, workers comp and W-9 are in, and lets them fix it themselves", async () => {
+      const [p] = await as<{ id: string }>(crew, "insert into projects (name) values ('Paperwork job') returning id");
+      const [s] = await as<{ id: string }>(crew, "insert into subs (name, email) values ('Nome Siding', 'n@siding.com') returning id");
+      const n = await signUp("n@siding.com");
+      const [c] = await as<{ id: string }>(crew, "insert into subcontracts (project_id, sub_id, title, amount) values ($1, $2, 'Siding', 9000) returning id", [p.id, s.id]);
+      const bill = () => as(n, "select submit_sub_invoice($1, 'S-1', null, 1000, null)", [c.id]);
+      await expect(bill()).rejects.toThrow(/Liability insurance certificate.*Workers comp.*W-9/);
+      // Staff can still enter one for them.
+      await as(crew, "select submit_sub_invoice($1, 'S-0', null, 500, null)", [c.id]);
+      // The sub fills in their own dates; they can't touch anything else on their record.
+      await as(n, "select sub_update_paperwork('2027-06-30', null, true)");
+      await expect(as(n, "update subs set name = 'Hacked' where id = $1 returning id", [s.id])).resolves.toHaveLength(0);
+      await expect(bill()).rejects.toThrow(/Still needed: W-9\./);
+      await as(n, "insert into documents (sub_id, doc_kind, file_name, content_type, size_bytes, storage_path) values ($1, 'w9', 'w9.pdf', 'application/pdf', 10, 'subs/n/w9.pdf')", [s.id]);
+      await bill();
+      // Expired insurance blocks again; turning the rule off lets it through.
+      await admin("update subs set insurance_expires = current_date - 1 where id = $1", [s.id]);
+      await expect(bill()).rejects.toThrow(/expired/);
+      await as(owner, "update company_settings set require_paperwork = false");
+      await bill();
+      await as(owner, "update company_settings set require_paperwork = true");
+      expect(await as(clientUser, "select sub_paperwork_missing($1) as m", [s.id])).toEqual([{ m: null }]);
+      await expect(as(clientUser, "select sub_update_paperwork(null, null, null)")).rejects.toThrow(/Only a sub/);
     });
   });
 
