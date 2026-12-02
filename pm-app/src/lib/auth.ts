@@ -11,7 +11,7 @@ export async function getProfile(): Promise<Profile | null> {
   if (!user) return null;
   const { data } = await supabase
     .from("profiles")
-    .select("id, email, full_name, role, client_id")
+    .select("id, email, full_name, role, client_id, sub_id")
     .eq("id", user.id)
     .single();
   return (data as Profile | null) ?? null;
@@ -21,6 +21,7 @@ export function homeFor(profile: Profile | null): string {
   if (!profile) return "/login";
   if (profile.role === "owner" || profile.role === "crew") return "/projects";
   if (profile.role === "client") return "/portal";
+  if (profile.role === "sub" && profile.sub_id) return "/sub";
   return "/pending";
 }
 
@@ -42,4 +43,11 @@ export async function requireClient(): Promise<Profile> {
   if (!profile) redirect("/login");
   if (profile.role !== "client") redirect(homeFor(profile));
   return profile;
+}
+
+export async function requireSub(): Promise<Profile & { sub_id: string }> {
+  const profile = await getProfile();
+  if (!profile) redirect("/login");
+  if (profile.role !== "sub" || !profile.sub_id) redirect(homeFor(profile));
+  return profile as Profile & { sub_id: string };
 }

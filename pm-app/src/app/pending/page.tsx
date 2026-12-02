@@ -13,7 +13,7 @@ export default async function PendingPage() {
         <h1>You are signed in</h1>
         <p>
           {profile.role === "sub"
-            ? "Subcontractor pages are coming in a later update."
+            ? "Your login is not linked to a subcontractor yet. Ask the company to add your email to their sub list, then sign in again."
             : "Your account is waiting for access. Ask the company to add you, then sign in again."}
         </p>
         <p className="muted">Signed in as {profile.email}</p>

@@ -1,0 +1,95 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { createClient } from "@/lib/supabase/server";
+import { date, money } from "@/lib/format";
+import { INVOICE_BADGE, INVOICE_STATUS_LABEL, ledger, type SubInvoice, type Subcontract } from "@/lib/subs";
+import { sendInvoice } from "../../actions";
+
+export const metadata = { title: "My contract" };
+
+export default async function SubContractPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ error?: string; sent?: string }>;
+}) {
+  const { id } = await params;
+  const { error, sent } = await searchParams;
+  const supabase = await createClient();
+  const { data: c } = await supabase.from("subcontracts").select("*").eq("id", id).maybeSingle();
+  if (!c) notFound();
+  const contract = c as Subcontract;
+  const [{ data: invoices }, { data: jobs }] = await Promise.all([
+    supabase.from("sub_invoices").select("*").eq("subcontract_id", id).order("invoice_date"),
+    supabase.rpc("sub_projects"),
+  ]);
+  const inv = (invoices ?? []) as SubInvoice[];
+  const job = ((jobs as { id: string; name: string; address: string | null }[] | null) ?? []).find((j) => j.id === contract.project_id);
+  const l = ledger([contract], inv);
+  let running = 0;
+
+  return (
+    <>
+      <div className="crumbs"><Link href="/sub">My work</Link></div>
+      <h1>{contract.title}</h1>
+      <p className="muted" style={{ marginTop: 0 }}>{job?.name}{job?.address ? ` · ${job.address}` : ""}</p>
+      {error && <p className="error">{error}</p>}
+      {sent && <p className="success">Invoice sent. You&apos;ll see it change to Approved, then Paid.</p>}
+
+      <div className="stats" style={{ marginBottom: "1rem" }}>
+        <div className="stat"><div className="label">Contract</div><div className="value">{money(l.contract)}</div></div>
+        <div className="stat"><div className="label">Billed</div><div className="value">{money(l.billed)}</div></div>
+        <div className="stat"><div className="label">Paid to you</div><div className="value">{money(l.paid)}</div></div>
+        <div className="stat"><div className="label">Waiting</div><div className="value">{money(l.waiting)}</div></div>
+        <div className="stat"><div className="label">Left to bill</div><div className="value">{money(l.remaining)}</div></div>
+      </div>
+
+      <h2>Ledger</h2>
+      <section className="card table-wrap">
+        {inv.length === 0 ? (
+          <p className="muted">No invoices yet.</p>
+        ) : (
+          <table>
+            <thead><tr><th>Date</th><th>Invoice</th><th>Description</th><th className="right">Amount</th><th className="right">Billed to date</th><th>Status</th></tr></thead>
+            <tbody>
+              {inv.map((i) => {
+                if (i.status !== "rejected") running += Number(i.amount);
+                return (
+                  <tr key={i.id}>
+                    <td className="nowrap">{date(i.invoice_date)}</td>
+                    <td>{i.invoice_no ?? "—"}</td>
+                    <td>
+                      {i.description ?? ""}
+                      {i.status === "rejected" && i.reject_reason ? <div className="small muted">Rejected: {i.reject_reason}</div> : null}
+                    </td>
+                    <td className="right">{money(i.amount)}</td>
+                    <td className="right">{money(running)}</td>
+                    <td>
+                      <span className={`badge ${INVOICE_BADGE[i.status]}`}>{INVOICE_STATUS_LABEL[i.status]}</span>
+                      {i.status === "paid" && i.paid_date ? <div className="small muted">{date(i.paid_date)}</div> : null}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </section>
+
+      {l.remaining > 0 && (
+        <form action={sendInvoice} className="card stack">
+          <h2 style={{ margin: 0 }}>Send an invoice</h2>
+          <input type="hidden" name="subcontract_id" value={id} />
+          <div className="form-grid">
+            <label>Invoice #<input name="invoice_no" /></label>
+            <label>Date<input name="invoice_date" type="date" /></label>
+            <label>Amount<input name="amount" inputMode="decimal" required placeholder={`Up to ${money(l.remaining)}`} /></label>
+            <label className="wide">What it covers<input name="description" placeholder="e.g. Rough-in complete" /></label>
+          </div>
+          <div><button className="btn primary">Send invoice</button></div>
+        </form>
+      )}
+    </>
+  );
+}

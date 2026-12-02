@@ -1,0 +1,29 @@
+import Link from "next/link";
+import { requireSub } from "@/lib/auth";
+import { createClient } from "@/lib/supabase/server";
+
+export default async function SubLayout({ children }: { children: React.ReactNode }) {
+  const profile = await requireSub();
+  const supabase = await createClient();
+  const [{ data: company }, { data: sub }] = await Promise.all([
+    supabase.from("company_settings").select("name").single(),
+    supabase.from("subs").select("name").eq("id", profile.sub_id).maybeSingle(),
+  ]);
+  return (
+    <>
+      <header className="topbar no-print">
+        <Link href="/sub" className="brand">
+          {company?.name ?? "Sub portal"}
+        </Link>
+        <nav>
+          <Link href="/sub">My work</Link>
+        </nav>
+        <form action="/auth/signout" method="post" className="who">
+          <span className="hide-sm">{(sub?.name as string) ?? profile.email}</span>
+          <button type="submit">Sign out</button>
+        </form>
+      </header>
+      <main className="page">{children}</main>
+    </>
+  );
+}

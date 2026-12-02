@@ -8,6 +8,7 @@ export type Profile = {
   full_name: string | null;
   role: Role;
   client_id: string | null;
+  sub_id?: string | null;
 };
 
 export type Client = {

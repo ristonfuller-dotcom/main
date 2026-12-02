@@ -28,7 +28,7 @@ in one database function so the contract price, budget and lock can't get out of
 | Owner | First person to sign in | Everything, plus company settings and team roles |
 | Crew | Owner sets it in Settings | Everything except settings |
 | Client | Signs in with the email on a client record | See their own projects and sent estimates, sign or decline |
-| Sub | (later module) | Nothing yet |
+| Sub | Signs in with the email on a sub record (Subs page) | See scopes they are invited to, send and change bids, bill their contracts, see their own ledger. Never sees budgets, job prices or other subs' bids |
 | Waiting | Anyone else who signs in | Nothing until the owner gives a role |
 
 ## Run it on your own computer (no accounts)

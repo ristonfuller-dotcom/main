@@ -328,6 +328,69 @@ d("database rules", () => {
     expect(lines).toHaveLength(1);
   });
 
+  describe("subs", () => {
+    let subA: string, subB: string, subUserA: string, subUserB: string, scopeId: string, lineId: string, jobId: string;
+
+    it("links a sub login by email", async () => {
+      [{ id: subA }] = await as<{ id: string }>(crew, "insert into subs (name, trade, email) values ('Arctic Plumbing', 'Plumbing', 'a@plumb.com') returning id");
+      subUserA = await signUp("A@plumb.com");
+      subUserB = await signUp("b@plumb.com");
+      [{ id: subB }] = await as<{ id: string }>(crew, "insert into subs (name, email) values ('Bay Plumbing', 'b@plumb.com') returning id");
+      const roles = await admin<{ role: string; sub_id: string }>("select role, sub_id from profiles where id in ($1, $2) order by email", [subUserA, subUserB]);
+      expect(roles).toEqual([{ role: "sub", sub_id: subA }, { role: "sub", sub_id: subB }]);
+    });
+
+    it("shows a sub only scopes they were invited to, without job prices", async () => {
+      [{ id: jobId }] = await as<{ id: string }>(crew, "insert into projects (name, address, contract_price) values ('Fourplex 5', '1 Bay Rd', 900000) returning id");
+      [{ id: lineId }] = await as<{ id: string }>(crew, "insert into budget_lines (project_id, name, category, budgeted_cost, price, source) values ($1, 'Plumbing', 'Plumbing', 40000, 40000, 'manual') returning id", [jobId]);
+      [{ id: scopeId }] = await as<{ id: string }>(crew, "insert into scopes (project_id, budget_line_id, title) values ($1, $2, 'Rough and finish plumbing') returning id", [jobId, lineId]);
+      await as(crew, "insert into scope_invites (scope_id, sub_id) values ($1, $2), ($1, $3)", [scopeId, subA, subB]);
+      expect(await as(subUserA, "select id from scopes")).toHaveLength(0); // still a draft
+      await as(crew, "update scopes set status = 'bidding' where id = $1", [scopeId]);
+      expect(await as(subUserA, "select id from scopes")).toHaveLength(1);
+      expect(await as(subUserA, "select id from projects")).toHaveLength(0);
+      expect(await as(subUserA, "select id from budget_lines")).toHaveLength(0);
+      expect(await as(subUserA, "select * from sub_projects()")).toEqual([{ id: jobId, name: "Fourplex 5", address: "1 Bay Rd" }]);
+      expect(await as(clientUser, "select id from scopes")).toHaveLength(0);
+    });
+
+    it("keeps each sub's bid private and awards one", async () => {
+      await as(subUserA, "select submit_bid($1, 38000, 'PEX')", [scopeId]);
+      await as(subUserA, "select submit_bid($1, 36500, 'PEX, revised')", [scopeId]);
+      await as(subUserB, "select submit_bid($1, 41000)", [scopeId]);
+      const mine = await as<{ amount: string }>(subUserA, "select amount from sub_bids");
+      expect(mine).toEqual([{ amount: "36500.00" }]);
+      await expect(as(subUserA, "insert into sub_bids (scope_id, sub_id, amount) values ($1, $2, 1)", [scopeId, subB])).rejects.toThrow(/row-level security/);
+      await expect(as(subUserA, "select award_bid(id) from sub_bids")).rejects.toThrow(/not found/);
+      const [bid] = await as<{ id: string }>(crew, "select id from sub_bids where sub_id = $1", [subA]);
+      await as(crew, "select award_bid($1)", [bid.id]);
+      const statuses = await admin<{ status: string }>("select status from sub_bids where scope_id = $1 order by amount", [scopeId]);
+      expect(statuses.map((s) => s.status)).toEqual(["awarded", "not_selected"]);
+      const [line] = await admin<{ committed_cost: string }>("select committed_cost from budget_lines where id = $1", [lineId]);
+      expect(line.committed_cost).toBe("36500.00");
+      await expect(as(subUserB, "select submit_bid($1, 30000)", [scopeId])).rejects.toThrow(/no longer taking bids/);
+      expect(await as(subUserB, "select id from subcontracts")).toHaveLength(0);
+    });
+
+    it("lets a sub bill their contract, and approval adds it to job costs", async () => {
+      const [c] = await as<{ id: string }>(subUserA, "select id from subcontracts");
+      await expect(as(subUserB, "select submit_sub_invoice($1, '1', null, 100, null)", [c.id])).rejects.toThrow(/not found/);
+      await expect(as(subUserA, "select submit_sub_invoice($1, '1', null, 40000, null)", [c.id])).rejects.toThrow(/more than what is left/);
+      const [{ submit_sub_invoice: invId }] = await as<{ submit_sub_invoice: string }>(subUserA, "select submit_sub_invoice($1, 'INV-1', '2026-12-01', 12000, 'Rough-in')", [c.id]);
+      await expect(as(subUserA, "update sub_invoices set status = 'paid'")).resolves.toBeDefined();
+      expect((await admin<{ status: string }>("select status from sub_invoices where id = $1", [invId]))[0].status).toBe("submitted");
+      await as(crew, "select approve_sub_invoice($1)", [invId]);
+      const costs = await admin<{ amount: string; vendor: string; category: string; budget_line_id: string }>(
+        "select amount, vendor, category, budget_line_id from cost_entries where source = 'sub_invoice'",
+      );
+      expect(costs).toEqual([{ amount: "12000.00", vendor: "Arctic Plumbing", category: "Plumbing", budget_line_id: lineId }]);
+      await as(crew, "select reject_sub_invoice($1, 'Wrong job')", [invId]);
+      expect(await admin("select id from cost_entries where source = 'sub_invoice'")).toHaveLength(0);
+      expect(await as(subUserB, "select id from sub_invoices")).toHaveLength(0);
+      expect(await as(subUserA, "select status, reject_reason from sub_invoices")).toEqual([{ status: "rejected", reject_reason: "Wrong job" }]);
+    });
+  });
+
   it("anonymous visitors get nothing", async () => {
     await db.query("begin");
     await db.query("set local role anon");

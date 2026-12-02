@@ -1,0 +1,224 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { requireStaff } from "@/lib/auth";
+import { num, text } from "@/lib/form";
+import { createClient } from "@/lib/supabase/server";
+
+const go = (path: string, error?: string): never => {
+  revalidatePath(path);
+  redirect(`${path}${error ? `${path.includes("?") ? "&" : "?"}error=${encodeURIComponent(error)}` : ""}`);
+};
+/** Where to land after an action: the form's "back" field, or a fallback. */
+const backTo = (fd: FormData, fallback: string) => {
+  const b = text(fd, "back");
+  return b && b.startsWith("/") ? b : fallback;
+};
+
+function subFields(fd: FormData) {
+  return {
+    name: text(fd, "name"),
+    trade: text(fd, "trade"),
+    contact_name: text(fd, "contact_name"),
+    email: text(fd, "email")?.toLowerCase() ?? null,
+    phone: text(fd, "phone"),
+    notes: text(fd, "notes"),
+  };
+}
+
+export async function saveSub(fd: FormData) {
+  await requireStaff();
+  const id = text(fd, "id");
+  const fields = subFields(fd);
+  if (!fields.name) go(id ? `/subs/${id}` : "/subs", "A sub needs a name.");
+  const supabase = await createClient();
+  if (id) {
+    const { error } = await supabase.from("subs").update(fields).eq("id", id);
+    go(`/subs/${id}`, error?.message);
+  }
+  const { data, error } = await supabase.from("subs").insert(fields).select("id").single();
+  if (error || !data) go("/subs", error?.message ?? "Could not add the sub.");
+  go(`/subs/${(data as { id: string }).id}`);
+}
+
+export async function deleteSub(fd: FormData) {
+  await requireStaff();
+  const id = text(fd, "id")!;
+  const supabase = await createClient();
+  const { error } = await supabase.from("subs").delete().eq("id", id);
+  if (error) go(`/subs/${id}`, error.code === "23503" ? "This sub has contracts, so it can't be deleted." : error.message);
+  go("/subs");
+}
+
+// ---------------------------------------------------------------------------
+// Scopes of work
+// ---------------------------------------------------------------------------
+
+export async function saveScope(fd: FormData) {
+  await requireStaff();
+  const projectId = text(fd, "project_id")!;
+  const id = text(fd, "id");
+  const title = text(fd, "title");
+  const base = `/projects/${projectId}/scopes`;
+  if (!title) go(id ? `${base}/${id}` : base, "Give the scope a name.");
+  const supabase = await createClient();
+  const fields = {
+    title,
+    description: text(fd, "description"),
+    budget_line_id: text(fd, "budget_line_id"),
+    bid_due: text(fd, "bid_due"),
+  };
+  if (id) {
+    const { error } = await supabase.from("scopes").update(fields).eq("id", id);
+    go(`${base}/${id}`, error?.message);
+  }
+  const { data, error } = await supabase
+    .from("scopes")
+    .insert({ ...fields, project_id: projectId })
+    .select("id")
+    .single();
+  if (error || !data) go(base, error?.message ?? "Could not add the scope.");
+  go(`${base}/${(data as { id: string }).id}`);
+}
+
+export async function deleteScope(fd: FormData) {
+  await requireStaff();
+  const projectId = text(fd, "project_id")!;
+  const supabase = await createClient();
+  const { error } = await supabase.from("scopes").delete().eq("id", text(fd, "id")!);
+  go(`/projects/${projectId}/scopes`, error?.message);
+}
+
+export async function setScopeStatus(fd: FormData) {
+  await requireStaff();
+  const projectId = text(fd, "project_id")!;
+  const id = text(fd, "id")!;
+  const to = text(fd, "to");
+  const path = `/projects/${projectId}/scopes/${id}`;
+  if (!to || !["draft", "bidding", "closed"].includes(to)) go(path, "Unknown status.");
+  const supabase = await createClient();
+  const { error } = await supabase.from("scopes").update({ status: to }).eq("id", id);
+  go(path, error?.message);
+}
+
+export async function saveInvites(fd: FormData) {
+  await requireStaff();
+  const projectId = text(fd, "project_id")!;
+  const scopeId = text(fd, "id")!;
+  const path = `/projects/${projectId}/scopes/${scopeId}`;
+  const wanted = new Set(fd.getAll("sub_ids").map(String));
+  const supabase = await createClient();
+  const { data: current } = await supabase.from("scope_invites").select("sub_id").eq("scope_id", scopeId);
+  const have = new Set((current ?? []).map((r) => r.sub_id as string));
+  const add = [...wanted].filter((s) => !have.has(s));
+  const remove = [...have].filter((s) => !wanted.has(s));
+  if (add.length) {
+    const { error } = await supabase.from("scope_invites").insert(add.map((sub_id) => ({ scope_id: scopeId, sub_id })));
+    if (error) go(path, error.message);
+  }
+  if (remove.length) {
+    const { error } = await supabase.from("scope_invites").delete().eq("scope_id", scopeId).in("sub_id", remove);
+    if (error) go(path, error.message);
+  }
+  go(path);
+}
+
+/** A bid that came in by phone or email, typed in by staff. */
+export async function enterBid(fd: FormData) {
+  await requireStaff();
+  const projectId = text(fd, "project_id")!;
+  const scopeId = text(fd, "id")!;
+  const subId = text(fd, "sub_id");
+  const path = `/projects/${projectId}/scopes/${scopeId}`;
+  if (!subId) go(path, "Pick the sub.");
+  const supabase = await createClient();
+  await supabase.from("scope_invites").upsert({ scope_id: scopeId, sub_id: subId }, { onConflict: "scope_id,sub_id" });
+  const { error } = await supabase
+    .from("sub_bids")
+    .upsert(
+      { scope_id: scopeId, sub_id: subId, amount: num(fd, "amount"), notes: text(fd, "notes"), status: "submitted" },
+      { onConflict: "scope_id,sub_id" },
+    );
+  go(path, error?.message);
+}
+
+export async function awardBid(fd: FormData) {
+  await requireStaff();
+  const projectId = text(fd, "project_id")!;
+  const scopeId = text(fd, "id")!;
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("award_bid", { p_bid_id: text(fd, "bid_id") });
+  go(`/projects/${projectId}/scopes/${scopeId}`, error?.message);
+}
+
+/** A contract with a sub that didn't go through bidding. */
+export async function addSubcontract(fd: FormData) {
+  await requireStaff();
+  const projectId = text(fd, "project_id")!;
+  const path = `/projects/${projectId}/scopes`;
+  const subId = text(fd, "sub_id");
+  const title = text(fd, "title");
+  const amount = num(fd, "amount");
+  if (!subId || !title || !(amount > 0)) go(path, "Pick a sub, describe the work and enter the amount.");
+  const lineId = text(fd, "budget_line_id");
+  const supabase = await createClient();
+  const { error } = await supabase
+    .from("subcontracts")
+    .insert({ project_id: projectId, sub_id: subId, title, amount, budget_line_id: lineId });
+  if (error) go(path, error.message);
+  if (lineId) {
+    const { data: line } = await supabase.from("budget_lines").select("committed_cost").eq("id", lineId).maybeSingle();
+    await supabase
+      .from("budget_lines")
+      .update({ committed_cost: Number(line?.committed_cost ?? 0) + amount })
+      .eq("id", lineId);
+  }
+  go(path);
+}
+
+// ---------------------------------------------------------------------------
+// Sub invoices
+// ---------------------------------------------------------------------------
+
+export async function approveInvoice(fd: FormData) {
+  await requireStaff();
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("approve_sub_invoice", { p_invoice_id: text(fd, "invoice_id") });
+  go(backTo(fd, "/subs"), error?.message);
+}
+
+export async function rejectInvoice(fd: FormData) {
+  await requireStaff();
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("reject_sub_invoice", {
+    p_invoice_id: text(fd, "invoice_id"),
+    p_reason: text(fd, "reason") ?? "",
+  });
+  go(backTo(fd, "/subs"), error?.message);
+}
+
+export async function markInvoicePaid(fd: FormData) {
+  await requireStaff();
+  const supabase = await createClient();
+  const { error } = await supabase
+    .from("sub_invoices")
+    .update({ status: "paid", paid_date: text(fd, "paid_date") ?? new Date().toISOString().slice(0, 10) })
+    .eq("id", text(fd, "invoice_id")!)
+    .eq("status", "approved");
+  go(backTo(fd, "/subs"), error?.message);
+}
+
+/** Staff type in a paper invoice from a sub. */
+export async function enterInvoice(fd: FormData) {
+  await requireStaff();
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("submit_sub_invoice", {
+    p_subcontract_id: text(fd, "subcontract_id"),
+    p_invoice_no: text(fd, "invoice_no") ?? "",
+    p_invoice_date: text(fd, "invoice_date"),
+    p_amount: num(fd, "amount"),
+    p_description: text(fd, "description") ?? "",
+  });
+  go(backTo(fd, "/subs"), error?.message);
+}

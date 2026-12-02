@@ -1,6 +1,6 @@
 import Link from "next/link";
 
-export function ProjectTabs({ id, active }: { id: string; active: "overview" | "budget" | "draws" }) {
+export function ProjectTabs({ id, active }: { id: string; active: "overview" | "budget" | "draws" | "scopes" }) {
   const tab = (key: typeof active, href: string, label: string) => (
     <Link href={href} className={`btn small ${active === key ? "primary" : ""}`}>
       {label}
@@ -11,6 +11,7 @@ export function ProjectTabs({ id, active }: { id: string; active: "overview" | "
       {tab("overview", `/projects/${id}`, "Overview")}
       {tab("budget", `/projects/${id}/budget`, "Budget and costs")}
       {tab("draws", `/projects/${id}/draws`, "Draws")}
+      {tab("scopes", `/projects/${id}/scopes`, "Subs and scopes")}
     </div>
   );
 }
