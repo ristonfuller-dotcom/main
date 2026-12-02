@@ -2,7 +2,7 @@ import Link from "next/link";
 import { requireSub } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { date, money } from "@/lib/format";
-import { sendInvoice } from "./actions";
+import { sendInvoice, setMyTodoDone } from "./actions";
 import { docsForInvoices } from "@/lib/files";
 import { DocLinks } from "@/components/DocLinks";
 import { BID_STATUS_LABEL, INVOICE_BADGE, INVOICE_STATUS_LABEL, ledger, type SubInvoice, type Subcontract } from "@/lib/subs";
@@ -21,6 +21,14 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
     supabase.from("sub_invoices").select("*").order("invoice_date", { ascending: false }),
     supabase.rpc("sub_projects"),
   ]);
+  const today = new Date().toISOString().slice(0, 10);
+  const [{ data: taskRows }, { data: todoRows }] = await Promise.all([
+    supabase.from("schedule_tasks").select("id, project_id, name, start_date, end_date, status").neq("status", "done").order("start_date"),
+    supabase.from("todos").select("id, project_id, kind, title, location, due_date, done_at").order("created_at"),
+  ]);
+  const myTasks = (taskRows ?? []) as { id: string; project_id: string; name: string; start_date: string; end_date: string; status: string }[];
+  const myTodos = ((todoRows ?? []) as { id: string; project_id: string; kind: string; title: string; location: string | null; due_date: string | null; done_at: string | null }[])
+    .filter((t) => !t.done_at);
   const jobName = new Map(((jobs as { id: string; name: string }[] | null) ?? []).map((j) => [j.id, j.name]));
   const myBid = new Map((bids ?? []).map((b) => [b.scope_id as string, b]));
   const cs = (contracts ?? []) as Subcontract[];
@@ -66,6 +74,54 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
         <div className="stat"><div className="label">Paid to you</div><div className="value">{money(total.paid)}</div></div>
         <div className="stat"><div className="label">Left to bill</div><div className="value">{money(total.remaining)}</div></div>
       </div>
+
+      {myTasks.length > 0 && (
+        <>
+          <h2>My schedule</h2>
+          <section className="card table-wrap">
+            <table>
+              <thead><tr><th>Job</th><th>Work</th><th>Start</th><th>End</th></tr></thead>
+              <tbody>
+                {myTasks.map((t) => (
+                  <tr key={t.id}>
+                    <td>{jobName.get(t.project_id)}</td>
+                    <td>{t.name}{t.start_date <= today && t.end_date >= today ? <span className="badge active" style={{ marginLeft: 6 }}>Now</span> : null}</td>
+                    <td className="nowrap">{date(t.start_date)}</td>
+                    <td className="nowrap">{date(t.end_date)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        </>
+      )}
+
+      {myTodos.length > 0 && (
+        <>
+          <h2>My punch list and to-dos</h2>
+          <section className="card table-wrap">
+            <table>
+              <thead><tr><th>Job</th><th>Item</th><th>Where</th><th>Due</th><th></th></tr></thead>
+              <tbody>
+                {myTodos.map((t) => (
+                  <tr key={t.id}>
+                    <td>{jobName.get(t.project_id)}</td>
+                    <td>{t.title}{t.kind === "punch" ? <span className="small muted"> (punch)</span> : null}</td>
+                    <td className="small">{t.location ?? ""}</td>
+                    <td className={`nowrap${t.due_date && t.due_date < today ? " error" : ""}`}>{date(t.due_date)}</td>
+                    <td>
+                      <form action={setMyTodoDone}>
+                        <input type="hidden" name="id" value={t.id} /><input type="hidden" name="done" value="1" />
+                        <button className="btn small primary">Done</button>
+                      </form>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        </>
+      )}
 
       <h2>Asked to bid</h2>
       <section className="card table-wrap">

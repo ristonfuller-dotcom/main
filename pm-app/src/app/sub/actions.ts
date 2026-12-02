@@ -31,3 +31,12 @@ export async function sendInvoice(fd: FormData) {
   const error = await submitInvoiceFromForm(supabase, fd);
   go(back, error ? `error=${encodeURIComponent(error)}` : "sent=1");
 }
+
+/** Mark one of my to-do / punch items done (or not). */
+export async function setMyTodoDone(fd: FormData) {
+  await requireSub();
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("sub_set_todo_done", { p_id: text(fd, "id"), p_done: text(fd, "done") === "1" });
+  revalidatePath("/sub");
+  redirect(error ? `/sub?error=${encodeURIComponent(error.message)}` : "/sub");
+}

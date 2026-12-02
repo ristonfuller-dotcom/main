@@ -29,6 +29,8 @@ async function as<T = Record<string, unknown>>(uid: string, sql: string, params:
   }
 }
 
+const jobIdPlaceholder = () => "00000000-0000-0000-0000-000000000000";
+
 async function signUp(email: string): Promise<string> {
   const [row] = await admin<{ id: string }>("insert into auth.users (email) values ($1) returning id", [email]);
   return row.id;
@@ -455,6 +457,43 @@ d("database rules", () => {
       await as(crew, "insert into client_payments (invoice_id, amount) values ($1, 15500)", [inv.id]);
       expect((await admin<{ status: string }>("select status from client_invoices where id = $1", [inv.id]))[0].status).toBe("paid");
       await expect(as(clientUser, "insert into client_payments (invoice_id, amount) values ($1, 1)", [inv.id])).rejects.toThrow(/row-level security/);
+    });
+  });
+
+  describe("schedule, logs, punch list, selections", () => {
+    it("shows a sub only their own schedule and punch items, and lets them tick them off", async () => {
+      const [p] = await as<{ id: string }>(crew, "insert into projects (name, client_id) values ('Punch job', $1) returning id", [clientId]);
+      const [s1] = await as<{ id: string }>(crew, "insert into subs (name, email) values ('Painter Pete', 'pete@paint.com') returning id");
+      const pete = await signUp("pete@paint.com");
+      await as(crew, "insert into schedule_tasks (project_id, name, start_date, end_date, sub_id) values ($1, 'Paint', '2026-12-10', '2026-12-14', $2), ($1, 'Flooring', '2026-12-15', '2026-12-18', null)", [p.id, s1.id]);
+      const [t] = await as<{ id: string }>(crew, "insert into todos (project_id, kind, title, assigned_sub_id) values ($1, 'punch', 'Touch up hall', $2) returning id", [p.id, s1.id]);
+      await as(crew, "insert into todos (project_id, kind, title) values ($1, 'todo', 'Order trim')", [p.id]);
+      expect(await as(pete, "select name from schedule_tasks")).toEqual([{ name: "Paint" }]);
+      expect(await as(pete, "select title from todos")).toEqual([{ title: "Touch up hall" }]);
+      expect(await as(pete, "select name from sub_projects()")).toEqual([{ name: "Punch job" }]);
+      expect(await as(clientUser, "select name from schedule_tasks where project_id = $1 order by start_date", [p.id])).toHaveLength(2);
+      expect(await as(clientUser, "select id from todos")).toHaveLength(0);
+      await as(pete, "select sub_set_todo_done($1, true)", [t.id]);
+      const [done] = await admin<{ done_by_name: string }>("select done_by_name from todos where id = $1", [t.id]);
+      expect(done.done_by_name).toBe("Painter Pete");
+      await expect(as(clientUser, "select sub_set_todo_done($1, true)", [t.id])).rejects.toThrow(/not found/);
+      expect(await as(pete, "select id from daily_logs")).toHaveLength(0);
+    });
+
+    it("lets the client pick a selection option until it is approved", async () => {
+      const [p] = await as<{ id: string }>(crew, "insert into projects (name, client_id) values ('Selections job', $1) returning id", [clientId]);
+      const [sel] = await as<{ id: string }>(crew, "insert into selections (project_id, category, item, allowance) values ($1, 'Flooring', 'Living room LVP', 4000) returning id", [p.id]);
+      const [o1] = await as<{ id: string }>(crew, "insert into selection_options (selection_id, name, price) values ($1, 'Basic LVP', 3800) returning id", [sel.id]);
+      const [o2] = await as<{ id: string }>(crew, "insert into selection_options (selection_id, name, price) values ($1, 'Oak hardwood', 7200) returning id", [sel.id]);
+      expect(await as(clientUser, "select name from selection_options order by price")).toEqual([{ name: "Basic LVP" }, { name: "Oak hardwood" }]);
+      expect(await as(otherClientUser, "select id from selections")).toHaveLength(0);
+      await expect(as(otherClientUser, "select choose_selection($1, $2, null)", [sel.id, o2.id])).rejects.toThrow(/not found/);
+      await expect(as(clientUser, "select choose_selection($1, $2, null)", [sel.id, o1.id === o2.id ? null : jobIdPlaceholder()])).rejects.toThrow();
+      await as(clientUser, "select choose_selection($1, $2, 'Love it')", [sel.id, o2.id]);
+      const [row] = await admin<{ status: string; chosen_option_id: string }>("select status, chosen_option_id from selections where id = $1", [sel.id]);
+      expect(row).toEqual({ status: "chosen", chosen_option_id: o2.id });
+      await as(crew, "update selections set status = 'approved' where id = $1", [sel.id]);
+      await expect(as(clientUser, "select choose_selection($1, $2, null)", [sel.id, o1.id])).rejects.toThrow(/already approved/);
     });
   });
 

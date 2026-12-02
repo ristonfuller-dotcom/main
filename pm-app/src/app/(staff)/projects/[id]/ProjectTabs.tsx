@@ -14,6 +14,10 @@ export function ProjectTabs({ id, active }: { id: string; active: "overview" | "
       {tab("scopes", `/projects/${id}/scopes`, "Subs and scopes")}
       {tab("cos", `/projects/${id}/change-orders`, "Change orders")}
       {tab("invoices", `/projects/${id}/invoices`, "Client invoices")}
+      {tab("schedule", `/projects/${id}/schedule`, "Schedule")}
+      {tab("logs", `/projects/${id}/logs`, "Daily logs")}
+      {tab("todos", `/projects/${id}/todos`, "To-dos and punch")}
+      {tab("selections", `/projects/${id}/selections`, "Selections")}
     </div>
   );
 }

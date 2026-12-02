@@ -9,13 +9,25 @@ type DB = Awaited<ReturnType<typeof createClient>>;
 export const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
 const ALLOWED = new Set(["application/pdf", "image/jpeg", "image/png", "image/heic"]);
 
+/** Every file picked in a multi-file input. */
+export function pickedFiles(fd: FormData, key = "photos"): File[] {
+  return fd
+    .getAll(key)
+    .filter((f): f is File => f instanceof File && f.size > 0)
+    .map((f) => checkFile(f));
+}
+
+function checkFile(f: File): File {
+  if (f.size > MAX_UPLOAD_BYTES) throw new Error(`${f.name} is over 15 MB. Save a smaller copy and try again.`);
+  if (!ALLOWED.has(f.type)) throw new Error("Attach a PDF or a photo (JPG, PNG or HEIC).");
+  return f;
+}
+
 /** A file from a form, or null if none was picked. Throws a friendly message if it can't be stored. */
 export function pickedFile(fd: FormData, key = "file"): File | null {
   const f = fd.get(key);
   if (!(f instanceof File) || f.size === 0) return null;
-  if (f.size > MAX_UPLOAD_BYTES) throw new Error("That file is over 15 MB. Save a smaller PDF and try again.");
-  if (!ALLOWED.has(f.type)) throw new Error("Attach a PDF or a photo (JPG or PNG).");
-  return f;
+  return checkFile(f);
 }
 
 async function localPath(storagePath: string) {
@@ -29,8 +41,21 @@ async function localPath(storagePath: string) {
 
 /** Saves the file and records it against a sub invoice. Row-level security decides who may. */
 export async function attachToSubInvoice(supabase: DB, file: File, invoice: { id: string; project_id: string }) {
+  return attachDocument(supabase, file, { project_id: invoice.project_id, sub_invoice_id: invoice.id });
+}
+
+/** Saves a photo or file against a daily log (staff only). */
+export async function attachToDailyLog(supabase: DB, file: File, log: { id: string; project_id: string }) {
+  return attachDocument(supabase, file, { project_id: log.project_id, daily_log_id: log.id });
+}
+
+async function attachDocument(
+  supabase: DB,
+  file: File,
+  link: { project_id: string; sub_invoice_id?: string; daily_log_id?: string },
+) {
   const safe = file.name.replace(/[^\w.\- ]+/g, "_").slice(-80) || "invoice.pdf";
-  const storagePath = `${invoice.project_id}/${randomUUID()}-${safe}`;
+  const storagePath = `${link.project_id}/${randomUUID()}-${safe}`;
   const bytes = Buffer.from(await file.arrayBuffer());
 
   if (isLocalMode()) {
@@ -46,8 +71,7 @@ export async function attachToSubInvoice(supabase: DB, file: File, invoice: { id
 
   const { data: me } = await supabase.auth.getUser();
   const { error } = await supabase.from("documents").insert({
-    project_id: invoice.project_id,
-    sub_invoice_id: invoice.id,
+    ...link,
     file_name: file.name || safe,
     content_type: file.type,
     size_bytes: file.size,

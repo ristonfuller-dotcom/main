@@ -65,3 +65,17 @@ export async function clientDeclineChangeOrder(fd: FormData) {
   revalidatePath("/portal");
   redirect(`/portal/change-orders/${id}${error ? `?error=${encodeURIComponent(error.message)}` : ""}`);
 }
+
+export async function clientChooseSelection(fd: FormData) {
+  await requireClient();
+  const projectId = text(fd, "project_id");
+  if (!projectId) return;
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("choose_selection", {
+    p_selection_id: text(fd, "selection_id"),
+    p_option_id: text(fd, "option_id"),
+    p_notes: text(fd, "notes") ?? "",
+  });
+  revalidatePath(`/portal/selections/${projectId}`);
+  redirect(`/portal/selections/${projectId}${error ? `?error=${encodeURIComponent(error.message)}` : "?saved=1"}`);
+}

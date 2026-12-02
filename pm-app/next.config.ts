@@ -5,7 +5,7 @@ const nextConfig: NextConfig = {
   // Local mode's built-in database loads its own files at runtime.
   serverExternalPackages: ["@electric-sql/pglite"],
   // Spreadsheet imports are sent through server actions.
-  experimental: { serverActions: { bodySizeLimit: "20mb" } },
+  experimental: { serverActions: { bodySizeLimit: "100mb" } },
 };
 
 export default nextConfig;

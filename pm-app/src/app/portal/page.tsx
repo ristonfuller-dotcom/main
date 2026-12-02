@@ -21,10 +21,14 @@ export default async function PortalHome() {
     .select("id, name, address, status, contract_price, estimates(id, title, version, status, sent_at)")
     .order("created_at", { ascending: false });
   const projects = (data ?? []) as Row[];
-  const [{ data: coData }, { data: invData }] = await Promise.all([
+  const [{ data: coData }, { data: invData }, { data: selData }, { data: taskData }] = await Promise.all([
     supabase.rpc("client_change_orders"),
     supabase.from("client_invoices").select("id, project_id, number, invoice_date, due_date, status").order("number"),
+    supabase.from("selections").select("project_id, status"),
+    supabase.from("schedule_tasks").select("id, project_id, name, start_date, end_date, status").order("start_date"),
   ]);
+  const sels = (selData ?? []) as { project_id: string; status: string }[];
+  const tasks = (taskData ?? []) as { id: string; project_id: string; name: string; start_date: string; end_date: string; status: string }[];
   const cos = (coData as { id: string; project_id: string; number: number; title: string; price_change: number; status: string }[] | null) ?? [];
   const invs = (invData ?? []) as { id: string; project_id: string; number: number; invoice_date: string; due_date: string | null; status: string }[];
   const invIds = invs.map((i) => i.id);
@@ -78,6 +82,31 @@ export default async function PortalHome() {
             <p className="small muted" style={{ marginTop: "0.5rem" }}>
               No estimates yet.
             </p>
+          )}
+          {sels.some((x) => x.project_id === p.id) && (() => {
+            const mine = sels.filter((x) => x.project_id === p.id);
+            const waiting = mine.filter((x) => x.status === "open").length;
+            return (
+              <p style={{ marginBottom: 0 }}>
+                <Link href={`/portal/selections/${p.id}`}>Selections</Link>{" "}
+                <span className={`badge ${waiting ? "open" : "approved"}`}>{waiting ? `${waiting} waiting on you` : "All picked"}</span>
+              </p>
+            );
+          })()}
+          {tasks.some((t) => t.project_id === p.id && t.status !== "done") && (
+            <>
+              <h3 style={{ marginBottom: 0 }}>Coming up</h3>
+              <table>
+                <tbody>
+                  {tasks.filter((t) => t.project_id === p.id && t.status !== "done").slice(0, 6).map((t) => (
+                    <tr key={t.id}>
+                      <td>{t.name}</td>
+                      <td className="small muted nowrap">{date(t.start_date)} to {date(t.end_date)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </>
           )}
           {cos.some((c) => c.project_id === p.id) && (
             <>
