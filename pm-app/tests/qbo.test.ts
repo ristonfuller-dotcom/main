@@ -50,3 +50,45 @@ describe("QuickBooks connection", () => {
     expect(u.searchParams.get("state")).toBe("xyz");
   });
 });
+
+describe("QuickBooks jobs and payments", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+  it("puts each job under its client, and reads open balances", async () => {
+    vi.stubEnv("QBO_CLIENT_ID", "abc");
+    vi.stubEnv("QBO_CLIENT_SECRET", "s");
+    vi.stubEnv("QBO_REDIRECT_URI", "https://jobs.example.com/qbo/callback");
+    const calls: { method: string; url: string; body?: unknown }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      const u = decodeURIComponent(url);
+      calls.push({ method: init.method!, url: u, body: init.body ? JSON.parse(String(init.body)) : undefined });
+      const json = (x: unknown) => new Response(JSON.stringify(x), { status: 200 });
+      if (u.includes("from Customer")) return json({ QueryResponse: {} });
+      if (u.includes("/customer?")) {
+        const b = JSON.parse(String(init.body));
+        return json({ Customer: { Id: b.ParentRef ? "200" : "100" } });
+      }
+      if (u.includes("from Bill")) return json({ QueryResponse: { Bill: [{ Id: "7", Balance: 0, TotalAmt: 500 }] } });
+      return json({});
+    });
+    const fakeDb = {
+      from: () => ({
+        select: () => ({ maybeSingle: async () => ({ data: { realm_id: "1", access_token: "t", refresh_token: "r", access_expires_at: "2999-01-01", expense_account: "Subs", income_item: "Construction" } }) }),
+      }),
+    };
+    const { qboClient } = await import("@/lib/qbo");
+    const qb = await qboClient(fakeDb as never);
+    expect(await qb.findOrCreateJob("Smith addition", "Jane Smith")).toBe("200");
+    const posts = calls.filter((c) => c.method === "POST");
+    expect(posts[0].body).toEqual({ DisplayName: "Jane Smith" });
+    expect(posts[1].body).toEqual({ DisplayName: "Smith addition", ParentRef: { value: "100" }, Job: true, BillWithParent: true });
+    // In-house job: no client, so the job is a top-level customer.
+    expect(await qb.findOrCreateJob("Fourplex 5", null)).toBe("100");
+    expect(calls.filter((c) => c.method === "POST").at(-1)!.body).toEqual({ DisplayName: "Fourplex 5" });
+    const bal = await qb.balances("Bill", ["7"]);
+    expect(bal.get("7")).toEqual({ balance: 0, total: 500 });
+    expect(calls.at(-1)!.url).toContain("select * from Bill where Id IN ('7')");
+  });
+});

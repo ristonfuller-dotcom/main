@@ -7,7 +7,11 @@ import { text } from "@/lib/form";
 import { gatherBills, gatherInvoices, sendAllToQuickBooks } from "@/lib/qbo-sync";
 import { createClient } from "@/lib/supabase/server";
 
-const back = (q: string): never => {
+const back = (q: string, to?: string | null): never => {
+  if (to === "/subs") {
+    revalidatePath("/subs");
+    redirect(`/subs?${q}`);
+  }
   revalidatePath("/settings");
   redirect(`/settings?${q}#quickbooks`);
 };
@@ -29,22 +33,27 @@ export async function disconnectQbo() {
   back("qbo=disconnected");
 }
 
-export async function sendToQuickBooks() {
+export async function sendToQuickBooks(fd?: FormData) {
   await requireOwner();
+  const to = fd ? text(fd, "back") : null;
   const supabase = await createClient();
+  let q: string;
   try {
     const r = await sendAllToQuickBooks(supabase);
-    back(`qbo_sent=${r.bills},${r.invoices}${r.errors.length ? `&qbo_error=${encodeURIComponent(r.errors.slice(0, 3).join(" · "))}` : ""}`);
+    q = `qbo_sent=${r.bills},${r.invoices},${r.paidBills},${r.paidInvoices}${r.errors.length ? `&qbo_error=${encodeURIComponent(r.errors.slice(0, 3).join(" · "))}` : ""}`;
   } catch (e) {
-    back(`qbo_error=${encodeURIComponent((e as Error).message)}`);
+    q = `qbo_error=${encodeURIComponent((e as Error).message)}`;
   }
+  back(q, to);
 }
 
 /** After importing the CSV into QuickBooks by hand: remember those as sent. */
-export async function markExportedAsSent() {
+export async function markExportedAsSent(fd?: FormData) {
   await requireOwner();
+  const to = fd ? text(fd, "back") : null;
   const supabase = await createClient();
-  const [bills, invoices] = await Promise.all([gatherBills(supabase, true), gatherInvoices(supabase, true)]);
+  // From the Subs page only the bills were downloaded.
+  const [bills, invoices] = await Promise.all([gatherBills(supabase, true), to === "/subs" ? Promise.resolve([]) : gatherInvoices(supabase, true)]);
   const now = new Date().toISOString();
   const rows = [
     ...bills.map((b) => ({ entity: "sub_invoice", local_id: b.id, qbo_id: "csv", synced_at: now, error: null })),
@@ -52,7 +61,7 @@ export async function markExportedAsSent() {
   ];
   if (rows.length) {
     const { error } = await supabase.from("qbo_links").upsert(rows, { onConflict: "entity,local_id" });
-    if (error) back(`qbo_error=${encodeURIComponent(error.message)}`);
+    if (error) back(`qbo_error=${encodeURIComponent(error.message)}`, to);
   }
-  back(`qbo_marked=${rows.length}`);
+  back(`qbo_marked=${rows.length}`, to);
 }

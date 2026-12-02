@@ -19,10 +19,14 @@ export async function QuickBooksSection({ isOwner, params }: { isOwner: boolean;
       <h2 style={{ margin: 0 }}>QuickBooks Online</h2>
       {params.qbo === "connected" && <p className="success">QuickBooks is connected.</p>}
       {params.qbo === "failed" && <p className="error">Connecting to QuickBooks didn&apos;t work{params.why ? `: ${params.why}` : ""}.</p>}
-      {sent && <p className="success">Sent {sent[0]} bill(s) and {sent[1]} invoice(s) to QuickBooks.</p>}
+      {sent && <p className="success">Sent {sent[0]} bill(s) and {sent[1]} invoice(s) to QuickBooks.{sent[2] ? ` ${sent[2]} sub invoice(s) paid in QuickBooks are now marked paid here.` : ""}{sent[3] ? ` ${sent[3]} client payment(s) recorded from QuickBooks.` : ""}</p>}
       {params.qbo_marked && <p className="success">Marked {params.qbo_marked} item(s) as entered in QuickBooks.</p>}
       {params.qbo_error && <p className="error">{params.qbo_error}</p>}
 
+      <p className="small muted" style={{ margin: 0 }}>
+        The Job Manager runs the jobs; QuickBooks keeps the books. Approved sub invoices go over as bills and client invoices as invoices,
+        each tagged to the job. You pay, receive and reconcile the bank in QuickBooks; once connected, payments made there show up here.
+      </p>
       <p className="small" style={{ margin: 0 }}>
         Waiting to go to QuickBooks: <strong>{bills.length}</strong> approved sub invoice(s) as bills, and{" "}
         <strong>{invoices.length}</strong> client invoice(s).
@@ -37,7 +41,7 @@ export async function QuickBooksSection({ isOwner, params }: { isOwner: boolean;
           {isOwner && (
             <>
               <form action={sendToQuickBooks}>
-                <button className="btn primary" disabled={!bills.length && !invoices.length}>Send to QuickBooks now</button>
+                <button className="btn primary">Send to QuickBooks and check payments</button>
               </form>
               <form action={saveQboSettings} className="row">
                 <label>Expense account for sub bills<input name="expense_account" defaultValue={st.expense_account} /></label>

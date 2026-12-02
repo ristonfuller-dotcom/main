@@ -124,17 +124,43 @@ export async function qboClient(supabase: DB) {
     const made = await call<Record<string, { Id: string }>>("POST", `/${entity.toLowerCase()}`, { DisplayName: clean });
     return made[entity].Id;
   };
+  /**
+   * The job as a QuickBooks customer, under its client when there is one
+   * (Client:Job), so bills (costs) and invoices (income) land on the same job.
+   */
+  const findOrCreateJob = async (job: string, client: string | null): Promise<string> => {
+    const name = job.trim().slice(0, 100);
+    const found = await query<{ Id: string }>("Customer", `DisplayName = '${esc(name)}'`);
+    if (found[0]) return found[0].Id;
+    const parent = client && client.trim().toLowerCase() !== name.toLowerCase() ? await findOrCreate("Customer", client) : null;
+    const made = await call<{ Customer: { Id: string } }>("POST", "/customer", {
+      DisplayName: name,
+      ...(parent ? { ParentRef: { value: parent }, Job: true, BillWithParent: true } : {}),
+    });
+    return made.Customer.Id;
+  };
+  /** Open balance of bills or invoices already sent, by QuickBooks id. */
+  const balances = async (entity: "Bill" | "Invoice", ids: string[]): Promise<Map<string, { balance: number; total: number }>> => {
+    const out = new Map<string, { balance: number; total: number }>();
+    for (let i = 0; i < ids.length; i += 100) {
+      const chunk = ids.slice(i, i + 100).map((x) => `'${esc(x)}'`).join(", ");
+      for (const r of await query<{ Id: string; Balance: number; TotalAmt: number }>(entity, `Id IN (${chunk})`)) {
+        out.set(r.Id, { balance: Number(r.Balance), total: Number(r.TotalAmt) });
+      }
+    }
+    return out;
+  };
   const byName = async (entity: "Account" | "Item", name: string): Promise<string> => {
     const found = await query<{ Id: string }>(entity, `Name = '${esc(name)}'`);
     if (!found[0]) throw new Error(`QuickBooks has no ${entity.toLowerCase()} named "${name}". Change it in Settings or add it in QuickBooks.`);
     return found[0].Id;
   };
 
-  return { conn, call, query, findOrCreate, byName };
+  return { conn, call, query, findOrCreate, findOrCreateJob, balances, byName };
 }
 
-export type BillInput = { vendor: string; job: string; date: string; docNumber: string | null; amount: number; description: string };
-export type InvoiceInput = { customer: string; date: string; dueDate: string | null; docNumber: string; lines: { description: string; amount: number }[] };
+export type BillInput = { vendor: string; job: string; client?: string | null; date: string; docNumber: string | null; amount: number; description: string };
+export type InvoiceInput = { customer: string; client?: string | null; date: string; dueDate: string | null; docNumber: string; lines: { description: string; amount: number }[] };
 
 /** The Bill as QuickBooks wants it: one expense line, tagged to the job (customer) for job costing. */
 export function billPayload(b: BillInput, ids: { vendorId: string; accountId: string; jobCustomerId: string }) {

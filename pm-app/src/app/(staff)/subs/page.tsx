@@ -5,14 +5,22 @@ import { ledger, type SubInvoice, type Subcontract } from "@/lib/subs";
 import { SubInvoiceTable } from "@/components/SubInvoiceTable";
 import { enterInvoice, saveSub } from "./actions";
 import { docsForInvoices } from "@/lib/files";
+import { getProfile } from "@/lib/auth";
+import { gatherBills } from "@/lib/qbo-sync";
+import { markExportedAsSent, sendToQuickBooks } from "../settings/qbo-actions";
 
 export const metadata = { title: "Subs" };
 
 type Sub = { id: string; name: string; trade: string | null; contact_name: string | null; email: string | null; phone: string | null };
 
-export default async function SubsPage({ searchParams }: { searchParams: Promise<{ error?: string; approved?: string }> }) {
-  const { error, approved } = await searchParams;
+export default async function SubsPage({ searchParams }: { searchParams: Promise<{ error?: string; approved?: string; qbo_sent?: string; qbo_error?: string; qbo_marked?: string }> }) {
+  const { error, approved, qbo_sent, qbo_error, qbo_marked } = await searchParams;
   const supabase = await createClient();
+  const me = await getProfile();
+  const isOwner = me?.role === "owner";
+  const [toQbo, { data: qboStatus }] = await Promise.all([gatherBills(supabase, true), supabase.rpc("qbo_status")]);
+  const qboConnected = !!(qboStatus as { connected?: boolean } | null)?.connected;
+  const sentCounts = qbo_sent?.split(",");
   const [{ data: subs }, { data: contracts }, { data: invoices }, { data: projects }, { data: logins }] = await Promise.all([
     supabase.from("subs").select("id, name, trade, contact_name, email, phone").order("name"),
     supabase.from("subcontracts").select("id, sub_id, project_id, title, amount"),
@@ -40,7 +48,43 @@ export default async function SubsPage({ searchParams }: { searchParams: Promise
         <h1>Subs</h1>
       </div>
       {error && <p className="error">{error}</p>}
-      {approved && <p className="success">Approved {approved} invoice{approved === "1" ? "" : "s"}. They are now in each job&apos;s costs.</p>}
+      {approved && <p className="success">Approved {approved} invoice{approved === "1" ? "" : "s"}. They are now in each job&apos;s costs and ready for QuickBooks.</p>}
+      {sentCounts && <p className="success">Sent {sentCounts[0]} bill(s) to QuickBooks.{sentCounts[2] && sentCounts[2] !== "0" ? ` ${sentCounts[2]} paid in QuickBooks, now marked paid here.` : ""}</p>}
+      {qbo_marked && <p className="success">Marked {qbo_marked} item(s) as entered in QuickBooks.</p>}
+      {qbo_error && <p className="error">{qbo_error}</p>}
+
+      {isOwner && (toQbo.length > 0 || qboConnected) && (
+        <section className="card stack">
+          <h2 style={{ margin: 0 }}>Send to QuickBooks</h2>
+          <p className="small" style={{ margin: 0 }}>
+            <strong>{toQbo.length}</strong> approved invoice{toQbo.length === 1 ? "" : "s"} ({money(toQbo.reduce((t, b) => t + b.amount, 0))}) waiting to go to QuickBooks as bills, each tagged to its job.
+            Pay them in QuickBooks.
+          </p>
+          <div className="row">
+            {qboConnected ? (
+              <form action={sendToQuickBooks}>
+                <input type="hidden" name="back" value="/subs" />
+                <button className="btn primary">Send to QuickBooks and check payments</button>
+              </form>
+            ) : (
+              <>
+                <a className="btn primary" href="/exports/qbo-bills">Download bills for QuickBooks (CSV)</a>
+                {toQbo.length > 0 && (
+                  <form action={markExportedAsSent}>
+                    <input type="hidden" name="back" value="/subs" />
+                    <button className="btn small">I imported these, don&apos;t list them again</button>
+                  </form>
+                )}
+              </>
+            )}
+          </div>
+          {!qboConnected && (
+            <p className="small muted" style={{ margin: 0 }}>
+              In QuickBooks: Settings → Import data → Bills, then pick this file. Once QuickBooks is connected, this becomes one button and payments made there come back here by themselves.
+            </p>
+          )}
+        </section>
+      )}
 
       <h2>Invoices to approve or pay</h2>
       <p className="small muted" style={{ marginTop: 0 }}>

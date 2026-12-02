@@ -4,6 +4,14 @@ import type { createClient } from "./supabase/server";
 
 type DB = Awaited<ReturnType<typeof createClient>>;
 
+async function clientNames(supabase: DB, projects: { id: unknown; client_id?: unknown }[]): Promise<Map<string, string>> {
+  const ids = [...new Set(projects.map((p) => p.client_id as string | null).filter(Boolean))] as string[];
+  if (!ids.length) return new Map();
+  const { data } = await supabase.from("clients").select("id, name").in("id", ids);
+  const name = new Map((data ?? []).map((c) => [c.id as string, c.name as string]));
+  return new Map(projects.filter((p) => p.client_id).map((p) => [p.id as string, name.get(p.client_id as string) ?? ""]));
+}
+
 async function synced(supabase: DB, entity: string): Promise<Set<string>> {
   const { data } = await supabase.from("qbo_links").select("local_id, qbo_id").eq("entity", entity);
   return new Set((data ?? []).filter((r) => r.qbo_id).map((r) => r.local_id as string));
@@ -14,12 +22,13 @@ export async function gatherBills(supabase: DB, onlyUnsent: boolean): Promise<(B
   const [{ data: invs }, { data: subs }, { data: projects }, { data: contracts }, done] = await Promise.all([
     supabase.from("sub_invoices").select("*").in("status", ["approved", "paid"]).order("invoice_date"),
     supabase.from("subs").select("id, name"),
-    supabase.from("projects").select("id, name"),
+    supabase.from("projects").select("id, name, client_id"),
     supabase.from("subcontracts").select("id, title"),
     onlyUnsent ? synced(supabase, "sub_invoice") : Promise.resolve(new Set<string>()),
   ]);
   const sub = new Map((subs ?? []).map((s) => [s.id as string, s.name as string]));
   const job = new Map((projects ?? []).map((p) => [p.id as string, p.name as string]));
+  const clientOf = await clientNames(supabase, projects ?? []);
   const title = new Map((contracts ?? []).map((c) => [c.id as string, c.title as string]));
   return (invs ?? [])
     .filter((i) => !done.has(i.id as string))
@@ -27,6 +36,7 @@ export async function gatherBills(supabase: DB, onlyUnsent: boolean): Promise<(B
       id: i.id as string,
       vendor: sub.get(i.sub_id as string) ?? "Unknown sub",
       job: job.get(i.project_id as string) ?? "Job",
+      client: clientOf.get(i.project_id as string) ?? null,
       date: i.invoice_date as string,
       docNumber: (i.invoice_no as string | null) ?? null,
       amount: Number(i.amount),
@@ -53,7 +63,9 @@ export async function gatherInvoices(supabase: DB, onlyUnsent: boolean): Promise
     const p = proj.get(i.project_id as string);
     return {
       id: i.id as string,
-      customer: (p?.client_id && client.get(p.client_id as string)) || (p?.name as string) || "Customer",
+      // The job is the QuickBooks customer (under its client), same as on the bills.
+      customer: (p?.name as string) || "Customer",
+      client: (p?.client_id && client.get(p.client_id as string)) || null,
       date: i.invoice_date as string,
       dueDate: (i.due_date as string | null) ?? null,
       docNumber: `${p?.number ?? ""}-${i.number}`,
@@ -63,7 +75,7 @@ export async function gatherInvoices(supabase: DB, onlyUnsent: boolean): Promise
 }
 
 /** Sends everything not sent yet. Returns counts and the first error, if any. */
-export async function sendAllToQuickBooks(supabase: DB): Promise<{ bills: number; invoices: number; errors: string[] }> {
+export async function sendAllToQuickBooks(supabase: DB): Promise<{ bills: number; invoices: number; errors: string[]; paidBills: number; paidInvoices: number }> {
   const qb = await qboClient(supabase);
   const errors: string[] = [];
   const record = (entity: string, localId: string, qboId: string | null, error: string | null) =>
@@ -78,7 +90,8 @@ export async function sendAllToQuickBooks(supabase: DB): Promise<{ bills: number
     const accountId = await qb.byName("Account", qb.conn.expense_account);
     for (const b of billList) {
       try {
-        const [vendorId, jobCustomerId] = await Promise.all([qb.findOrCreate("Vendor", b.vendor), qb.findOrCreate("Customer", b.job)]);
+        const vendorId = await qb.findOrCreate("Vendor", b.vendor);
+        const jobCustomerId = await qb.findOrCreateJob(b.job, b.client ?? null);
         const r = await qb.call<{ Bill: { Id: string } }>("POST", "/bill", billPayload(b, { vendorId, accountId, jobCustomerId }));
         await record("sub_invoice", b.id, r.Bill.Id, null);
         bills++;
@@ -95,7 +108,7 @@ export async function sendAllToQuickBooks(supabase: DB): Promise<{ bills: number
     const itemId = await qb.byName("Item", qb.conn.income_item);
     for (const i of invList) {
       try {
-        const customerId = await qb.findOrCreate("Customer", i.customer);
+        const customerId = await qb.findOrCreateJob(i.customer, i.client ?? null);
         const r = await qb.call<{ Invoice: { Id: string } }>("POST", "/invoice", invoicePayload(i, { customerId, itemId }));
         await record("client_invoice", i.id, r.Invoice.Id, null);
         invoices++;
@@ -105,5 +118,61 @@ export async function sendAllToQuickBooks(supabase: DB): Promise<{ bills: number
       }
     }
   }
-  return { bills, invoices, errors };
+  const paid = await pullPaymentsFromQuickBooks(supabase, qb).catch((e) => {
+    errors.push(`Checking payments: ${(e as Error).message}`);
+    return { bills: 0, invoices: 0 };
+  });
+  return { bills, invoices, errors, paidBills: paid.bills, paidInvoices: paid.invoices };
+}
+
+/**
+ * Money moves in QuickBooks. Bring the result back: a bill paid in full there
+ * marks the sub invoice paid here; a payment on an invoice there is recorded
+ * here so the job and the client portal show it.
+ */
+export async function pullPaymentsFromQuickBooks(supabase: DB, qb: Awaited<ReturnType<typeof qboClient>>) {
+  const today = new Date().toISOString().slice(0, 10);
+  const { data: links } = await supabase.from("qbo_links").select("entity, local_id, qbo_id");
+  const real = (links ?? []).filter((l) => l.qbo_id && l.qbo_id !== "csv");
+  let bills = 0;
+  let invoices = 0;
+
+  const billLinks = real.filter((l) => l.entity === "sub_invoice");
+  if (billLinks.length) {
+    const { data: open } = await supabase.from("sub_invoices").select("id").eq("status", "approved").in("id", billLinks.map((l) => l.local_id as string));
+    const openIds = new Set((open ?? []).map((r) => r.id as string));
+    const pending = billLinks.filter((l) => openIds.has(l.local_id as string));
+    if (pending.length) {
+      const bal = await qb.balances("Bill", pending.map((l) => l.qbo_id as string));
+      const paidIds = pending.filter((l) => bal.get(l.qbo_id as string)?.balance === 0).map((l) => l.local_id as string);
+      if (paidIds.length) {
+        await supabase.from("sub_invoices").update({ status: "paid", paid_date: today }).in("id", paidIds).eq("status", "approved");
+        bills = paidIds.length;
+      }
+    }
+  }
+
+  const invLinks = real.filter((l) => l.entity === "client_invoice");
+  if (invLinks.length) {
+    const { data: open } = await supabase.from("client_invoices").select("id").eq("status", "sent").in("id", invLinks.map((l) => l.local_id as string));
+    const openIds = new Set((open ?? []).map((r) => r.id as string));
+    const pending = invLinks.filter((l) => openIds.has(l.local_id as string));
+    if (pending.length) {
+      const bal = await qb.balances("Invoice", pending.map((l) => l.qbo_id as string));
+      const { data: pays } = await supabase.from("client_payments").select("invoice_id, amount").in("invoice_id", pending.map((l) => l.local_id as string));
+      for (const l of pending) {
+        const b = bal.get(l.qbo_id as string);
+        if (!b) continue;
+        const paidThere = Math.round((b.total - b.balance) * 100);
+        const paidHere = Math.round((pays ?? []).filter((p) => p.invoice_id === l.local_id).reduce((s, p) => s + Number(p.amount), 0) * 100);
+        if (paidThere > paidHere) {
+          const { error } = await supabase.from("client_payments").insert({
+            invoice_id: l.local_id, amount: (paidThere - paidHere) / 100, paid_date: today, method: "QuickBooks", reference: `QuickBooks invoice ${l.qbo_id}`,
+          });
+          if (!error) invoices++;
+        }
+      }
+    }
+  }
+  return { bills, invoices };
 }

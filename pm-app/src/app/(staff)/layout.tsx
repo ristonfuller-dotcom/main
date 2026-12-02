@@ -16,7 +16,6 @@ export default async function StaffLayout({ children }: { children: React.ReactN
           <Link href="/subs">Subs</Link>
           <Link href="/catalog">Price list</Link>
           <Link href="/bid-helper">Bid helper</Link>
-          {profile.role === "owner" && <Link href="/bank">Bank</Link>}
           <Link href="/import">Import</Link>
           <Link href="/settings">Settings</Link>
         </nav>
