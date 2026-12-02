@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { SideNav } from "@/components/SideNav";
 import { requireStaff } from "@/lib/auth";
 import { ROLE_LABEL } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
@@ -12,39 +12,26 @@ export default async function StaffLayout({ children }: { children: React.ReactN
     supabase.from("sub_invoices").select("id", { count: "exact", head: true }).eq("status", "submitted"),
   ]);
   const waiting = count ?? 0;
+  const who = `${profile.full_name || profile.email} · ${ROLE_LABEL[profile.role]}`;
+  const main = [
+    { href: "/today", label: "Today" },
+    { href: "/projects", label: "Jobs" },
+    { href: "/bills", label: "Bills", count: waiting },
+    { href: "/schedule", label: "Schedule" },
+    { href: "/subs", label: "Subs" },
+    { href: "/equipment", label: "Equipment" },
+  ];
+  const more = [
+    ...(clients ? [{ href: "/clients", label: "Clients" }, { href: "/catalog", label: "Price list" }] : []),
+    { href: "/bid-helper", label: "Bid helper ($/sf)" },
+    { href: "/subs/paperwork", label: "Sub paperwork report" },
+    { href: "/import", label: "Import from Yardi" },
+    { href: "/settings", label: "Settings" },
+  ];
   return (
-    <>
-      <header className="topbar no-print">
-        <Link href="/today" className="brand">
-          Job Manager
-        </Link>
-        <nav>
-          <Link href="/today">Today</Link>
-          <Link href="/projects">Jobs</Link>
-          <Link href="/schedule">Schedule</Link>
-          <Link href="/bills">Bills{waiting ? <span className="nav-count">{waiting}</span> : null}</Link>
-          <Link href="/subs">Subs</Link>
-          <Link href="/equipment">Equipment</Link>
-          <details className="nav-more">
-            <summary>More</summary>
-            <div className="nav-menu">
-              {clients && <Link href="/clients">Clients</Link>}
-              {clients && <Link href="/catalog">Price list</Link>}
-              <Link href="/bid-helper">Bid helper ($/sf)</Link>
-              <Link href="/subs/paperwork">Sub paperwork report</Link>
-              <Link href="/import">Import from Yardi</Link>
-              <Link href="/settings">Settings</Link>
-            </div>
-          </details>
-        </nav>
-        <form action="/auth/signout" method="post" className="who">
-          <span className="hide-sm">
-            {profile.full_name || profile.email} · {ROLE_LABEL[profile.role]}
-          </span>
-          <button type="submit">Sign out</button>
-        </form>
-      </header>
+    <div className="shell">
+      <SideNav main={main} more={more} who={who} />
       <main className="page">{children}</main>
-    </>
+    </div>
   );
 }
