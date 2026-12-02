@@ -69,7 +69,11 @@ export default async function ImportPage({
           </label>
           <label className="check">
             <input type="checkbox" name="only_construction" defaultChecked /> Construction accounts only (152… Buildings).
-            Skips loan payments, interest, utilities and rent items.
+            Skips loan payments, utilities and rent items.
+          </label>
+          <label className="check">
+            <input type="checkbox" name="include_financing" defaultChecked /> Also bring in bank and loan costs: loan
+            interest, loan and inspection fees, bank fees, builders risk insurance. Loan principal is never a cost.
           </label>
           <div>
             <button className="btn primary">Import payee ledger</button>

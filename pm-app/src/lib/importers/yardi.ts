@@ -174,6 +174,22 @@ export function isConstructionAccount(account: string): boolean {
   return /^152\d*/.test(account.trim()) || /building|construction in progress|cip\b/i.test(account);
 }
 
+/**
+ * Bank and loan costs that belong to the job even though Yardi books them
+ * outside the Buildings account: loan interest (interest reserve), loan and
+ * inspection fees taken by the lender, bank fees, builders risk insurance.
+ * Loan principal and transfers are not costs and are left out.
+ */
+export function financingCategory(e: Pick<LedgerEntry, "account" | "description" | "vendor">): string | null {
+  const acct = e.account.toLowerCase();
+  const desc = e.description.toLowerCase();
+  if (/interest/.test(acct) || /interest reserve|loan interest|note payable interest|interest payment/.test(desc)) return "Construction Loan Interest";
+  if (/loan fee|origination|draw fee|inspection fee|commitment fee|closing cost|title fee|lender fee/.test(desc)) return "Loan Fees";
+  if (/bank(ing)? fees?|bank charge|wire fee/.test(acct) || /bank fee|wire fee|service charge/.test(desc)) return "Bank Fees";
+  if (/builders risk/.test(acct)) return "Builders Risk";
+  return null;
+}
+
 // ---------------------------------------------------------------------------
 // Category guessing for ledger rows. Keywords in the vendor name and bill
 // description come first (a roofing bill from the framing sub is still

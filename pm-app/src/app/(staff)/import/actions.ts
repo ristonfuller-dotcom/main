@@ -8,7 +8,7 @@ import { createClient } from "@/lib/supabase/server";
 import { readFirstSheet } from "@/lib/importers/xlsx";
 import {
   UNCATEGORIZED,
-  guessCategory,
+  financingCategory, guessCategory,
   isConstructionAccount,
   isJobCostSummary,
   isPayeeLedger,
@@ -136,7 +136,10 @@ export async function importLedger(fd: FormData) {
   }
 
   const onlyConstruction = bool(fd, "only_construction");
-  const picked = ledger.entries.filter((e) => !onlyConstruction || isConstructionAccount(e.account));
+  const withFinancing = bool(fd, "include_financing");
+  const picked = ledger.entries.filter(
+    (e) => !onlyConstruction || isConstructionAccount(e.account) || (withFinancing && financingCategory(e) !== null),
+  );
   if (!picked.length) fail("No construction cost rows found. Untick 'construction accounts only' to import everything.");
 
   const { data: known } = await supabase.from("vendor_categories").select("vendor, category");
@@ -151,7 +154,10 @@ export async function importLedger(fd: FormData) {
     invoice_no: e.invoiceNo || null,
     description: e.description || null,
     account: e.account || null,
-    category: guessCategory(e.vendor, e.description, knownMap) ?? UNCATEGORIZED,
+    category:
+      (isConstructionAccount(e.account) ? null : financingCategory(e)) ??
+      guessCategory(e.vendor, e.description, knownMap) ??
+      UNCATEGORIZED,
     amount: e.amount,
     source: "yardi_payee_ledger",
     import_batch: batch,

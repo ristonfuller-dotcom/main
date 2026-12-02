@@ -68,3 +68,17 @@ describe("Payee Ledger", () => {
     expect(guessCategory("Joe", "misc")).toBeNull();
   });
 });
+
+describe("bank and loan costs", () => {
+  it("finds interest, loan fees, bank fees and builders risk, but not principal", async () => {
+    const { financingCategory } = await import("@/lib/importers/yardi");
+    const f = (account: string, description: string) => financingCategory({ account, description, vendor: "" });
+    expect(f("70300000 – Note Payable Interest", "Monthly Interest Payment")).toBe("Construction Loan Interest");
+    expect(f("22200000 – Mortgage Principal - Northrim Bank", "Loan Fee Withdrawal 10/27/2025")).toBe("Loan Fees");
+    expect(f("22200000 – Mortgage Principal - Northrim Bank", "Inspection Fee 10/27/2025")).toBe("Loan Fees");
+    expect(f("22200000 – Mortgage Principal - Northrim Bank", "Northrim Construction Draw")).toBeNull();
+    expect(f("67400000 – Banking Fees", "Account Verification")).toBe("Bank Fees");
+    expect(f("51850000 – Insurance - Builders Risk Insurance", "Policy")).toBe("Builders Risk");
+    expect(f("56100000 – Utilities - Vacant Suite", "Electric")).toBeNull();
+  });
+});
