@@ -4,6 +4,7 @@
 import "server-only";
 import { cookies } from "next/headers";
 import { asAdmin, asUser } from "./db";
+import { SESSION_MAX_AGE, readSession, signSession } from "./session";
 
 export const LOCAL_COOKIE = "pm_local_uid";
 
@@ -232,8 +233,8 @@ async function rpc(uid: string | null, fn: string, args: Record<string, unknown>
 
 async function currentUser(): Promise<{ id: string; email: string } | null> {
   const store = await cookies();
-  const uid = store.get(LOCAL_COOKIE)?.value;
-  if (!uid || !/^[0-9a-f-]{36}$/i.test(uid)) return null;
+  const uid = readSession(store.get(LOCAL_COOKIE)?.value);
+  if (!uid) return null;
   const rows = await asAdmin((db) => db.query<{ id: string; email: string }>("select id, email from auth.users where id = $1", [uid]));
   return rows.rows[0] ?? null;
 }
@@ -254,7 +255,7 @@ export async function createLocalClient() {
   };
 }
 
-/** Local sign-in: no email is sent. Finds or creates the login and sets the cookie. */
+/** Finds or creates the login for an email and sets the signed cookie. */
 export async function localSignIn(email: string): Promise<void> {
   const clean = email.trim().toLowerCase();
   const id = await asAdmin(async (db) => {
@@ -263,7 +264,13 @@ export async function localSignIn(email: string): Promise<void> {
     const made = await db.query<{ id: string }>("insert into auth.users (email) values ($1) returning id", [clean]);
     return made.rows[0].id;
   });
-  (await cookies()).set(LOCAL_COOKIE, id, { httpOnly: true, sameSite: "lax", path: "/", maxAge: 60 * 60 * 24 * 30 });
+  (await cookies()).set(LOCAL_COOKIE, signSession(id), {
+    httpOnly: true,
+    sameSite: "lax",
+    path: "/",
+    maxAge: SESSION_MAX_AGE,
+    secure: process.env.PM_ONLINE === "1",
+  });
 }
 
 /** People who have signed in locally, for the quick switch on the sign-in page. */

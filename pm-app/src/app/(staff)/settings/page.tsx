@@ -161,6 +161,33 @@ export default async function SettingsPage({
         </div>
       </section>
       <QuickBooksSection isOwner={isOwner} params={sp} />
+      {isOwner && process.env.PM_LOCAL === "1" ? (
+        <section className="card stack" id="backup">
+          <h2 style={{ margin: 0 }}>Backup</h2>
+          <p className="small muted" style={{ margin: 0 }}>
+            One file with every job, bill, sub and uploaded PDF and photo. Keep a copy somewhere safe.
+          </p>
+          <div>
+            <a className="btn" href="/exports/backup">Download a full backup</a>
+          </div>
+          <details>
+            <summary>Restore from a backup</summary>
+            <form action="/exports/backup" method="post" encType="multipart/form-data" className="stack" style={{ marginTop: 8 }}>
+              <p className="small" style={{ margin: 0 }}>
+                This replaces everything in this app with the backup. What&apos;s here now is set aside, not deleted.
+                Everyone signs in again afterward.
+              </p>
+              <input type="file" name="backup" accept=".gz,.tgz,application/gzip" required aria-label="Backup file" />
+              <label className="check">
+                <input type="checkbox" name="confirm" /> Yes, replace everything with this backup.
+              </label>
+              <div>
+                <button className="btn danger">Restore</button>
+              </div>
+            </form>
+          </details>
+        </section>
+      ) : null}
     </>
   );
 }

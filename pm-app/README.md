@@ -45,6 +45,27 @@ open while you use it; close it to stop. To start over with an empty database, d
 Local mode only listens on this computer, so clients can't reach it. For real client logins, set up Supabase
 and hosting below.
 
+## Put it online on Railway (no Supabase needed)
+
+The online version runs the same built-in database as the PC copy, kept on a
+Railway volume so it survives restarts and redeploys.
+
+1. Service settings: Root Directory `pm-app`, the branch to deploy, and a
+   volume mounted at `/data`. `railway.json` sets the build and start commands.
+2. Variables:
+   - `PM_LOCAL=1`, `PM_ONLINE=1`, `PM_LOCAL_DATA_DIR=/data/app`
+   - `OWNER_EMAIL`: the only email that can sign in before anyone else has
+   - `SESSION_SECRET`: a long random string (signs the sign-in cookie)
+   - `APP_URL`: the public address, e.g. `https://….up.railway.app`
+   - `RESEND_API_KEY` and `MAIL_FROM`: sends the sign-in emails (resend.com)
+   - `STAFF_EMAILS` (optional): extra people allowed to ask for a link
+3. Sign-in is by one-time email link. Subs, clients and people who already
+   have a login can ask for one; strangers can't. Owners can also make a
+   7-day link on a sub's page to text them.
+4. Moving data: Settings > Backup > Download a full backup on the PC, then
+   Settings > Backup > Restore on the online copy. Restoring sets the old data
+   aside (`/data/app-before-restore-…`), it never deletes it.
+
 ## Set up for real use (Supabase)
 
 1. Create a free Supabase project. In the SQL editor run `supabase/migrations/*.sql`, then `supabase/seed.sql`

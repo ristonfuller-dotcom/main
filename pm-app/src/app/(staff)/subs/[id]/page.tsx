@@ -5,13 +5,14 @@ import { date, money, todayLocal } from "@/lib/format";
 import { BID_STATUS_LABEL, ledger, type SubInvoice, type Subcontract } from "@/lib/subs";
 import { SubInvoiceTable } from "@/components/SubInvoiceTable";
 import { docsForInvoices } from "@/lib/files";
-import { deleteSub, enterInvoice, releaseRetainage, savePaperwork, saveSub, setRetainage } from "../actions";
+import { deleteSub, enterInvoice, makeSubLink, releaseRetainage, savePaperwork, saveSub, setRetainage } from "../actions";
 
 export const metadata = { title: "Sub" };
 
-export default async function SubPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string; ok?: string }> }) {
+export default async function SubPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string; ok?: string; link?: string }> }) {
   const { id } = await params;
-  const { error, ok } = await searchParams;
+  const { error, ok, link } = await searchParams;
+  const online = process.env.PM_LOCAL === "1" && process.env.PM_ONLINE === "1";
   const supabase = await createClient();
   const { data: sub } = await supabase.from("subs").select("*").eq("id", id).maybeSingle();
   if (!sub) notFound();
@@ -56,6 +57,18 @@ export default async function SubPage({ params, searchParams }: { params: Promis
       </div>
       {error && <p className="error">{error}</p>}
       {ok && <p className="success">{ok}</p>}
+      {link ? (
+        <div className="notice stack">
+          <strong>Sign-in link for {sub.name as string}</strong>
+          <input readOnly value={link} aria-label="Sign-in link" />
+          <span className="small">Copy it and text or email it to them. It works once and expires in 7 days.</span>
+        </div>
+      ) : online ? (
+        <form action={makeSubLink} style={{ marginBottom: "0.75rem" }}>
+          <input type="hidden" name="id" value={id} />
+          <button className="btn small">Make a sign-in link to send them</button>
+        </form>
+      ) : null}
 
       <div className="stats" style={{ marginBottom: "1rem" }}>
         <div className="stat"><div className="label">Contracts</div><div className="value">{money(total.contract)}</div></div>

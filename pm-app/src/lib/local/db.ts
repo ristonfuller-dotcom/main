@@ -50,6 +50,7 @@ export function getLocalDb(): Promise<PGlite> {
   if (!holder.__pmLocalDb!.db) {
     holder.__pmLocalDb!.db = (async () => {
       const dataDir = localDataDir();
+      if (dataDir !== "memory") fs.mkdirSync(dataDir, { recursive: true });
       const db = new PGlite({ dataDir: dataDir === "memory" ? undefined : dataDir, extensions: { pgcrypto }, parsers });
       await migrate(db);
       return db;
@@ -72,4 +73,39 @@ export async function asUser<T>(uid: string | null, fn: (tx: Transaction) => Pro
 /** Trusted access for local sign-in only. */
 export async function asAdmin<T>(fn: (db: PGlite) => Promise<T>): Promise<T> {
   return fn(await getLocalDb());
+}
+
+/** The whole database plus uploaded files, as one .tar.gz. */
+export async function dumpBackup(): Promise<Blob> {
+  const db = await getLocalDb();
+  return db.dumpDataDir("gzip");
+}
+
+/**
+ * Replace everything with a backup. The backup is opened and checked in a new
+ * folder first; the current data is renamed (never deleted) to
+ * "<folder>-before-restore-<time>" so it can be put back by hand.
+ */
+export async function restoreBackup(backup: Blob): Promise<{ keptAt: string }> {
+  const dir = localDataDir();
+  if (dir === "memory") throw new Error("Nothing to restore into: the app is running without a data folder.");
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const incoming = `${dir}-incoming-${stamp}`;
+  const kept = `${dir}-before-restore-${stamp}`;
+  const check = new PGlite({ dataDir: incoming, loadDataDir: backup, extensions: { pgcrypto }, parsers });
+  try {
+    await check.query("select count(*) from public.projects");
+  } catch {
+    await check.close().catch(() => {});
+    throw new Error("That file isn't a Job Manager backup.");
+  }
+  await check.close();
+
+  const current = holder.__pmLocalDb!.db;
+  holder.__pmLocalDb!.db = undefined;
+  if (current) await (await current.catch(() => null))?.close().catch(() => {});
+  if (fs.existsSync(dir)) fs.renameSync(dir, kept);
+  fs.renameSync(incoming, dir);
+  await getLocalDb(); // reopens and brings an older backup up to date
+  return { keptAt: kept };
 }

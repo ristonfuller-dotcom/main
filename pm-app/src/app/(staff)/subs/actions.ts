@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { requireStaff } from "@/lib/auth";
 import { num, text } from "@/lib/form";
@@ -315,4 +316,21 @@ export async function setRetainage(fd: FormData) {
   const pct = Math.max(0, Math.min(50, num(fd, "retainage_pct")));
   const { error } = await supabase.from("subcontracts").update({ retainage_pct: pct }).eq("id", text(fd, "subcontract_id")!);
   go(backTo(fd, "/subs"), error?.message);
+}
+
+/** Online only: a 7-day sign-in link for this sub, for the owner to text or email them. */
+export async function makeSubLink(fd: FormData) {
+  await requireStaff();
+  const id = text(fd, "id")!;
+  const { isOnline, makeLoginLink } = await import("@/lib/local/online");
+  if (!isOnline()) go(`/subs/${id}`, "Sign-in links only work once the app is online.");
+  const supabase = await createClient();
+  const { data: sub } = await supabase.from("subs").select("email").eq("id", id).maybeSingle();
+  const email = (sub?.email as string | null)?.trim().toLowerCase();
+  if (!email) go(`/subs/${id}`, "Add the sub's email first. The link signs them in as that email.");
+  const h = await headers();
+  const origin = `${h.get("x-forwarded-proto") ?? "https"}://${h.get("host")}`;
+  const link = await makeLoginLink(email!, "/sub", origin, 24 * 7);
+  revalidatePath(`/subs/${id}`);
+  redirect(`/subs/${id}?link=${encodeURIComponent(link)}`);
 }

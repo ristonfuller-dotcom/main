@@ -7,16 +7,17 @@ export const metadata = { title: "Sign in" };
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ sent?: string; error?: string; next?: string }>;
+  searchParams: Promise<{ sent?: string; error?: string; next?: string; restored?: string }>;
 }) {
-  const { sent, error, next } = await searchParams;
-  const local = isLocalMode();
+  const { sent, error, next, restored } = await searchParams;
+  const local = isLocalMode() && process.env.PM_ONLINE !== "1";
   const people = local ? await (await import("@/lib/local/client")).localPeople() : [];
 
   return (
     <main className="auth-page">
       <div className="card auth-card">
         <h1>Sign in</h1>
+        {restored ? <p className="success">Backup restored. Sign in again.</p> : null}
         {local ? (
           <p className="notice small">
             <strong>Local mode.</strong> Everything stays on this computer and no emails are sent. Type any email to
