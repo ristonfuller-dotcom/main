@@ -497,6 +497,75 @@ d("database rules", () => {
     });
   });
 
+  describe("daily list, paperwork, waivers and retainage", () => {
+    it("keeps general to-dos (no job) on the staff list only", async () => {
+      await as(crew, "insert into todos (title, planned_for) values ('Call the bank', '2026-12-02')");
+      const [t] = await admin<{ created_by: string; project_id: string | null }>("select created_by, project_id from todos where title = 'Call the bank'");
+      expect(t).toEqual({ created_by: crew, project_id: null });
+      expect(await as(clientUser, "select id from todos where project_id is null")).toHaveLength(0);
+    });
+
+    it("lets a sub upload their own insurance and W-9, and nothing else", async () => {
+      const [s] = await as<{ id: string }>(crew, "insert into subs (name, email) values ('Kodiak Drywall', 'k@dry.com') returning id");
+      const [other] = await as<{ id: string }>(crew, "insert into subs (name) values ('Other Sub') returning id");
+      const k = await signUp("k@dry.com");
+      const doc = "insert into documents (sub_id, doc_kind, file_name, content_type, size_bytes, storage_path) values ($1, $2, 'c.pdf', 'application/pdf', 10, $3)";
+      await as(k, doc, [s.id, "insurance", "subs/k/coi.pdf"]);
+      await expect(as(k, doc, [other.id, "insurance", "subs/o/coi.pdf"])).rejects.toThrow(/row-level security/);
+      await expect(as(k, doc, [s.id, "waiver", "subs/k/w.pdf"])).rejects.toThrow(/row-level security/);
+      expect(await as(k, "select doc_kind from documents")).toEqual([{ doc_kind: "insurance" }]);
+      expect(await as(clientUser, "select id from documents where sub_id is not null")).toHaveLength(0);
+      expect(await as(crew, "select id from documents where sub_id = $1", [s.id])).toHaveLength(1);
+    });
+
+    it("blocks approval without a lien waiver only when the rule is on", async () => {
+      const [p] = await as<{ id: string }>(crew, "insert into projects (name) values ('Waiver job') returning id");
+      const [s] = await as<{ id: string }>(crew, "insert into subs (name) values ('Tok Roofing') returning id");
+      const [c] = await as<{ id: string }>(crew, "insert into subcontracts (project_id, sub_id, title, amount) values ($1, $2, 'Roof', 20000) returning id", [p.id, s.id]);
+      const add = (no: string) =>
+        as<{ id: string }>(crew, "insert into sub_invoices (subcontract_id, sub_id, project_id, invoice_no, amount) values ($1, $2, $3, $4, 1000) returning id", [c.id, s.id, p.id, no]);
+      const [i1] = await add("R-1");
+      await as(owner, "update company_settings set require_waiver = true");
+      await expect(as(crew, "select approve_sub_invoice($1)", [i1.id])).rejects.toThrow(/no lien waiver/);
+      await as(crew, "update sub_invoices set waiver_status = 'conditional' where id = $1", [i1.id]);
+      await as(crew, "select approve_sub_invoice($1)", [i1.id]);
+      const [i2] = await add("R-2");
+      await as(crew, "insert into documents (project_id, sub_invoice_id, doc_kind, file_name, content_type, size_bytes, storage_path) values ($1, $2, 'waiver', 'w.pdf', 'application/pdf', 10, 'w/r2.pdf')", [p.id, i2.id]);
+      await as(crew, "select approve_sub_invoice($1)", [i2.id]);
+      const [w] = await admin<{ cost_entry_id: string | null }>("select cost_entry_id from documents where storage_path = 'w/r2.pdf'");
+      expect(w.cost_entry_id).toBeNull(); // the waiver isn't the bill
+      await as(owner, "update company_settings set require_waiver = false");
+    });
+
+    it("holds retainage when turned on, books the full cost, and releases what's held once", async () => {
+      const [p] = await as<{ id: string }>(crew, "insert into projects (name) values ('Retainage job') returning id");
+      const [s] = await as<{ id: string }>(crew, "insert into subs (name) values ('Seward Concrete') returning id");
+      const [c] = await as<{ id: string }>(crew, "insert into subcontracts (project_id, sub_id, title, amount, retainage_pct) values ($1, $2, 'Slab', 10000, 10) returning id", [p.id, s.id]);
+      const bill = async (amt: number) => {
+        const [i] = await as<{ id: string }>(crew, "insert into sub_invoices (subcontract_id, sub_id, project_id, amount) values ($1, $2, $3, $4) returning id", [c.id, s.id, p.id, amt]);
+        await as(crew, "select approve_sub_invoice($1)", [i.id]);
+        return i.id;
+      };
+      await bill(2000); // retainage off: nothing held
+      await as(owner, "update company_settings set retainage_enabled = true");
+      await bill(4000);
+      await bill(4000); // the contract is now fully billed
+      const held = await admin<{ retainage_held: string }>("select retainage_held from sub_invoices where subcontract_id = $1 order by created_at", [c.id]);
+      expect(held.map((h) => h.retainage_held)).toEqual(["0.00", "400.00", "400.00"]);
+      const [cost] = await admin<{ total: string }>("select sum(amount) as total from cost_entries where project_id = $1", [p.id]);
+      expect(cost.total).toBe("10000.00");
+      await expect(as(clientUser, "select release_retainage($1)", [c.id])).rejects.toThrow(/not found/);
+      await as(crew, "select release_retainage($1)", [c.id]);
+      const [rel] = await admin<{ amount: string; status: string }>("select amount, status from sub_invoices where subcontract_id = $1 and is_retainage_release", [c.id]);
+      expect(rel).toEqual({ amount: "800.00", status: "approved" });
+      await expect(as(crew, "select release_retainage($1)", [c.id])).rejects.toThrow(/Nothing is held/);
+      // The release isn't new billing and adds no cost.
+      const [after] = await admin<{ total: string }>("select sum(amount) as total from cost_entries where project_id = $1", [p.id]);
+      expect(after.total).toBe("10000.00");
+      await as(owner, "update company_settings set retainage_enabled = false");
+    });
+  });
+
   it("anonymous visitors get nothing", async () => {
     await db.query("begin");
     await db.query("set local role anon");

@@ -7,10 +7,11 @@ export default async function StaffLayout({ children }: { children: React.ReactN
   return (
     <>
       <header className="topbar no-print">
-        <Link href="/projects" className="brand">
+        <Link href="/today" className="brand">
           Job Manager
         </Link>
         <nav>
+          <Link href="/today">Today</Link>
           <Link href="/projects">Projects</Link>
           <Link href="/clients">Clients</Link>
           <Link href="/subs">Subs</Link>

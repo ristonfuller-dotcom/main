@@ -21,6 +21,8 @@ export async function saveCompany(fd: FormData) {
       default_tax_rate: percentAsFraction(fd, "default_tax_pct"),
       default_terms: text(fd, "default_terms") ?? "",
       payment_instructions: text(fd, "payment_instructions") ?? "",
+      require_waiver: fd.get("require_waiver") === "on",
+      retainage_enabled: fd.get("retainage_enabled") === "on",
     })
     .eq("id", true);
   revalidatePath("/settings");

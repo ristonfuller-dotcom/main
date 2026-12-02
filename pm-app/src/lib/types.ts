@@ -160,4 +160,6 @@ export type CompanySettings = {
   default_tax_rate: number;
   default_terms: string;
   payment_instructions?: string | null;
+  require_waiver?: boolean;
+  retainage_enabled?: boolean;
 };

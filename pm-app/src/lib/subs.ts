@@ -13,6 +13,9 @@ export type SubInvoice = {
   reject_reason: string | null;
   paid_date: string | null;
   created_at: string;
+  waiver_status?: "none" | "conditional" | "unconditional";
+  retainage_held?: number;
+  is_retainage_release?: boolean;
 };
 
 export type Subcontract = {
@@ -24,7 +27,10 @@ export type Subcontract = {
   title: string;
   amount: number;
   created_at: string;
+  retainage_pct?: number;
 };
+
+export const WAIVER_LABEL: Record<string, string> = { none: "No waiver", conditional: "Conditional waiver", unconditional: "Unconditional waiver" };
 
 export const INVOICE_STATUS_LABEL: Record<SubInvoice["status"], string> = {
   submitted: "Waiting for approval",
@@ -52,20 +58,31 @@ export const BID_STATUS_LABEL: Record<string, string> = {
   withdrawn: "Withdrawn",
 };
 
-export type Ledger = { contract: number; billed: number; approved: number; paid: number; waiting: number; remaining: number };
+export type Ledger = { contract: number; billed: number; approved: number; paid: number; waiting: number; remaining: number; retainageHeld: number };
 
-/** Contract vs billed vs paid for one subcontract (or several added up). */
-export function ledger(contracts: Pick<Subcontract, "amount">[], invoices: Pick<SubInvoice, "amount" | "status">[]): Ledger {
-  const sum = (f: (i: Pick<SubInvoice, "amount" | "status">) => boolean) =>
-    round2(invoices.filter(f).reduce((s, i) => s + Number(i.amount), 0));
+type LedgerInvoice = Pick<SubInvoice, "amount" | "status"> & Partial<Pick<SubInvoice, "retainage_held" | "is_retainage_release">>;
+
+/**
+ * Contract vs billed vs paid for one subcontract (or several added up).
+ * With retainage, "paid" is what actually went out: each invoice less what
+ * was held, plus any retainage released.
+ */
+export function ledger(contracts: Pick<Subcontract, "amount">[], invoices: LedgerInvoice[]): Ledger {
+  const work = invoices.filter((i) => !i.is_retainage_release);
+  const releases = invoices.filter((i) => i.is_retainage_release && i.status !== "rejected");
+  const sum = (list: LedgerInvoice[], f: (i: LedgerInvoice) => boolean, v: (i: LedgerInvoice) => number = (i) => Number(i.amount)) =>
+    round2(list.filter(f).reduce((s, i) => s + v(i), 0));
   const contract = round2(contracts.reduce((s, c) => s + Number(c.amount), 0));
-  const billed = sum((i) => i.status !== "rejected");
+  const billed = sum(work, (i) => i.status !== "rejected");
+  const held = sum(work, (i) => i.status === "approved" || i.status === "paid", (i) => Number(i.retainage_held ?? 0));
+  const net = (i: LedgerInvoice) => Number(i.amount) - Number(i.retainage_held ?? 0);
   return {
     contract,
     billed,
-    approved: sum((i) => i.status === "approved" || i.status === "paid"),
-    paid: sum((i) => i.status === "paid"),
-    waiting: sum((i) => i.status === "submitted"),
+    approved: sum(work, (i) => i.status === "approved" || i.status === "paid"),
+    paid: round2(sum(work, (i) => i.status === "paid", net) + sum(releases, (i) => i.status === "paid")),
+    waiting: sum(work, (i) => i.status === "submitted"),
     remaining: round2(contract - billed),
+    retainageHeld: round2(held - sum(releases, () => true)),
   };
 }

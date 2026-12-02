@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { PrintButton } from "@/components/PrintButton";
 import { createClient } from "@/lib/supabase/server";
-import { loadBudget } from "@/lib/budget";
+import { drawSheet, type Draw } from "@/lib/draw-packet";
 import { date, money } from "@/lib/format";
 import { round2 } from "@/lib/estimate-math";
 import { deleteDraw, saveDraw, setDrawStatus } from "../../../draw-actions";
@@ -29,33 +29,7 @@ export default async function DrawPage({
   ]);
   if (!draw || !project || draw.project_id !== id) notFound();
 
-  const [budget, { data: allDraws }] = await Promise.all([
-    loadBudget(supabase, id),
-    supabase.from("draws").select("id, number, status").eq("project_id", id),
-  ]);
-  const earlier = (allDraws ?? [])
-    .filter((d) => (d.status === "submitted" || d.status === "funded") && d.number < draw.number)
-    .map((d) => d.id as string);
-  const [{ data: mine }, { data: prev }] = await Promise.all([
-    supabase.from("draw_lines").select("budget_line_id, amount").eq("draw_id", drawId),
-    earlier.length
-      ? supabase.from("draw_lines").select("budget_line_id, amount").in("draw_id", earlier)
-      : Promise.resolve({ data: [] as { budget_line_id: string; amount: number }[] }),
-  ]);
-  const thisBy = new Map((mine ?? []).map((l) => [l.budget_line_id as string, Number(l.amount)]));
-  const prevBy = new Map<string, number>();
-  for (const l of prev ?? []) prevBy.set(l.budget_line_id as string, (prevBy.get(l.budget_line_id as string) ?? 0) + Number(l.amount));
-
-  const rows = budget.rows
-    .filter((r) => r.id)
-    .map((r) => {
-      const previous = round2(prevBy.get(r.id!) ?? 0);
-      const current = round2(thisBy.get(r.id!) ?? 0);
-      const toDate = round2(previous + current);
-      return { ...r, previous, current, toDate, balance: round2(r.budget - toDate) };
-    });
-  const t = (k: "budget" | "actual" | "previous" | "current" | "toDate" | "balance") => round2(rows.reduce((s, r) => s + r[k], 0));
-  const retainage = round2((t("current") * Number(draw.retainage_pct)) / 100);
+  const { rows, total: t, retainage } = await drawSheet(supabase, id, draw as Draw);
   const editable = draw.status === "draft";
   const hidden = (
     <>
@@ -85,6 +59,7 @@ export default async function DrawPage({
           </div>
         </div>
         <div className="row no-print">
+          <Link className="btn" href={`/projects/${id}/draws/${drawId}/packet`}>Draw packet</Link>
           <PrintButton />
         </div>
       </div>
@@ -172,7 +147,7 @@ export default async function DrawPage({
         </section>
       </form>
 
-      <section className="card no-print row">
+      {draw.status !== "funded" ? <section className="card no-print row">
         {draw.status === "draft" ? (
           <>
             <form action={setDrawStatus}>{hidden}<input type="hidden" name="to" value="submitted" /><button className="btn primary">Mark submitted</button></form>
@@ -195,7 +170,7 @@ export default async function DrawPage({
         {draw.status === "void" ? (
           <form action={setDrawStatus}>{hidden}<input type="hidden" name="to" value="draft" /><button className="btn">Back to draft</button></form>
         ) : null}
-      </section>
+      </section> : null}
     </>
   );
 }

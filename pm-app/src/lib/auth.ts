@@ -19,7 +19,7 @@ export async function getProfile(): Promise<Profile | null> {
 
 export function homeFor(profile: Profile | null): string {
   if (!profile) return "/login";
-  if (profile.role === "owner" || profile.role === "crew") return "/projects";
+  if (profile.role === "owner" || profile.role === "crew") return "/today";
   if (profile.role === "client") return "/portal";
   if (profile.role === "sub" && profile.sub_id) return "/sub";
   return "/pending";

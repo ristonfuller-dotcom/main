@@ -6,6 +6,7 @@ import { requireStaff } from "@/lib/auth";
 import { num, text } from "@/lib/form";
 import { createClient } from "@/lib/supabase/server";
 import { submitInvoiceFromForm } from "@/lib/sub-invoice";
+import { attachToSub, attachToSubInvoice, pickedFile } from "@/lib/files";
 
 const go = (path: string, error?: string): never => {
   revalidatePath(path);
@@ -248,4 +249,80 @@ export async function payInvoices(fd: FormData) {
     .in("id", ids)
     .eq("status", "approved");
   go(back, error?.message);
+}
+
+// ---------------------------------------------------------------------------
+// Paperwork: insurance, W-9, lien waivers. Retainage release.
+// ---------------------------------------------------------------------------
+
+export async function savePaperwork(fd: FormData) {
+  await requireStaff();
+  const id = text(fd, "id")!;
+  const back = `/subs/${id}`;
+  let coi: File | null = null;
+  let w9: File | null = null;
+  try {
+    coi = pickedFile(fd, "insurance_file");
+    w9 = pickedFile(fd, "w9_file");
+  } catch (e) {
+    go(back, (e as Error).message);
+  }
+  const supabase = await createClient();
+  const { error } = await supabase
+    .from("subs")
+    .update({
+      insurance_expires: text(fd, "insurance_expires"),
+      workers_comp_expires: text(fd, "workers_comp_expires"),
+      w9_received: fd.get("w9_received") === "on" || !!w9,
+      license_no: text(fd, "license_no"),
+    })
+    .eq("id", id);
+  if (error) go(back, error.message);
+  try {
+    if (coi) await attachToSub(supabase, coi, id, "insurance");
+    if (w9) await attachToSub(supabase, w9, id, "w9");
+  } catch (e) {
+    go(back, `Saved, but a file didn't upload: ${(e as Error).message}`);
+  }
+  go(back);
+}
+
+/** Record a lien waiver on an invoice: paper (pick the type) or a file. */
+export async function saveWaiver(fd: FormData) {
+  await requireStaff();
+  const back = backTo(fd, "/subs");
+  const invoiceId = text(fd, "invoice_id")!;
+  let file: File | null = null;
+  try {
+    file = pickedFile(fd, "waiver_file");
+  } catch (e) {
+    go(back, (e as Error).message);
+  }
+  const status = text(fd, "waiver_status") ?? (file ? "conditional" : "none");
+  const supabase = await createClient();
+  const { data: inv, error } = await supabase.from("sub_invoices").update({ waiver_status: status }).eq("id", invoiceId).select("id, project_id").single();
+  if (error) go(back, error.message);
+  if (file) {
+    try {
+      await attachToSubInvoice(supabase, file, inv as { id: string; project_id: string }, "waiver");
+    } catch (e) {
+      go(back, (e as Error).message);
+    }
+  }
+  go(back);
+}
+
+export async function releaseRetainage(fd: FormData) {
+  await requireStaff();
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("release_retainage", { p_subcontract_id: text(fd, "subcontract_id") });
+  go(backTo(fd, "/subs"), error?.message);
+}
+
+export async function setRetainage(fd: FormData) {
+  await requireStaff();
+  const supabase = await createClient();
+  const pct = Math.max(0, Math.min(50, num(fd, "retainage_pct")));
+  const { error } = await supabase.from("subcontracts").update({ retainage_pct: pct }).eq("id", text(fd, "subcontract_id")!);
+  go(backTo(fd, "/subs"), error?.message);
 }

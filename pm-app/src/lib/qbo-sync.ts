@@ -39,8 +39,10 @@ export async function gatherBills(supabase: DB, onlyUnsent: boolean): Promise<(B
       client: clientOf.get(i.project_id as string) ?? null,
       date: i.invoice_date as string,
       docNumber: (i.invoice_no as string | null) ?? null,
-      amount: Number(i.amount),
-      description: [title.get(i.subcontract_id as string), i.description].filter(Boolean).join(": "),
+      // Pay what's due now; retainage held goes over later as its own release bill.
+      amount: Math.round((Number(i.amount) - Number(i.retainage_held ?? 0)) * 100) / 100,
+      description: [title.get(i.subcontract_id as string), i.description].filter(Boolean).join(": ") +
+        (Number(i.retainage_held ?? 0) > 0 ? ` (invoice ${Number(i.amount).toFixed(2)} less retainage ${Number(i.retainage_held).toFixed(2)})` : ""),
     }));
 }
 

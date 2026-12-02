@@ -2,16 +2,16 @@ import Link from "next/link";
 import { requireSub } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { date, money } from "@/lib/format";
-import { sendInvoice, setMyTodoDone } from "./actions";
+import { sendInvoice, sendPaperwork, setMyTodoDone } from "./actions";
 import { docsForInvoices } from "@/lib/files";
 import { DocLinks } from "@/components/DocLinks";
 import { BID_STATUS_LABEL, INVOICE_BADGE, INVOICE_STATUS_LABEL, ledger, type SubInvoice, type Subcontract } from "@/lib/subs";
 
 export const metadata = { title: "My work" };
 
-export default async function SubHome({ searchParams }: { searchParams: Promise<{ error?: string; sent?: string }> }) {
-  const { error, sent } = await searchParams;
-  await requireSub();
+export default async function SubHome({ searchParams }: { searchParams: Promise<{ error?: string; sent?: string; paperwork?: string }> }) {
+  const { error, sent, paperwork } = await searchParams;
+  const me = await requireSub();
   const supabase = await createClient();
   // Row-level security limits every query here to this sub's own rows.
   const [{ data: scopes }, { data: bids }, { data: contracts }, { data: invoices }, { data: jobs }] = await Promise.all([
@@ -26,6 +26,7 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
     supabase.from("schedule_tasks").select("id, project_id, name, start_date, end_date, status").neq("status", "done").order("start_date"),
     supabase.from("todos").select("id, project_id, kind, title, location, due_date, done_at").order("created_at"),
   ]);
+  const { data: myDocs } = await supabase.from("documents").select("id, file_name").eq("sub_id", me.sub_id).order("created_at", { ascending: false });
   const myTasks = (taskRows ?? []) as { id: string; project_id: string; name: string; start_date: string; end_date: string; status: string }[];
   const myTodos = ((todoRows ?? []) as { id: string; project_id: string; kind: string; title: string; location: string | null; due_date: string | null; done_at: string | null }[])
     .filter((t) => !t.done_at);
@@ -64,6 +65,7 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
             <label>Amount<input name="amount" inputMode="decimal" required /></label>
             <label className="wide">What it covers<input name="description" placeholder="e.g. Rough-in complete" /></label>
             <label className="wide">Your invoice (PDF or photo)<input name="file" type="file" accept="application/pdf,image/jpeg,image/png" required /></label>
+            <label className="wide">Lien waiver for this invoice (if you have it)<input name="waiver" type="file" accept="application/pdf,image/jpeg,image/png" /></label>
           </div>
           <div><button className="btn primary">Send invoice</button></div>
         </form>
@@ -122,6 +124,25 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
           </section>
         </>
       )}
+
+      <details className="card">
+        <summary>My paperwork (insurance certificate, W-9)</summary>
+        {paperwork && <p className="success">Thanks, we got it.</p>}
+        <p className="small muted">Send a new insurance certificate whenever yours renews, so we can keep paying you without holdups.</p>
+        <form action={sendPaperwork} className="row">
+          <select name="kind" aria-label="What it is" defaultValue="insurance">
+            <option value="insurance">Insurance certificate</option>
+            <option value="w9">W-9</option>
+          </select>
+          <input type="file" name="file" accept="application/pdf,image/jpeg,image/png" required aria-label="File" />
+          <button className="btn">Send</button>
+        </form>
+        {(myDocs ?? []).length > 0 && (
+          <div className="small" style={{ marginTop: 6 }}>
+            {(myDocs ?? []).map((d) => <a key={d.id as string} href={`/files/${d.id}`} target="_blank" rel="noopener noreferrer" style={{ marginRight: 8 }}>📄 {d.file_name as string}</a>)}
+          </div>
+        )}
+      </details>
 
       <h2>Asked to bid</h2>
       <section className="card table-wrap">

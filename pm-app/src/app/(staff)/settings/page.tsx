@@ -88,6 +88,14 @@ export default async function SettingsPage({
               How clients pay you (shown on their invoices)
               <textarea name="payment_instructions" defaultValue={c.payment_instructions ?? ""} />
             </label>
+            <label className="wide row" style={{ flexDirection: "row", fontWeight: 400 }}>
+              <input type="checkbox" name="require_waiver" defaultChecked={!!c.require_waiver} />
+              Require a lien waiver before a sub invoice can be approved
+            </label>
+            <label className="wide row" style={{ flexDirection: "row", fontWeight: 400 }}>
+              <input type="checkbox" name="retainage_enabled" defaultChecked={!!c.retainage_enabled} />
+              Use retainage (hold back a % of each sub invoice until the work is done). Off unless you use it.
+            </label>
           </div>
           {!ro ? (
             <div style={{ marginTop: "0.75rem" }}>

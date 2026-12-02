@@ -12,8 +12,10 @@ type DB = Awaited<ReturnType<typeof createClient>>;
  */
 export async function submitInvoiceFromForm(supabase: DB, fd: FormData): Promise<string | null> {
   let file: File | null;
+  let waiver: File | null;
   try {
     file = pickedFile(fd);
+    waiver = pickedFile(fd, "waiver");
   } catch (e) {
     return (e as Error).message;
   }
@@ -27,13 +29,14 @@ export async function submitInvoiceFromForm(supabase: DB, fd: FormData): Promise
     p_description: text(fd, "description") ?? "",
   });
   if (error) return error.message;
-  if (!file) return null;
+  if (!file && !waiver) return null;
   const { data: inv } = await supabase.from("sub_invoices").select("id, project_id").eq("id", id as string).maybeSingle();
   try {
     if (!inv) throw new Error("invoice not found");
-    await attachToSubInvoice(supabase, file, inv as { id: string; project_id: string });
+    if (file) await attachToSubInvoice(supabase, file, inv as { id: string; project_id: string });
+    if (waiver) await attachToSubInvoice(supabase, waiver, inv as { id: string; project_id: string }, "waiver");
   } catch (e) {
-    return `The invoice was sent, but the PDF didn't attach (${(e as Error).message}).`;
+    return `The invoice was sent, but a file didn't attach (${(e as Error).message}).`;
   }
   return null;
 }

@@ -12,6 +12,17 @@ describe("sub ledger", () => {
         { amount: 9999, status: "rejected" },
       ],
     );
-    expect(l).toEqual({ contract: 15000, billed: 6000, approved: 5000, paid: 3000, waiting: 1000, remaining: 9000 });
+    expect(l).toEqual({ contract: 15000, billed: 6000, approved: 5000, paid: 3000, waiting: 1000, remaining: 9000, retainageHeld: 0 });
+  });
+
+  it("counts retainage held until it's released, and a release isn't new billing", () => {
+    const inv = [
+      { amount: 4000, status: "paid" as const, retainage_held: 400 },
+      { amount: 4000, status: "approved" as const, retainage_held: 400 },
+    ];
+    const before = ledger([{ amount: 8000 }], inv);
+    expect(before).toMatchObject({ billed: 8000, paid: 3600, remaining: 0, retainageHeld: 800 });
+    const after = ledger([{ amount: 8000 }], [...inv, { amount: 800, status: "paid" as const, is_retainage_release: true }]);
+    expect(after).toMatchObject({ billed: 8000, paid: 4400, remaining: 0, retainageHeld: 0 });
   });
 });

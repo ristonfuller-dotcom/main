@@ -62,3 +62,10 @@ export function pct(rate: number | string | null | undefined): string {
   const n = Number(rate ?? 0) * 100;
   return `${Number(n.toFixed(3))}%`;
 }
+
+/** Today's date (YYYY-MM-DD) where the app runs, not in UTC. */
+export function todayLocal(offsetDays = 0): string {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  return d.toLocaleDateString("en-CA");
+}

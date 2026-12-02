@@ -40,22 +40,27 @@ async function localPath(storagePath: string) {
 }
 
 /** Saves the file and records it against a sub invoice. Row-level security decides who may. */
-export async function attachToSubInvoice(supabase: DB, file: File, invoice: { id: string; project_id: string }) {
-  return attachDocument(supabase, file, { project_id: invoice.project_id, sub_invoice_id: invoice.id });
+export async function attachToSubInvoice(supabase: DB, file: File, invoice: { id: string; project_id: string }, kind: "invoice" | "waiver" = "invoice") {
+  return attachDocument(supabase, file, { project_id: invoice.project_id, sub_invoice_id: invoice.id, doc_kind: kind });
+}
+
+/** A sub's insurance certificate or W-9 (not tied to a job). */
+export async function attachToSub(supabase: DB, file: File, subId: string, kind: "insurance" | "w9") {
+  return attachDocument(supabase, file, { project_id: null, sub_id: subId, doc_kind: kind });
 }
 
 /** Saves a photo or file against a daily log (staff only). */
 export async function attachToDailyLog(supabase: DB, file: File, log: { id: string; project_id: string }) {
-  return attachDocument(supabase, file, { project_id: log.project_id, daily_log_id: log.id });
+  return attachDocument(supabase, file, { project_id: log.project_id, daily_log_id: log.id, doc_kind: "photo" });
 }
 
 async function attachDocument(
   supabase: DB,
   file: File,
-  link: { project_id: string; sub_invoice_id?: string; daily_log_id?: string },
+  link: { project_id: string | null; sub_invoice_id?: string; daily_log_id?: string; sub_id?: string; doc_kind: string },
 ) {
   const safe = file.name.replace(/[^\w.\- ]+/g, "_").slice(-80) || "invoice.pdf";
-  const storagePath = `${link.project_id}/${randomUUID()}-${safe}`;
+  const storagePath = `${link.project_id ?? `subs/${link.sub_id}`}/${randomUUID()}-${safe}`;
   const bytes = Buffer.from(await file.arrayBuffer());
 
   if (isLocalMode()) {
@@ -91,13 +96,13 @@ export async function readStoredFile(supabase: DB, storagePath: string): Promise
   return Buffer.from(await data.arrayBuffer());
 }
 
-export type DocLink = { id: string; file_name: string; sub_invoice_id: string | null };
+export type DocLink = { id: string; file_name: string; sub_invoice_id: string | null; doc_kind?: string };
 
 /** File links for a set of sub invoices, grouped by invoice. */
 export async function docsForInvoices(supabase: DB, invoiceIds: string[]): Promise<Map<string, DocLink[]>> {
   const out = new Map<string, DocLink[]>();
   if (!invoiceIds.length) return out;
-  const { data } = await supabase.from("documents").select("id, file_name, sub_invoice_id").in("sub_invoice_id", invoiceIds);
+  const { data } = await supabase.from("documents").select("id, file_name, sub_invoice_id, doc_kind").in("sub_invoice_id", invoiceIds);
   for (const d of (data ?? []) as DocLink[]) {
     const list = out.get(d.sub_invoice_id!) ?? [];
     list.push(d);

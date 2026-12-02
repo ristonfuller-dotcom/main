@@ -1,8 +1,8 @@
-import { approveInvoice, approveInvoices, markInvoicePaid, payInvoices, rejectInvoice } from "@/app/(staff)/subs/actions";
+import { approveInvoice, approveInvoices, markInvoicePaid, payInvoices, rejectInvoice, saveWaiver } from "@/app/(staff)/subs/actions";
 import { date, money } from "@/lib/format";
 import type { DocLink } from "@/lib/files";
 import { DocLinks } from "./DocLinks";
-import { INVOICE_BADGE, INVOICE_STATUS_LABEL, type SubInvoice } from "@/lib/subs";
+import { INVOICE_BADGE, INVOICE_STATUS_LABEL, WAIVER_LABEL, type SubInvoice } from "@/lib/subs";
 
 type Row = SubInvoice & { subName?: string; jobName?: string; contractTitle?: string };
 
@@ -48,6 +48,7 @@ export function SubInvoiceTable({
               <th>Invoice</th>
               <th>For</th>
               <th className="right">Amount</th>
+              <th>Lien waiver</th>
               <th>Status</th>
               <th className="no-print"></th>
             </tr>
@@ -67,15 +68,48 @@ export function SubInvoiceTable({
                 {showJob && <td>{i.jobName}</td>}
                 <td>
                   {i.invoice_no ?? "—"}
-                  <DocLinks docs={docs?.get(i.id)} />
-                  {!docs?.get(i.id)?.length && docs ? <div className="small muted">No PDF</div> : null}
+                  <DocLinks docs={docs?.get(i.id)?.filter((d) => d.doc_kind !== "waiver")} />
+                  {!docs?.get(i.id)?.filter((d) => d.doc_kind !== "waiver").length && docs && !i.is_retainage_release ? <div className="small muted">No PDF</div> : null}
                 </td>
                 <td>
                   {i.contractTitle}
                   {i.description ? <div className="small muted">{i.description}</div> : null}
                   {i.status === "rejected" && i.reject_reason ? <div className="small muted">Rejected: {i.reject_reason}</div> : null}
                 </td>
-                <td className="right">{money(i.amount)}</td>
+                <td className="right">
+                  {money(i.amount)}
+                  {Number(i.retainage_held ?? 0) > 0 && <div className="small muted">{money(i.retainage_held)} held</div>}
+                  {i.is_retainage_release && <div className="small muted">Retainage release</div>}
+                </td>
+                <td>
+                  {(() => {
+                    const files = docs?.get(i.id)?.filter((d) => d.doc_kind === "waiver") ?? [];
+                    const has = files.length > 0 || (i.waiver_status && i.waiver_status !== "none");
+                    return (
+                      <>
+                        <span className={`badge ${has ? "signed" : i.status === "rejected" ? "draft" : "punch_list"}`}>
+                          {i.waiver_status && i.waiver_status !== "none" ? WAIVER_LABEL[i.waiver_status] : files.length ? "Waiver on file" : "No waiver"}
+                        </span>
+                        <DocLinks docs={files} />
+                        {i.status !== "rejected" && (
+                          <details className="no-print">
+                            <summary className="small">{has ? "Change" : "Add"}</summary>
+                            <form action={saveWaiver} className="stack" style={{ marginTop: 4, minWidth: 200 }}>
+                              {hidden(i.id)}
+                              <select name="waiver_status" defaultValue={i.waiver_status && i.waiver_status !== "none" ? i.waiver_status : "conditional"} aria-label="Waiver type">
+                                <option value="conditional">Conditional (before payment)</option>
+                                <option value="unconditional">Unconditional (after payment)</option>
+                                <option value="none">None</option>
+                              </select>
+                              <input type="file" name="waiver_file" accept="application/pdf,image/jpeg,image/png" aria-label="Waiver file" />
+                              <button className="btn small">Save waiver</button>
+                            </form>
+                          </details>
+                        )}
+                      </>
+                    );
+                  })()}
+                </td>
                 <td>
                   <span className={`badge ${INVOICE_BADGE[i.status]}`}>{INVOICE_STATUS_LABEL[i.status]}</span>
                   {i.status === "paid" && i.paid_date ? <div className="small muted">{date(i.paid_date)}</div> : null}

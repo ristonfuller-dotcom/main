@@ -225,6 +225,11 @@ export async function chooseForClient(fd: FormData) {
   go(pid(fd), "selections", error?.message);
 }
 
+async function defaultMarkup(supabase: Awaited<ReturnType<typeof createClient>>) {
+  const { data } = await supabase.from("company_settings").select("default_markup_pct").maybeSingle();
+  return Number(data?.default_markup_pct ?? 0);
+}
+
 /** Lock in the choice. Over the allowance? Start a change order for the difference. */
 export async function approveSelection(fd: FormData) {
   await requireStaff();
@@ -235,6 +240,9 @@ export async function approveSelection(fd: FormData) {
   if (!sel?.chosen_option_id) go(projectId, "selections", "Nothing is chosen yet.");
   const { data: opt } = await supabase.from("selection_options").select("name, price").eq("id", sel!.chosen_option_id as string).maybeSingle();
   const over = Math.round((Number(opt?.price ?? 0) - Number(sel!.allowance)) * 100) / 100;
+  // Overages carry your markup (default from Settings); credits go back at cost.
+  const markupPct = over > 0 ? Math.min(100, Math.max(0, text(fd, "markup_pct") === null ? await defaultMarkup(supabase) : num(fd, "markup_pct"))) : 0;
+  const price = Math.round(over * (1 + markupPct / 100) * 100) / 100;
   let coId: string | null = null;
   if (over !== 0 && text(fd, "make_co") === "1") {
     const { data: co, error } = await supabase
@@ -242,10 +250,12 @@ export async function approveSelection(fd: FormData) {
       .insert({
         project_id: projectId,
         title: `${sel!.category}: ${sel!.item} (${opt?.name})`,
-        description: `Selection ${over > 0 ? "over" : "under"} the allowance of ${money(Number(sel!.allowance))} by ${money(Math.abs(over))}.`,
+        description:
+          `Selection ${over > 0 ? "over" : "under"} the allowance of ${money(Number(sel!.allowance))} by ${money(Math.abs(over))}` +
+          (markupPct ? `, plus ${markupPct}% markup.` : "."),
         new_category: sel!.category as string,
         cost_change: over,
-        price_change: over,
+        price_change: price,
       })
       .select("id")
       .single();

@@ -16,7 +16,11 @@ export default async function SelectionsPage({ params, searchParams }: { params:
   const supabase = await createClient();
   const { data: project } = await supabase.from("projects").select("id, name, client_id").eq("id", id).maybeSingle();
   if (!project) notFound();
-  const { data: rows } = await supabase.from("selections").select("*").eq("project_id", id).order("sort").order("created_at");
+  const [{ data: rows }, { data: company }] = await Promise.all([
+    supabase.from("selections").select("*").eq("project_id", id).order("sort").order("created_at"),
+    supabase.from("company_settings").select("default_markup_pct").maybeSingle(),
+  ]);
+  const markup = Number(company?.default_markup_pct ?? 0);
   const sels = (rows ?? []) as Sel[];
   const { data: optRows } = sels.length
     ? await supabase.from("selection_options").select("*").in("selection_id", sels.map((s) => s.id)).order("sort").order("price")
@@ -94,7 +98,16 @@ export default async function SelectionsPage({ params, searchParams }: { params:
                 <form action={approveSelection} className="row">
                   {hid({ id: s.id })}
                   {diff !== 0 && (
-                    <label className="small"><input type="checkbox" name="make_co" value="1" defaultChecked /> Start a change order for the {money(Math.abs(diff))} {diff > 0 ? "over" : "credit"}</label>
+                    <>
+                      <label className="small"><input type="checkbox" name="make_co" value="1" defaultChecked /> Start a change order for the {money(Math.abs(diff))} {diff > 0 ? "over" : "credit"}</label>
+                      {diff > 0 && (
+                        <label className="small row" style={{ flexDirection: "row", gap: 4 }}>
+                          plus markup
+                          <input name="markup_pct" type="number" step="0.5" min="0" max="100" defaultValue={markup} style={{ width: 64 }} aria-label="Markup %" />%
+                          <span className="muted">= {money(Math.round(diff * (1 + markup / 100) * 100) / 100)} to the client</span>
+                        </label>
+                      )}
+                    </>
                   )}
                   <button className="btn small primary">Approve pick</button>
                 </form>

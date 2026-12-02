@@ -1,11 +1,11 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { date, money } from "@/lib/format";
+import { date, money, todayLocal } from "@/lib/format";
 import { BID_STATUS_LABEL, ledger, type SubInvoice, type Subcontract } from "@/lib/subs";
 import { SubInvoiceTable } from "@/components/SubInvoiceTable";
 import { docsForInvoices } from "@/lib/files";
-import { deleteSub, enterInvoice, saveSub } from "../actions";
+import { deleteSub, enterInvoice, releaseRetainage, savePaperwork, saveSub, setRetainage } from "../actions";
 
 export const metadata = { title: "Sub" };
 
@@ -22,6 +22,17 @@ export default async function SubPage({ params, searchParams }: { params: Promis
     supabase.from("projects").select("id, name"),
     supabase.from("scopes").select("id, title, project_id"),
   ]);
+  const [{ data: settings }, { data: subDocs }] = await Promise.all([
+    supabase.from("company_settings").select("retainage_enabled").maybeSingle(),
+    supabase.from("documents").select("id, file_name, sub_invoice_id, doc_kind, created_at").eq("sub_id", id).order("created_at", { ascending: false }),
+  ]);
+  const retainageOn = !!settings?.retainage_enabled;
+  const today = todayLocal();
+  const ins = (sub.insurance_expires as string | null) ?? null;
+  const wc = (sub.workers_comp_expires as string | null) ?? null;
+  const flag = (d: string | null) => (!d ? "punch_list" : d < today ? "declined" : d <= todayLocal(30) ? "punch_list" : "signed");
+  const coiFiles = ((subDocs ?? []) as { id: string; file_name: string; sub_invoice_id: string | null; doc_kind: string }[]).filter((d) => d.doc_kind === "insurance");
+  const w9Files = ((subDocs ?? []) as { id: string; file_name: string; sub_invoice_id: string | null; doc_kind: string }[]).filter((d) => d.doc_kind === "w9");
   const cs = (contracts ?? []) as Subcontract[];
   const inv = (invoices ?? []) as SubInvoice[];
   const docs = await docsForInvoices(supabase, inv.map((i) => i.id));
@@ -41,6 +52,7 @@ export default async function SubPage({ params, searchParams }: { params: Promis
           <h1>{sub.name as string}</h1>
           <div className="muted small">{[sub.trade, sub.contact_name, sub.email, sub.phone].filter(Boolean).join(" · ")}</div>
         </div>
+        <Link className="btn" href={`/subs/${id}/statement`}>Statement</Link>
       </div>
       {error && <p className="error">{error}</p>}
 
@@ -50,7 +62,38 @@ export default async function SubPage({ params, searchParams }: { params: Promis
         <div className="stat"><div className="label">Paid</div><div className="value">{money(total.paid)}</div></div>
         <div className="stat"><div className="label">Waiting</div><div className="value">{money(total.waiting)}</div></div>
         <div className="stat"><div className="label">Left to bill</div><div className="value">{money(total.remaining)}</div></div>
+        {total.retainageHeld > 0 && <div className="stat"><div className="label">Retainage held</div><div className="value">{money(total.retainageHeld)}</div></div>}
       </div>
+
+      <section className="card stack">
+        <h2 style={{ margin: 0 }}>Paperwork</h2>
+        <div className="row">
+          <span className={`badge ${flag(ins)}`}>Insurance {ins ? `${ins < today ? "expired" : "good until"} ${date(ins)}` : "not on file"}</span>
+          <span className={`badge ${flag(wc)}`}>Workers comp {wc ? `${wc < today ? "expired" : "good until"} ${date(wc)}` : "not on file"}</span>
+          <span className={`badge ${sub.w9_received ? "signed" : "punch_list"}`}>{sub.w9_received ? "W-9 on file" : "No W-9"}</span>
+        </div>
+        {(coiFiles.length > 0 || w9Files.length > 0) && (
+          <div className="small">
+            {coiFiles.map((d) => <a key={d.id} href={`/files/${d.id}`} target="_blank" rel="noopener noreferrer" style={{ marginRight: 8 }}>📄 Insurance: {d.file_name}</a>)}
+            {w9Files.map((d) => <a key={d.id} href={`/files/${d.id}`} target="_blank" rel="noopener noreferrer" style={{ marginRight: 8 }}>📄 W-9: {d.file_name}</a>)}
+          </div>
+        )}
+        <details>
+          <summary className="small">Update paperwork</summary>
+          <form action={savePaperwork} className="stack" style={{ marginTop: 6 }}>
+            <input type="hidden" name="id" value={id} />
+            <div className="form-grid">
+              <label>Liability insurance good until<input type="date" name="insurance_expires" defaultValue={ins ?? ""} /></label>
+              <label>Insurance certificate (PDF)<input type="file" name="insurance_file" accept="application/pdf,image/jpeg,image/png" /></label>
+              <label>Workers comp good until<input type="date" name="workers_comp_expires" defaultValue={wc ?? ""} /></label>
+              <label>Contractor license #<input name="license_no" defaultValue={(sub.license_no as string) ?? ""} /></label>
+              <label>W-9 (PDF)<input type="file" name="w9_file" accept="application/pdf,image/jpeg,image/png" /></label>
+              <label className="row" style={{ flexDirection: "row", fontWeight: 400 }}><input type="checkbox" name="w9_received" defaultChecked={!!sub.w9_received} /> W-9 received</label>
+            </div>
+            <div><button className="btn primary">Save paperwork</button></div>
+          </form>
+        </details>
+      </section>
 
       <h2>Contracts</h2>
       <section className="card table-wrap">
@@ -66,6 +109,7 @@ export default async function SubPage({ params, searchParams }: { params: Promis
                 <th className="right">Billed</th>
                 <th className="right">Paid</th>
                 <th className="right">Left</th>
+                {retainageOn && <th className="right">Retainage</th>}
               </tr>
             </thead>
             <tbody>
@@ -79,6 +123,22 @@ export default async function SubPage({ params, searchParams }: { params: Promis
                     <td className="right">{money(l.billed)}</td>
                     <td className="right">{money(l.paid)}</td>
                     <td className="right">{money(l.remaining)}</td>
+                    {retainageOn && (
+                      <td className="right">
+                        <form action={setRetainage} className="row" style={{ justifyContent: "flex-end" }}>
+                          <input type="hidden" name="subcontract_id" value={c.id} /><input type="hidden" name="back" value={back} />
+                          <input name="retainage_pct" type="number" step="0.5" min="0" max="50" defaultValue={Number(c.retainage_pct ?? 0)} style={{ width: 70 }} aria-label="Retainage %" />%
+                          <button className="btn small">Set</button>
+                        </form>
+                        {l.retainageHeld > 0 && (
+                          <form action={releaseRetainage} className="row" style={{ justifyContent: "flex-end", marginTop: 4 }}>
+                            <input type="hidden" name="subcontract_id" value={c.id} /><input type="hidden" name="back" value={back} />
+                            <span className="small">{money(l.retainageHeld)} held</span>
+                            <button className="btn small">Release</button>
+                          </form>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 );
               })}
@@ -103,6 +163,7 @@ export default async function SubPage({ params, searchParams }: { params: Promis
             <input name="amount" inputMode="decimal" placeholder="Amount" required style={{ width: 110 }} />
             <input name="description" placeholder="What it covers" />
             <input name="file" type="file" accept="application/pdf,image/jpeg,image/png" aria-label="Invoice PDF" />
+            <input name="waiver" type="file" accept="application/pdf,image/jpeg,image/png" aria-label="Lien waiver" title="Lien waiver (optional)" />
             <button className="btn">Add invoice</button>
           </form>
         )}

@@ -6,6 +6,7 @@ import { requireSub } from "@/lib/auth";
 import { num, text } from "@/lib/form";
 import { createClient } from "@/lib/supabase/server";
 import { submitInvoiceFromForm } from "@/lib/sub-invoice";
+import { attachToSub, pickedFile } from "@/lib/files";
 
 const go = (path: string, q: string): never => {
   revalidatePath(path);
@@ -39,4 +40,21 @@ export async function setMyTodoDone(fd: FormData) {
   const { error } = await supabase.rpc("sub_set_todo_done", { p_id: text(fd, "id"), p_done: text(fd, "done") === "1" });
   revalidatePath("/sub");
   redirect(error ? `/sub?error=${encodeURIComponent(error.message)}` : "/sub");
+}
+
+/** A sub sends their insurance certificate or W-9. */
+export async function sendPaperwork(fd: FormData) {
+  const me = await requireSub();
+  const kind = text(fd, "kind") === "w9" ? "w9" : "insurance";
+  const supabase = await createClient();
+  let msg: string | null = null;
+  try {
+    const f = pickedFile(fd, "file");
+    if (!f) msg = "Pick the file to send.";
+    else await attachToSub(supabase, f, me.sub_id, kind);
+  } catch (e) {
+    msg = (e as Error).message;
+  }
+  revalidatePath("/sub");
+  redirect(msg ? `/sub?error=${encodeURIComponent(msg)}` : "/sub?paperwork=1");
 }
