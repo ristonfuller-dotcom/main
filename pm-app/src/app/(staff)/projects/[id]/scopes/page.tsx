@@ -5,31 +5,43 @@ import { date, money } from "@/lib/format";
 import { SCOPE_BADGE, SCOPE_STATUS_LABEL, ledger, type SubInvoice, type Subcontract } from "@/lib/subs";
 import { SubInvoiceTable } from "@/components/SubInvoiceTable";
 import { docsForInvoices } from "@/lib/files";
-import { addSubcontract, saveScope } from "../../../subs/actions";
+import { addSubcontract } from "../../../subs/actions";
+import { addPackages, copyPackages, deleteBidDoc, sendAllPackages, uploadBidDocs } from "../../bid-actions";
+import { TRADES } from "@/lib/trades";
 import { ProjectTabs } from "../ProjectTabs";
 
-export const metadata = { title: "Subs and scopes" };
+export const metadata = { title: "Bids and subs" };
 
-type Scope = { id: string; title: string; status: string; bid_due: string | null; budget_line_id: string | null };
+type Scope = { id: string; title: string; trade: string | null; status: string; bid_due: string | null; budget_line_id: string | null };
 
-export default async function ScopesPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string }> }) {
+export default async function ScopesPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string; ok?: string }> }) {
   const { id } = await params;
-  const { error } = await searchParams;
+  const { error, ok } = await searchParams;
   const supabase = await createClient();
-  const { data: project } = await supabase.from("projects").select("id, name, number").eq("id", id).maybeSingle();
+  const { data: project } = await supabase.from("projects").select("id, name, number, square_feet").eq("id", id).maybeSingle();
   if (!project) notFound();
-  const [{ data: scopes }, { data: lines }, { data: subs }, { data: contracts }, { data: invoices }] = await Promise.all([
-    supabase.from("scopes").select("id, title, status, bid_due, budget_line_id").eq("project_id", id).order("created_at"),
+  const [{ data: scopes }, { data: lines }, { data: subs }, { data: contracts }, { data: invoices }, { data: jobDocs }, { data: otherJobs }] = await Promise.all([
+    supabase.from("scopes").select("id, title, trade, status, bid_due, budget_line_id").eq("project_id", id).order("created_at"),
     supabase.from("budget_lines").select("id, name, category, budgeted_cost").eq("project_id", id).order("sort"),
     supabase.from("subs").select("id, name, trade").order("name"),
     supabase.from("subcontracts").select("*").eq("project_id", id).order("created_at"),
     supabase.from("sub_invoices").select("*").eq("project_id", id).order("invoice_date", { ascending: false }),
+    supabase.from("documents").select("id, file_name, size_bytes").eq("project_id", id).eq("doc_kind", "bid_doc").is("scope_id", null).order("created_at"),
+    supabase.from("projects").select("id, name").neq("id", id).order("created_at", { ascending: false }),
   ]);
   const scopeList = (scopes ?? []) as Scope[];
   const scopeIds = scopeList.map((s) => s.id);
-  const { data: bids } = scopeIds.length
-    ? await supabase.from("sub_bids").select("scope_id, amount, status").in("scope_id", scopeIds)
-    : { data: [] as { scope_id: string; amount: number; status: string }[] };
+  const [{ data: bids }, { data: invites }, { data: withScopes }] = await Promise.all([
+    scopeIds.length
+      ? supabase.from("sub_bids").select("scope_id, amount, status").in("scope_id", scopeIds)
+      : Promise.resolve({ data: [] as { scope_id: string; amount: number; status: string }[] }),
+    scopeIds.length
+      ? supabase.from("scope_invites").select("scope_id").in("scope_id", scopeIds)
+      : Promise.resolve({ data: [] as { scope_id: string }[] }),
+    supabase.from("scopes").select("project_id").neq("project_id", id),
+  ]);
+  const jobsWithPackages = new Set((withScopes ?? []).map((s) => s.project_id as string));
+  const copyFrom = (otherJobs ?? []).filter((j) => jobsWithPackages.has(j.id as string));
   const lineName = new Map((lines ?? []).map((l) => [l.id as string, ((l.category as string) || (l.name as string))]));
   const subName = new Map((subs ?? []).map((s) => [s.id as string, s.name as string]));
   const cs = (contracts ?? []) as Subcontract[];
@@ -37,6 +49,21 @@ export default async function ScopesPage({ params, searchParams }: { params: Pro
   const docs = await docsForInvoices(supabase, inv.map((i) => i.id));
   const contractTitle = new Map(cs.map((c) => [c.id, c.title]));
   const back = `/projects/${id}/scopes`;
+  const sf = Number(project.square_feet) || 0;
+  const perSf = (n: number | null) => (sf && n != null ? `${money(n / sf)}/sf` : "");
+  const have = new Set(scopeList.map((s) => (s.trade ?? "").toLowerCase()));
+  const drafts = scopeList.filter((s) => s.status === "draft").length;
+
+  const rows = scopeList.map((s) => {
+    const b = (bids ?? []).filter((x) => x.scope_id === s.id && x.status !== "withdrawn");
+    const low = b.length ? Math.min(...b.map((x) => Number(x.amount))) : null;
+    const awarded = cs.find((c) => c.scope_id === s.id);
+    const invited = (invites ?? []).filter((i) => i.scope_id === s.id).length;
+    const number = awarded ? Number(awarded.amount) : low;
+    return { s, b, low, awarded, invited, number };
+  });
+  const projected = rows.reduce((t, r) => t + (r.number ?? 0), 0);
+  const priced = rows.filter((r) => r.number != null).length;
 
   return (
     <>
@@ -44,75 +71,140 @@ export default async function ScopesPage({ params, searchParams }: { params: Pro
         <Link href="/projects">Projects</Link> / <Link href={`/projects/${id}`}>{project.name as string}</Link>
       </div>
       <div className="page-head">
-        <h1>Subs and scopes</h1>
+        <div>
+          <h1>Bids and subs</h1>
+          <div className="small muted">Put each trade out to bid, compare prices, award. Awarded bids become the sub&apos;s contract and the job&apos;s budget.</div>
+        </div>
+        {drafts > 0 && (
+          <form action={sendAllPackages}>
+            <input type="hidden" name="project_id" value={id} />
+            <button className="btn primary">Send {drafts} draft package{drafts === 1 ? "" : "s"} to subs</button>
+          </form>
+        )}
       </div>
       <ProjectTabs id={id} active="scopes" />
       {error && <p className="error">{error}</p>}
+      {ok && <p className="success">{ok}</p>}
 
-      <h2>Scopes of work</h2>
+      {scopeList.length > 0 && (
+        <div className="stats" style={{ marginBottom: "1rem" }}>
+          <div className="stat"><div className="label">Packages</div><div className="value">{scopeList.length}</div></div>
+          <div className="stat"><div className="label">Out for bids</div><div className="value">{scopeList.filter((s) => s.status === "bidding").length}</div></div>
+          <div className="stat"><div className="label">Awarded</div><div className="value">{cs.filter((c) => c.scope_id).length}</div></div>
+          <div className="stat">
+            <div className="label">Cost so far ({priced} of {scopeList.length} priced)</div>
+            <div className="value">{money(projected)}</div>
+            {sf ? <div className="small muted">{perSf(projected)} on {sf.toLocaleString()} sf</div> : null}
+          </div>
+        </div>
+      )}
+
+      <section className="card stack">
+        <div className="row" style={{ justifyContent: "space-between" }}>
+          <h2 style={{ margin: 0 }}>Plans and specs for the whole job</h2>
+          <span className="small muted">Every sub invited to any package on this job sees these.</span>
+        </div>
+        {(jobDocs ?? []).length ? (
+          <ul className="doc-list">
+            {(jobDocs ?? []).map((d) => (
+              <li key={d.id as string}>
+                <a href={`/files/${d.id}`} target="_blank" rel="noopener noreferrer">📄 {d.file_name as string}</a>
+                <span className="small muted"> {(Number(d.size_bytes) / 1024 / 1024).toFixed(1)} MB</span>
+                <form action={deleteBidDoc} style={{ display: "inline" }}>
+                  <input type="hidden" name="project_id" value={id} /><input type="hidden" name="doc_id" value={d.id as string} />
+                  <button className="btn small danger" aria-label="Remove file">×</button>
+                </form>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="muted small" style={{ margin: 0 }}>No plans uploaded yet.</p>
+        )}
+        <form action={uploadBidDocs} className="row">
+          <input type="hidden" name="project_id" value={id} />
+          <input type="file" name="files" multiple accept="application/pdf,image/jpeg,image/png" aria-label="Plan files" />
+          <button className="btn">Upload</button>
+          <span className="small muted">PDFs or photos, up to 95 MB each. Pick several at once.</span>
+        </form>
+      </section>
+
+      <h2>Bid packages</h2>
       <section className="card table-wrap">
         {scopeList.length === 0 ? (
           <p className="muted">
-            No scopes yet. A scope is one package of work you want a sub to price, like &quot;Rough and finish
-            plumbing&quot;. Add one below, invite subs, and compare their bids.
+            No packages yet. Tick the trades below to add them all at once, or copy them from a past job.
           </p>
         ) : (
           <table>
             <thead>
               <tr>
-                <th>Scope</th>
-                <th>Budget line</th>
+                <th>Package</th>
                 <th>Bids due</th>
-                <th className="right">Budget</th>
-                <th className="right">Bids</th>
+                <th className="right">Invited</th>
+                <th className="right">Bids in</th>
                 <th className="right">Low bid</th>
+                <th className="right">Awarded</th>
+                {sf ? <th className="right">$/sf</th> : null}
                 <th>Status</th>
               </tr>
             </thead>
             <tbody>
-              {scopeList.map((s) => {
-                const b = (bids ?? []).filter((x) => x.scope_id === s.id && x.status !== "withdrawn");
-                const low = b.length ? Math.min(...b.map((x) => Number(x.amount))) : null;
-                const budget = (lines ?? []).find((l) => l.id === s.budget_line_id)?.budgeted_cost;
-                return (
-                  <tr key={s.id}>
-                    <td><Link href={`${back}/${s.id}`}>{s.title}</Link></td>
-                    <td>{s.budget_line_id ? lineName.get(s.budget_line_id) : "—"}</td>
-                    <td className="nowrap">{date(s.bid_due)}</td>
-                    <td className="right">{budget != null ? money(budget as number) : "—"}</td>
-                    <td className="right">{b.length}</td>
-                    <td className="right">{low != null ? money(low) : "—"}</td>
-                    <td><span className={`badge ${SCOPE_BADGE[s.status]}`}>{SCOPE_STATUS_LABEL[s.status]}</span></td>
-                  </tr>
-                );
-              })}
+              {rows.map(({ s, b, low, awarded, invited, number }) => (
+                <tr key={s.id}>
+                  <td><Link href={`${back}/${s.id}`}>{s.title}</Link>{s.trade && s.trade !== s.title ? <div className="small muted">{s.trade}</div> : null}</td>
+                  <td className="nowrap">{date(s.bid_due)}</td>
+                  <td className="right">{invited || <span className="late">0</span>}</td>
+                  <td className="right">{b.length}</td>
+                  <td className="right">{low != null ? money(low) : "—"}</td>
+                  <td className="right">{awarded ? <>{money(Number(awarded.amount))}<div className="small muted">{subName.get(awarded.sub_id)}</div></> : "—"}</td>
+                  {sf ? <td className="right small">{perSf(number)}</td> : null}
+                  <td><span className={`badge ${SCOPE_BADGE[s.status]}`}>{SCOPE_STATUS_LABEL[s.status]}</span></td>
+                </tr>
+              ))}
             </tbody>
           </table>
         )}
       </section>
 
-      <form action={saveScope} className="card stack">
-        <h2 style={{ margin: 0 }}>Add a scope of work</h2>
+      <form action={addPackages} className="card stack">
+        <h2 style={{ margin: 0 }}>Add bid packages</h2>
         <input type="hidden" name="project_id" value={id} />
-        <div className="form-grid">
-          <label>Name<input name="title" required placeholder="e.g. Rough and finish plumbing" /></label>
-          <label>
-            Budget line
-            <select name="budget_line_id" defaultValue="">
-              <option value="">None</option>
-              {(lines ?? []).map((l) => (
-                <option key={l.id as string} value={l.id as string}>{lineName.get(l.id as string)}</option>
-              ))}
-            </select>
-          </label>
-          <label>Bids due<input name="bid_due" type="date" /></label>
-          <label className="wide">
-            What&apos;s included
-            <textarea name="description" placeholder="Work, materials, exclusions, schedule. Subs see this." />
-          </label>
+        <div className="trade-grid">
+          {TRADES.map((t) => {
+            const already = have.has(t.trade.toLowerCase());
+            return (
+              <label key={t.trade} className="check" title={t.description}>
+                <input type="checkbox" name="trades" value={t.trade} disabled={already} />
+                {t.title}{already ? <span className="small muted"> (added)</span> : null}
+              </label>
+            );
+          })}
         </div>
-        <div><button className="btn primary">Add scope</button></div>
+        <label>Other trades, one per line<textarea name="custom" rows={2} placeholder={"Elevator\nGarage doors"} /></label>
+        <div className="row">
+          <label>Bids due<input name="bid_due" type="date" /></label>
+          <label className="check"><input type="checkbox" name="invite_matching" defaultChecked /> Invite my subs in each trade</label>
+          <label className="check"><input type="checkbox" name="send_now" /> Send to subs right away</label>
+        </div>
+        <p className="small muted" style={{ margin: 0 }}>
+          Each package starts with a short &quot;what&apos;s included&quot; you can edit. Upload the plans above once and every invited sub sees them.
+        </p>
+        <div><button className="btn primary">Add packages</button></div>
       </form>
+
+      {copyFrom.length > 0 && (
+        <form action={copyPackages} className="card row">
+          <input type="hidden" name="project_id" value={id} />
+          <strong>Copy packages from a past job</strong>
+          <select name="from_project_id" aria-label="Job to copy from" required defaultValue="">
+            <option value="" disabled>Pick a job…</option>
+            {copyFrom.map((j) => <option key={j.id as string} value={j.id as string}>{j.name as string}</option>)}
+          </select>
+          <label className="row" style={{ flexDirection: "row", alignItems: "center" }}>Bids due<input name="bid_due" type="date" /></label>
+          <button className="btn">Copy</button>
+          <span className="small muted">Copies names, what&apos;s included and who you invited. Not prices.</span>
+        </form>
+      )}
 
       <h2>Sub contracts on this job</h2>
       <section className="card table-wrap">

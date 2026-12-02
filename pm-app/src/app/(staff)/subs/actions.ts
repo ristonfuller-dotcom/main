@@ -63,10 +63,11 @@ export async function saveScope(fd: FormData) {
   const id = text(fd, "id");
   const title = text(fd, "title");
   const base = `/projects/${projectId}/scopes`;
-  if (!title) go(id ? `${base}/${id}` : base, "Give the scope a name.");
+  if (!title) go(id ? `${base}/${id}` : base, "Give the package a name.");
   const supabase = await createClient();
   const fields = {
     title,
+    trade: text(fd, "trade"),
     description: text(fd, "description"),
     budget_line_id: text(fd, "budget_line_id"),
     bid_due: text(fd, "bid_due"),
@@ -124,25 +125,6 @@ export async function saveInvites(fd: FormData) {
     if (error) go(path, error.message);
   }
   go(path);
-}
-
-/** A bid that came in by phone or email, typed in by staff. */
-export async function enterBid(fd: FormData) {
-  await requireStaff();
-  const projectId = text(fd, "project_id")!;
-  const scopeId = text(fd, "id")!;
-  const subId = text(fd, "sub_id");
-  const path = `/projects/${projectId}/scopes/${scopeId}`;
-  if (!subId) go(path, "Pick the sub.");
-  const supabase = await createClient();
-  await supabase.from("scope_invites").upsert({ scope_id: scopeId, sub_id: subId }, { onConflict: "scope_id,sub_id" });
-  const { error } = await supabase
-    .from("sub_bids")
-    .upsert(
-      { scope_id: scopeId, sub_id: subId, amount: num(fd, "amount"), notes: text(fd, "notes"), status: "submitted" },
-      { onConflict: "scope_id,sub_id" },
-    );
-  go(path, error?.message);
 }
 
 export async function awardBid(fd: FormData) {

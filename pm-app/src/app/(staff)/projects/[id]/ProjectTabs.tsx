@@ -9,9 +9,9 @@ export function ProjectTabs({ id, active }: { id: string; active: "overview" | "
   return (
     <div className="row no-print" style={{ marginBottom: "1rem" }}>
       {tab("overview", `/projects/${id}`, "Overview")}
+      {tab("scopes", `/projects/${id}/scopes`, "Bids and subs")}
       {tab("budget", `/projects/${id}/budget`, "Budget and costs")}
       {tab("draws", `/projects/${id}/draws`, "Draws")}
-      {tab("scopes", `/projects/${id}/scopes`, "Subs and scopes")}
       {tab("cos", `/projects/${id}/change-orders`, "Change orders")}
       {tab("invoices", `/projects/${id}/invoices`, "Client invoices")}
       {tab("schedule", `/projects/${id}/schedule`, "Schedule")}

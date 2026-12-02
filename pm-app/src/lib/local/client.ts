@@ -182,7 +182,7 @@ class Query implements PromiseLike<Result> {
     if (this.op === "upsert") {
       const keys = this.onConflict.split(",").map((k) => k.trim());
       const updates = columns.filter((c) => !keys.includes(c)).map((c) => `${ident(c)} = excluded.${ident(c)}`);
-      sql += ` on conflict (${keys.map(ident).join(", ")}) do update set ${updates.join(", ")}`;
+      sql += ` on conflict (${keys.map(ident).join(", ")}) ${updates.length ? `do update set ${updates.join(", ")}` : "do nothing"}`;
     }
     return { sql: sql + ret(), params };
   }

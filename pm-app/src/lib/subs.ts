@@ -45,7 +45,7 @@ export const INVOICE_BADGE: Record<SubInvoice["status"], string> = {
   rejected: "declined",
 };
 export const SCOPE_STATUS_LABEL: Record<string, string> = {
-  draft: "Draft",
+  draft: "Draft, not sent",
   bidding: "Taking bids",
   awarded: "Awarded",
   closed: "Closed",

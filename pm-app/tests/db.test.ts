@@ -636,6 +636,58 @@ d("database rules", () => {
     });
   });
 
+  describe("bid packages", () => {
+    it("shows invited subs the plans once a package is sent, takes their bid PDF, and builds the budget on award", async () => {
+      const [job] = await as<{ id: string }>(crew, "insert into projects (name) values ('Bid job') returning id");
+      const [s1] = await as<{ id: string }>(crew, "insert into subs (name, trade, email) values ('Denali Drywall', 'Drywall', 'd@wall.com') returning id");
+      const [s2] = await as<{ id: string }>(crew, "insert into subs (name, trade, email) values ('Knik Drywall', 'Drywall', 'k@wall.com') returning id");
+      const u1 = await signUp("d@wall.com");
+      const u2 = await signUp("k@wall.com");
+      const [pkg] = await as<{ id: string }>(crew, "insert into scopes (project_id, title, trade) values ($1, 'Drywall', 'Drywall') returning id", [job.id]);
+      const [other] = await as<{ id: string }>(crew, "insert into scopes (project_id, title, trade) values ($1, 'Roofing', 'Roofing') returning id", [job.id]);
+      await as(crew, "insert into scope_invites (scope_id, sub_id) values ($1, $2)", [pkg.id, s1.id]);
+      const doc = "insert into documents (project_id, scope_id, doc_kind, file_name, content_type, size_bytes, storage_path) values ($1, $2, 'bid_doc', $3, 'application/pdf', 10, $3)";
+      await as(crew, doc, [job.id, null, "plans.pdf"]);
+      await as(crew, doc, [job.id, pkg.id, "drywall-spec.pdf"]);
+      await as(crew, doc, [job.id, other.id, "roof-spec.pdf"]);
+      expect(await as(u1, "select file_name from documents")).toHaveLength(0); // still a draft
+      await as(crew, "update scopes set status = 'bidding' where project_id = $1", [job.id]);
+      const seen = await as<{ file_name: string }>(u1, "select file_name from documents order by file_name");
+      expect(seen.map((x) => x.file_name)).toEqual(["drywall-spec.pdf", "plans.pdf"]);
+      expect(await as(u2, "select file_name from documents")).toHaveLength(0); // not invited
+
+      const [{ submit_bid: bidId }] = await as<{ submit_bid: string }>(u1, "select submit_bid($1, 48000, 'Level 4 finish', 'No texture')", [pkg.id]);
+      const [b] = await admin<{ exclusions: string }>("select exclusions from sub_bids where id = $1", [bidId]);
+      expect(b.exclusions).toBe("No texture");
+      const mine = "insert into documents (project_id, sub_bid_id, doc_kind, file_name, content_type, size_bytes, storage_path, uploaded_by) values ($1, $2, 'bid', 'bid.pdf', 'application/pdf', 10, 'b.pdf', $3)";
+      await as(u1, mine, [job.id, bidId, u1]);
+      await expect(as(u2, mine, [job.id, bidId, u2])).rejects.toThrow(/row-level security/);
+      expect(await as(u2, "select id from documents where doc_kind = 'bid'")).toHaveLength(0);
+      expect(await as(crew, "select id from documents where sub_bid_id = $1", [bidId])).toHaveLength(1);
+
+      // No estimate and no budget: awarding makes the Drywall line.
+      await as(crew, "select award_bid($1)", [bidId]);
+      const lines = await admin<{ name: string; budgeted_cost: string; committed_cost: string; source: string }>(
+        "select name, budgeted_cost, committed_cost, source from budget_lines where project_id = $1", [job.id]);
+      expect(lines).toEqual([{ name: "Drywall", budgeted_cost: "48000.00", committed_cost: "48000.00", source: "bid" }]);
+      // Package is closed: no more bid PDFs.
+      await expect(as(u1, mine, [job.id, bidId, u1])).rejects.toThrow(/row-level security/);
+    });
+
+    it("puts an award on the job's existing line for that trade", async () => {
+      const [job] = await as<{ id: string }>(crew, "insert into projects (name) values ('Bid job 2') returning id");
+      const [line] = await as<{ id: string }>(crew, "insert into budget_lines (project_id, name, category, budgeted_cost, price, source) values ($1, 'Electrical', 'Electrical', 30000, 30000, 'manual') returning id", [job.id]);
+      const [s] = await as<{ id: string }>(crew, "insert into subs (name, trade) values ('Sparky', 'Electrical') returning id");
+      const [pkg] = await as<{ id: string }>(crew, "insert into scopes (project_id, title, trade, status) values ($1, 'Electrical', 'Electrical', 'bidding') returning id", [job.id]);
+      const [bid] = await admin<{ id: string }>("insert into sub_bids (scope_id, sub_id, amount, status) values ($1, $2, 29000, 'submitted') returning id", [pkg.id, s.id]);
+      await as(crew, "select award_bid($1)", [bid.id]);
+      const lines = await admin<{ id: string; budgeted_cost: string; committed_cost: string }>("select id, budgeted_cost, committed_cost from budget_lines where project_id = $1", [job.id]);
+      expect(lines).toEqual([{ id: line.id, budgeted_cost: "30000.00", committed_cost: "29000.00" }]);
+      const [sc] = await admin<{ budget_line_id: string }>("select budget_line_id from scopes where id = $1", [pkg.id]);
+      expect(sc.budget_line_id).toBe(line.id);
+    });
+  });
+
   it("anonymous visitors get nothing", async () => {
     await db.query("begin");
     await db.query("set local role anon");

@@ -25,13 +25,16 @@ export default async function ProjectPage({
   if (!project) notFound();
   const p = project as Project;
 
-  const [{ data: client }, { data: clients }, { data: estimates }, budget, { data: draws }] = await Promise.all([
+  const [{ data: client }, { data: clients }, { data: estimates }, budget, { data: draws }, { data: scopes }] = await Promise.all([
     p.client_id ? supabase.from("clients").select("*").eq("id", p.client_id).maybeSingle() : Promise.resolve({ data: null }),
     supabase.from("clients").select("id, name").order("name"),
     supabase.from("estimates").select("*").eq("project_id", id).order("version", { ascending: false }),
     loadBudget(supabase, id),
     supabase.from("draws").select("status, funded_amount").eq("project_id", id),
+    supabase.from("scopes").select("id, status").eq("project_id", id),
   ]);
+  const pk = (scopes ?? []) as { id: string; status: string }[];
+  const pkCount = (st: string) => pk.filter((x) => x.status === st).length;
 
   const ests = (estimates ?? []) as Estimate[];
   const totals = await Promise.all(
@@ -64,16 +67,21 @@ export default async function ProjectPage({
             {p.address ? <span>{p.address}</span> : null}
           </div>
         </div>
-        <form action={createEstimate}>
-          <input type="hidden" name="project_id" value={p.id} />
-          <button
-            className="btn primary"
-            disabled={!!p.signed_estimate_id}
-            title={p.signed_estimate_id ? "This job has a signed estimate. Changes go through change orders." : undefined}
-          >
-            New estimate
-          </button>
-        </form>
+        <div className="row">
+          <Link className="btn primary" href={`/projects/${p.id}/scopes`}>Bids and subs</Link>
+          {c ? (
+            <form action={createEstimate}>
+              <input type="hidden" name="project_id" value={p.id} />
+              <button
+                className="btn"
+                disabled={!!p.signed_estimate_id}
+                title={p.signed_estimate_id ? "This job has a signed estimate. Changes go through change orders." : "Optional: a priced estimate for the client to sign"}
+              >
+                New client estimate
+              </button>
+            </form>
+          ) : null}
+        </div>
       </div>
       <ProjectTabs id={p.id} active="overview" />
       {saved ? <p className="success">Saved.</p> : null}
@@ -114,16 +122,33 @@ export default async function ProjectPage({
         </div>
       </div>
 
+      <section className="card">
+        <div className="row" style={{ justifyContent: "space-between" }}>
+          <h2 style={{ margin: 0 }}>Bids from subs</h2>
+          <Link className="btn small" href={`/projects/${p.id}/scopes`}>{pk.length ? "Open bids" : "Start bid packages"}</Link>
+        </div>
+        {pk.length === 0 ? (
+          <p className="muted" style={{ marginBottom: 0 }}>
+            No bid packages yet. Pick the trades, upload the plans, and invite your subs. Each bid you award goes straight into the budget.
+          </p>
+        ) : (
+          <p style={{ marginBottom: 0 }}>
+            {pk.length} package{pk.length === 1 ? "" : "s"}: {pkCount("draft")} not sent yet, {pkCount("bidding")} out for bids,{" "}
+            {pkCount("awarded")} awarded.
+          </p>
+        )}
+      </section>
+
       {!hasBudget ? (
         <p className="notice">
-          No budget yet. Build an estimate and approve it ({c ? "the client signs it, or" : ""} use “Approve as budget”
-          for in-house jobs), type a budget in on <Link href={`/projects/${p.id}/budget`}>Budget and costs</Link>, or{" "}
-          <Link href="/import">import one from Yardi</Link>.
+          No budget yet. It fills in as you award sub bids on <Link href={`/projects/${p.id}/scopes`}>Bids and subs</Link>. You can also type
+          one in on <Link href={`/projects/${p.id}/budget`}>Budget and costs</Link> or <Link href="/import">import one from Yardi</Link>.
         </p>
       ) : null}
 
-      <section className="card">
-        <h2>Estimates</h2>
+      {c || ests.length ? (
+      <details className="card" open={!!c && ests.length > 0}>
+        <summary>{c ? "Client estimates (optional, for jobs you price to a client)" : "Old estimates"}</summary>
         {ests.length === 0 ? (
           <p className="muted">No estimates yet.</p>
         ) : (
@@ -158,7 +183,8 @@ export default async function ProjectPage({
             </table>
           </div>
         )}
-      </section>
+      </details>
+      ) : null}
 
       <details className="card" id="details" open={edit === "1"}>
         <summary>Edit project details (name, address, square feet, units)</summary>

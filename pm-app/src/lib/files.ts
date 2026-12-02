@@ -7,18 +7,20 @@ import { createClient, isLocalMode } from "./supabase/server";
 type DB = Awaited<ReturnType<typeof createClient>>;
 
 export const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
+/** Plan sets are big. */
+export const MAX_PLAN_BYTES = 95 * 1024 * 1024;
 const ALLOWED = new Set(["application/pdf", "image/jpeg", "image/png", "image/heic"]);
 
 /** Every file picked in a multi-file input. */
-export function pickedFiles(fd: FormData, key = "photos"): File[] {
+export function pickedFiles(fd: FormData, key = "photos", max = MAX_UPLOAD_BYTES): File[] {
   return fd
     .getAll(key)
     .filter((f): f is File => f instanceof File && f.size > 0)
-    .map((f) => checkFile(f));
+    .map((f) => checkFile(f, max));
 }
 
-function checkFile(f: File): File {
-  if (f.size > MAX_UPLOAD_BYTES) throw new Error(`${f.name} is over 15 MB. Save a smaller copy and try again.`);
+function checkFile(f: File, max = MAX_UPLOAD_BYTES): File {
+  if (f.size > max) throw new Error(`${f.name} is over ${Math.round(max / 1024 / 1024)} MB. Save a smaller copy and try again.`);
   if (!ALLOWED.has(f.type)) throw new Error("Attach a PDF or a photo (JPG, PNG or HEIC).");
   return f;
 }
@@ -49,6 +51,16 @@ export async function attachToSub(supabase: DB, file: File, subId: string, kind:
   return attachDocument(supabase, file, { project_id: null, sub_id: subId, doc_kind: kind });
 }
 
+/** Plans, specs or a scope sheet for bidding: on the whole job (scopeId null) or one package. Staff only. */
+export async function attachBidDoc(supabase: DB, file: File, projectId: string, scopeId: string | null) {
+  return attachDocument(supabase, file, { project_id: projectId, scope_id: scopeId ?? undefined, doc_kind: "bid_doc" });
+}
+
+/** A sub's own bid PDF (or one staff got by email). */
+export async function attachToBid(supabase: DB, file: File, projectId: string, bidId: string) {
+  return attachDocument(supabase, file, { project_id: projectId, sub_bid_id: bidId, doc_kind: "bid" });
+}
+
 /** Saves a photo or file against a daily log (staff only). */
 export async function attachToDailyLog(supabase: DB, file: File, log: { id: string; project_id: string }) {
   return attachDocument(supabase, file, { project_id: log.project_id, daily_log_id: log.id, doc_kind: "photo" });
@@ -57,7 +69,7 @@ export async function attachToDailyLog(supabase: DB, file: File, log: { id: stri
 async function attachDocument(
   supabase: DB,
   file: File,
-  link: { project_id: string | null; sub_invoice_id?: string; daily_log_id?: string; sub_id?: string; doc_kind: string },
+  link: { project_id: string | null; sub_invoice_id?: string; daily_log_id?: string; sub_id?: string; scope_id?: string; sub_bid_id?: string; doc_kind: string },
 ) {
   const safe = file.name.replace(/[^\w.\- ]+/g, "_").slice(-80) || "invoice.pdf";
   const storagePath = `${link.project_id ?? `subs/${link.sub_id}`}/${randomUUID()}-${safe}`;

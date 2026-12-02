@@ -246,3 +246,7 @@ details summary { cursor: pointer; font-weight: 600; }
 .banner-bad { background: #fdecea; border: 2px solid var(--bad); color: #7a1c14; }
 .banner-warn { background: #fff6e0; border: 2px solid #e0a800; color: #6b4e00; }
 .banner-title { font-weight: 700; font-size: 1.05rem; }
+.trade-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 0.35rem 1rem; }
+.doc-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.3rem; }
+.doc-list li { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.awarded-row td { background: #e8f5ee; }

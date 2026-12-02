@@ -182,13 +182,14 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
       )}
 
       <h2>Asked to bid</h2>
+      <p className="small muted" style={{ marginTop: 0 }}>Open a package to see the plans and send your price.</p>
       <PaperworkRule />
       <section className="card table-wrap">
         {openScopes.length === 0 ? (
           <p className="muted">Nothing to bid on right now.</p>
         ) : (
           <table>
-            <thead><tr><th>Job</th><th>Scope</th><th>Bids due</th><th className="right">Your price</th><th>Status</th></tr></thead>
+            <thead><tr><th>Job</th><th>Package</th><th>Bids due</th><th className="right">Your price</th><th>Status</th><th></th></tr></thead>
             <tbody>
               {openScopes.map((s) => {
                 const b = myBid.get(s.id as string);
@@ -199,6 +200,7 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
                     <td className="nowrap">{date(s.bid_due as string | null)}</td>
                     <td className="right">{b ? money(b.amount as number) : "—"}</td>
                     <td>{b ? BID_STATUS_LABEL[b.status as string] : s.status === "bidding" ? "Waiting for your price" : "Closed"}</td>
+                    <td><Link className="btn small" href={`/sub/scopes/${s.id}`}>{s.status === "bidding" ? (b ? "View plans or change bid" : "View plans and bid") : "View"}</Link></td>
                   </tr>
                 );
               })}

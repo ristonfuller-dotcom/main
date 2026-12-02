@@ -46,8 +46,9 @@ export async function createProject(fd: FormData) {
   await requireStaff();
   const supabase = await createClient();
   let id: string;
+  let clientId: string | null = null;
   try {
-    const clientId = await resolveClient(fd, supabase);
+    clientId = await resolveClient(fd, supabase);
     const { data, error } = await supabase
       .from("projects")
       .insert({ ...projectFields(fd), client_id: clientId })
@@ -59,7 +60,8 @@ export async function createProject(fd: FormData) {
     redirect("/projects/new?error=" + encodeURIComponent((e as Error).message));
   }
   revalidatePath("/projects");
-  redirect(`/projects/${id}`);
+  // In-house jobs start with bid packages; client jobs land on the overview.
+  redirect(clientId ? `/projects/${id}` : `/projects/${id}/scopes?ok=${encodeURIComponent("Job added. Next: pick the trades to bid out and upload the plans.")}`);
 }
 
 export async function updateProject(fd: FormData) {
