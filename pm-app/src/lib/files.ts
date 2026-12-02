@@ -61,6 +61,11 @@ export async function attachToBid(supabase: DB, file: File, projectId: string, b
   return attachDocument(supabase, file, { project_id: projectId, sub_bid_id: bidId, doc_kind: "bid" });
 }
 
+/** A photo of a piece of company equipment (staff only). */
+export async function attachToEquipment(supabase: DB, file: File, equipmentId: string) {
+  return attachDocument(supabase, file, { project_id: null, equipment_id: equipmentId, doc_kind: "photo" });
+}
+
 /** Saves a photo or file against a daily log (staff only). */
 export async function attachToDailyLog(supabase: DB, file: File, log: { id: string; project_id: string }) {
   return attachDocument(supabase, file, { project_id: log.project_id, daily_log_id: log.id, doc_kind: "photo" });
@@ -69,10 +74,11 @@ export async function attachToDailyLog(supabase: DB, file: File, log: { id: stri
 async function attachDocument(
   supabase: DB,
   file: File,
-  link: { project_id: string | null; sub_invoice_id?: string; daily_log_id?: string; sub_id?: string; scope_id?: string; sub_bid_id?: string; doc_kind: string },
+  link: { project_id: string | null; sub_invoice_id?: string; daily_log_id?: string; sub_id?: string; scope_id?: string; sub_bid_id?: string; equipment_id?: string; doc_kind: string },
 ) {
   const safe = file.name.replace(/[^\w.\- ]+/g, "_").slice(-80) || "invoice.pdf";
-  const storagePath = `${link.project_id ?? `subs/${link.sub_id}`}/${randomUUID()}-${safe}`;
+  const folder = link.project_id ?? (link.equipment_id ? `equipment/${link.equipment_id}` : `subs/${link.sub_id}`);
+  const storagePath = `${folder}/${randomUUID()}-${safe}`;
   const bytes = Buffer.from(await file.arrayBuffer());
 
   if (isLocalMode()) {

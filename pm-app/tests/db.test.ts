@@ -688,6 +688,29 @@ d("database rules", () => {
     });
   });
 
+  describe("equipment", () => {
+    it("moves gear between the yard and jobs, logs each move, and hides it from clients and subs", async () => {
+      const [job] = await as<{ id: string }>(crew, "insert into projects (name) values ('Gear job') returning id");
+      const [a] = await as<{ id: string }>(crew, "insert into equipment (name, category, tag) values ('Spider box 50A', 'Spider box', 'SB-1') returning id");
+      const [b] = await as<{ id: string }>(crew, "insert into equipment (name, quantity) values ('Fence panels', 40) returning id");
+      await expect(as(crew, "insert into equipment (name, tag) values ('Other', 'sb-1')")).rejects.toThrow(/equipment_tag_idx/);
+      const [{ move_equipment: n }] = await as<{ move_equipment: number }>(crew, "select move_equipment($1, $2, '2026-12-01', 'Truck 2')", [[a.id, b.id], job.id]);
+      expect(n).toBe(2);
+      const [{ move_equipment: again }] = await as<{ move_equipment: number }>(crew, "select move_equipment($1, $2)", [[a.id], job.id]);
+      expect(again).toBe(0); // already there
+      await as(crew, "select move_equipment($1, null, '2026-12-05')", [[a.id]]);
+      const items = await admin<{ name: string; project_id: string | null; since: string }>("select name, project_id, to_char(since, 'YYYY-MM-DD') as since from equipment order by name");
+      expect(items).toEqual([
+        { name: "Fence panels", project_id: job.id, since: "2026-12-01" },
+        { name: "Spider box 50A", project_id: null, since: "2026-12-05" },
+      ]);
+      const moves = await admin<{ to_project_id: string | null }>("select to_project_id from equipment_moves where equipment_id = $1 order by moved_on", [a.id]);
+      expect(moves.map((m) => m.to_project_id)).toEqual([job.id, null]);
+      expect(await as(clientUser, "select id from equipment")).toHaveLength(0);
+      await expect(as(clientUser, "select move_equipment($1, null)", [[b.id]])).rejects.toThrow(/Not allowed/);
+    });
+  });
+
   it("anonymous visitors get nothing", async () => {
     await db.query("begin");
     await db.query("set local role anon");

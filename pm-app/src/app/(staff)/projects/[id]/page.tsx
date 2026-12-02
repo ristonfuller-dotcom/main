@@ -7,6 +7,8 @@ import { loadBudget } from "@/lib/budget";
 import { round2 } from "@/lib/estimate-math";
 import { deleteProject, updateProject } from "../actions";
 import { createEstimate } from "../../estimates/actions";
+import { moveEquipment } from "../../equipment/actions";
+import { EQUIPMENT_COLUMNS, type Equipment } from "@/lib/equipment";
 import { ProjectFields } from "../ProjectForm";
 import { ProjectTabs } from "./ProjectTabs";
 
@@ -15,24 +17,26 @@ export default async function ProjectPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ saved?: string; error?: string; edit?: string }>;
+  searchParams: Promise<{ saved?: string; error?: string; edit?: string; ok?: string }>;
 }) {
   const { id } = await params;
-  const { saved, error, edit } = await searchParams;
+  const { saved, error, edit, ok } = await searchParams;
   const supabase = await createClient();
 
   const { data: project } = await supabase.from("projects").select("*").eq("id", id).maybeSingle();
   if (!project) notFound();
   const p = project as Project;
 
-  const [{ data: client }, { data: clients }, { data: estimates }, budget, { data: draws }, { data: scopes }] = await Promise.all([
+  const [{ data: client }, { data: clients }, { data: estimates }, budget, { data: draws }, { data: scopes }, { data: gear }] = await Promise.all([
     p.client_id ? supabase.from("clients").select("*").eq("id", p.client_id).maybeSingle() : Promise.resolve({ data: null }),
     supabase.from("clients").select("id, name").order("name"),
     supabase.from("estimates").select("*").eq("project_id", id).order("version", { ascending: false }),
     loadBudget(supabase, id),
     supabase.from("draws").select("status, funded_amount").eq("project_id", id),
     supabase.from("scopes").select("id, status").eq("project_id", id),
+    supabase.from("equipment").select(EQUIPMENT_COLUMNS).eq("project_id", id).order("name"),
   ]);
+  const onSite = (gear ?? []) as Equipment[];
   const pk = (scopes ?? []) as { id: string; status: string }[];
   const pkCount = (st: string) => pk.filter((x) => x.status === st).length;
 
@@ -85,6 +89,7 @@ export default async function ProjectPage({
       </div>
       <ProjectTabs id={p.id} active="overview" />
       {saved ? <p className="success">Saved.</p> : null}
+      {ok ? <p className="success">{ok}</p> : null}
       {error ? <p className="error">{error}</p> : null}
 
       <div className="stats" style={{ marginBottom: "1rem" }}>
@@ -136,6 +141,38 @@ export default async function ProjectPage({
             {pk.length} package{pk.length === 1 ? "" : "s"}: {pkCount("draft")} not sent yet, {pkCount("bidding")} out for bids,{" "}
             {pkCount("awarded")} awarded.
           </p>
+        )}
+      </section>
+
+      <section className="card">
+        <div className="row" style={{ justifyContent: "space-between" }}>
+          <h2 style={{ margin: 0 }}>Equipment on this job</h2>
+          <Link className="btn small" href={`/equipment?to=${p.id}`}>Send equipment here</Link>
+        </div>
+        {onSite.length === 0 ? (
+          <p className="muted small" style={{ marginBottom: 0 }}>None of our equipment is here.</p>
+        ) : (
+          <form action={moveEquipment}>
+            <input type="hidden" name="to" value="yard" />
+            <input type="hidden" name="back" value={`/projects/${p.id}`} />
+            <ul className="doc-list">
+              {onSite.map((e) => (
+                <li key={e.id}>
+                  <label className="check" style={{ display: "inline-flex" }}>
+                    <input type="checkbox" name="ids" value={e.id} aria-label={`Back to yard: ${e.name}`} />
+                    <span>
+                      <Link href={`/equipment/${e.id}`}>{e.name}</Link>
+                      {e.quantity > 1 ? ` × ${e.quantity}` : ""}
+                      {e.tag ? <span className="muted small"> · {e.tag}</span> : null}
+                      <span className="muted small"> · since {date(e.since)}</span>
+                      {e.status === "repair" ? <span className="late small"> · needs repair</span> : null}
+                    </span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+            <button className="btn small">Send checked back to the yard</button>
+          </form>
         )}
       </section>
 
