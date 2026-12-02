@@ -1,3 +1,4 @@
+import { runDailyChecksSoon } from "@/lib/sub-emails";
 import Link from "next/link";
 import { requireSub } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
@@ -6,6 +7,7 @@ import { PaperworkBanner } from "@/components/PaperworkBanner";
 
 export default async function SubLayout({ children }: { children: React.ReactNode }) {
   const profile = await requireSub();
+  runDailyChecksSoon(); // bid-due and paperwork reminders, at most once an hour
   const supabase = await createClient();
   const [{ data: company }, { data: sub }, status] = await Promise.all([
     supabase.from("company_settings").select("name").single(),

@@ -3,7 +3,9 @@ import { createClient } from "@/lib/supabase/server";
 import { getProfile } from "@/lib/auth";
 import { ROLE_LABEL } from "@/lib/format";
 import type { CompanySettings, Profile } from "@/lib/types";
-import { saveCompany, saveMyName, setRole } from "./actions";
+import { saveCompany, saveMyName, saveSubRules, setRole } from "./actions";
+import { emailReady } from "@/lib/notify";
+import { date } from "@/lib/format";
 
 export const metadata = { title: "Settings" };
 
@@ -17,13 +19,18 @@ export default async function SettingsPage({
   const me = (await getProfile())!;
   const isOwner = me.role === "owner";
   const supabase = await createClient();
-  const [{ data: company }, { data: people }] = await Promise.all([
+  const [{ data: company }, { data: mails }, { data: subNames }, { data: people }] = await Promise.all([
     supabase.from("company_settings").select("*").single(),
+    supabase.from("email_log").select("id, created_at, kind, to_email, subject, body, status, detail, sub_id").order("created_at", { ascending: false }).limit(60),
+    supabase.from("subs").select("id, name"),
     supabase.from("profiles").select("id, email, full_name, role, client_id").order("created_at"),
   ]);
   const c = company as CompanySettings;
   const team = ((people ?? []) as Profile[]).filter((p) => p.role !== "client");
   const ro = !isOwner;
+  const mail = emailReady();
+  const subName = new Map((subNames ?? []).map((x) => [x.id as string, x.name as string]));
+  const MAIL_STATUS: Record<string, string> = { sent: "Sent", not_sent: "Not sent", failed: "Failed" };
 
   return (
     <>
@@ -113,6 +120,65 @@ export default async function SettingsPage({
           ) : null}
         </fieldset>
       </form>
+
+      <form action={saveSubRules} className="card stack" id="subs">
+        <h2 style={{ margin: 0 }}>Subs: emails, contracts and paying</h2>
+        <fieldset disabled={ro} style={{ border: "none", padding: 0, margin: 0 }} className="stack">
+          <label className="row" style={{ flexDirection: "row", fontWeight: 400 }}>
+            <input type="checkbox" name="email_subs" defaultChecked={c.email_subs !== false} />
+            Email subs automatically: bid invites, reminders before bids are due, awarded or not, insurance about to expire, invoice approved,
+            sent back and paid
+          </label>
+          <p className={`small ${mail.ready ? "success" : "notice"}`} style={{ margin: 0 }}>
+            {mail.ready ? "Email is working on this copy of the app." : `Emails are not going out yet. ${mail.why} Until then they're listed below as "Not sent" so you can see what subs would get.`}
+          </p>
+          <label className="row" style={{ flexDirection: "row", fontWeight: 400 }}>
+            <input type="checkbox" name="require_signed_contract" defaultChecked={c.require_signed_contract !== false} />
+            Subs sign their contract in the portal before they can send invoices (contracts from before this are left alone)
+          </label>
+          <label className="row" style={{ flexDirection: "row", fontWeight: 400 }}>
+            <input type="checkbox" name="require_pay_waivers" defaultChecked={c.require_pay_waivers !== false} />
+            Don&apos;t let a bill be marked paid without a lien waiver for it and an unconditional waiver for the sub&apos;s last payment
+          </label>
+          <label>
+            Subcontract terms (printed on every new contract; each contract keeps the terms it was signed with)
+            <textarea name="subcontract_terms" defaultValue={c.subcontract_terms ?? ""} style={{ minHeight: "12rem" }} />
+          </label>
+          <p className="small muted" style={{ margin: 0 }}>These terms are a plain starting point, not legal advice. Have your attorney look them over once.</p>
+          {!ro && <div><button className="btn primary">Save</button></div>}
+        </fieldset>
+      </form>
+
+      <section className="card" id="emails">
+        <h2 style={{ marginTop: 0 }}>Emails to subs</h2>
+        {(mails ?? []).length === 0 ? (
+          <p className="muted small" style={{ margin: 0 }}>None yet. They show up here as bids go out, invoices move, and paperwork comes due.</p>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>When</th><th>To</th><th>Subject</th><th>Status</th></tr></thead>
+              <tbody>
+                {(mails ?? []).map((m) => (
+                  <tr key={m.id as string}>
+                    <td className="nowrap small">{date(m.created_at as string)}</td>
+                    <td className="small">{m.sub_id ? subName.get(m.sub_id as string) : ""}<div className="muted">{m.to_email as string}</div></td>
+                    <td className="small">
+                      <details>
+                        <summary>{m.subject as string}</summary>
+                        <pre style={{ whiteSpace: "pre-wrap", fontFamily: "inherit", margin: "4px 0 0" }}>{m.body as string}</pre>
+                      </details>
+                    </td>
+                    <td className="small">
+                      <span className={`badge ${m.status === "sent" ? "signed" : m.status === "failed" ? "declined" : "draft"}`}>{MAIL_STATUS[m.status as string]}</span>
+                      {m.detail ? <div className="muted">{m.detail as string}</div> : null}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
 
       <section className="card">
         <h2>Team</h2>

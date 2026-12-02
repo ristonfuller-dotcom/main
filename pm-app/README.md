@@ -14,6 +14,20 @@ Our own web app for running construction jobs. This first part covers the
 - **Signing sets the contract and budget**: the signed total becomes the project's contract price, each included
   line becomes a budget line, and the estimate locks. Later changes go through change orders (next module).
 
+## Sub follow-up (bids, contracts, paying)
+
+- **Emails to subs**: bid invites, reminders 3 days and 1 day before bids are due, awarded or not, insurance about
+  to expire, invoice approved / sent back / paid. Every email is listed under Settings > Emails to subs. They only
+  go out when the app is online (`PM_ONLINE=1` and `RESEND_API_KEY`); on the PC they're logged as "Not sent" and
+  never sent later. `PM_MAIL_TO_LOG=1` writes them to the server log instead (for testing).
+- **Bid invite tracking**: each invited sub shows sent, opened, will bid, not bidding, or bid in. Resend one or all.
+- **Scope checklist**: every package has items subs mark in their price, not included, or separate price, plus
+  optional alternates. The bid page lines bids up item by item and flags scope gaps.
+- **Signed subcontracts**: awarding makes a contract with the terms from Settings. The sub signs it in the portal
+  (or you mark it signed on paper). They can't invoice until it's signed. Older contracts are left alone.
+- **Pay checklist**: a bill can't be marked paid until the contract is signed, paperwork is current, there's a
+  lien waiver for it, and the sub's last payment has an unconditional waiver. Switches are in Settings.
+
 ## Stack
 
 Next.js 15 (App Router, TypeScript) · Supabase (Postgres, email sign-in links, row-level security) · deploys to Vercel.

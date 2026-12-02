@@ -6,7 +6,9 @@ import { requireStaff } from "@/lib/auth";
 import { text } from "@/lib/form";
 import { createClient } from "@/lib/supabase/server";
 import { attachBidDoc, attachToBid, MAX_PLAN_BYTES, pickedFile, pickedFiles } from "@/lib/files";
-import { TRADES, tradeMatches } from "@/lib/trades";
+import { TRADES, checklistFor, tradeMatches } from "@/lib/trades";
+import { emailInvites } from "@/lib/sub-emails";
+import { requestOrigin } from "@/lib/origin";
 
 type DB = Awaited<ReturnType<typeof createClient>>;
 
@@ -27,6 +29,12 @@ async function inviteByTrade(supabase: DB, scopeId: string, trade: string | null
   return ids.length;
 }
 
+/** Start a new package with the usual checklist for its trade. */
+async function addChecklist(supabase: DB, scopeId: string, trade: string | null) {
+  const labels = checklistFor(trade);
+  await supabase.from("scope_items").insert(labels.map((label, i) => ({ scope_id: scopeId, label, sort: i })));
+}
+
 /** Add several trade packages at once from the common list. */
 export async function addPackages(fd: FormData) {
   await requireStaff();
@@ -42,6 +50,7 @@ export async function addPackages(fd: FormData) {
     ...custom.map((c) => ({ trade: c, title: c, description: "" })),
   ];
   let invited = 0;
+  const made: string[] = [];
   if (sendNow) await supabase.from("projects").update({ status: "bidding" }).eq("id", projectId).eq("status", "lead");
   for (const t of rows) {
     const { data, error } = await supabase
@@ -57,8 +66,11 @@ export async function addPackages(fd: FormData) {
       .select("id")
       .single();
     if (error || !data) go(bidsPath(projectId), { error: error?.message ?? "Could not add a package." });
+    made.push((data as { id: string }).id);
+    await addChecklist(supabase, (data as { id: string }).id, t.trade);
     if (invite) invited += await inviteByTrade(supabase, (data as { id: string }).id, t.trade);
   }
+  if (sendNow) await emailInvites(made, { origin: await requestOrigin() });
   go(bidsPath(projectId), {
     ok: sendNow
       ? `Added ${rows.length} package${rows.length === 1 ? "" : "s"} and sent them out for bids.`
@@ -86,6 +98,10 @@ export async function copyPackages(fd: FormData) {
       .select("id")
       .single();
     if (error || !data) go(bidsPath(projectId), { error: error?.message ?? "Could not copy." });
+    const { data: items } = await supabase.from("scope_items").select("label, is_alternate, sort").eq("scope_id", s.id as string);
+    if (items?.length) {
+      await supabase.from("scope_items").insert(items.map((i) => ({ ...i, scope_id: (data as { id: string }).id })));
+    }
     const { data: inv } = await supabase.from("scope_invites").select("sub_id").eq("scope_id", s.id as string);
     if (inv?.length) {
       await supabase.from("scope_invites").insert(inv.map((i) => ({ scope_id: (data as { id: string }).id, sub_id: i.sub_id })));
@@ -112,7 +128,11 @@ export async function sendAllPackages(fd: FormData) {
   // A job still in planning is now getting bids.
   if (!error) await supabase.from("projects").update({ status: "bidding" }).eq("id", projectId).eq("status", "lead");
   const n = (sent ?? []).length;
-  go(bidsPath(projectId), error ? { error: error.message } : { ok: `Sent ${n} package${n === 1 ? "" : "s"}. The invited subs can see them and the plans in their portal now.` });
+  if (error) go(bidsPath(projectId), { error: error.message });
+  const mail = await emailInvites((sent ?? []).map((r) => r.id as string), { origin: await requestOrigin() });
+  go(bidsPath(projectId), {
+    ok: `Sent ${n} package${n === 1 ? "" : "s"}. The invited subs can see them and the plans in their portal now.${mail.sent ? ` Emailed ${mail.sent} invite${mail.sent === 1 ? "" : "s"}.` : mail.logged ? " Invite emails start once the app is online (see Settings > Emails)." : ""}`,
+  });
 }
 
 /** Invite every sub whose trade matches the package. */
@@ -123,6 +143,7 @@ export async function inviteTrade(fd: FormData) {
   const supabase = await createClient();
   const { data: s } = await supabase.from("scopes").select("trade, title").eq("id", scopeId).maybeSingle();
   const n = await inviteByTrade(supabase, scopeId, (s?.trade as string | null) ?? (s?.title as string | null) ?? null);
+  if (n) await emailInvites([scopeId], { origin: await requestOrigin() });
   go(`${bidsPath(projectId)}/${scopeId}`, n ? { ok: `Invited ${n} sub${n === 1 ? "" : "s"}.` } : { error: "No subs have that trade yet. Set each sub's trade on the Subs page." });
 }
 
@@ -192,4 +213,61 @@ export async function enterBidWithFile(fd: FormData) {
     }
   }
   go(path);
+}
+
+/**
+ * Save the package's checklist: one item per line, alternates separately.
+ * Items whose wording is unchanged keep the answers subs already gave.
+ */
+export async function saveChecklist(fd: FormData) {
+  await requireStaff();
+  const projectId = text(fd, "project_id")!;
+  const scopeId = text(fd, "id")!;
+  const path = `${bidsPath(projectId)}/${scopeId}`;
+  const lines = (k: string) =>
+    [...new Set(String(fd.get(k) ?? "").split(/\r?\n/).map((l) => l.replace(/^[-*•\s]+/, "").trim()).filter(Boolean))].slice(0, 60);
+  const want = [...lines("items").map((label) => ({ label, is_alternate: false })), ...lines("alternates").map((label) => ({ label, is_alternate: true }))];
+  const supabase = await createClient();
+  const { data: have } = await supabase.from("scope_items").select("id, label, is_alternate").eq("scope_id", scopeId);
+  const key = (l: { label: string; is_alternate: boolean }) => `${l.is_alternate ? 1 : 0}:${l.label.toLowerCase()}`;
+  const keep = new Map((have ?? []).map((h) => [key(h as { label: string; is_alternate: boolean }), h.id as string]));
+  const wanted = new Set(want.map(key));
+  const drop = (have ?? []).filter((h) => !wanted.has(key(h as { label: string; is_alternate: boolean }))).map((h) => h.id as string);
+  if (drop.length) {
+    const { error } = await supabase.from("scope_items").delete().in("id", drop);
+    if (error) go(path, { error: error.message });
+  }
+  for (const [i, w] of want.entries()) {
+    const id = keep.get(key(w));
+    const { error } = id
+      ? await supabase.from("scope_items").update({ sort: i }).eq("id", id)
+      : await supabase.from("scope_items").insert({ scope_id: scopeId, label: w.label, is_alternate: w.is_alternate, sort: i });
+    if (error) go(path, { error: error.message });
+  }
+  go(path, { ok: want.length ? `Checklist saved (${want.length} item${want.length === 1 ? "" : "s"}).` : "Checklist cleared. Subs will just send a total." });
+}
+
+/** Email the package again: to one sub, or to everyone who hasn't bid or said no. */
+export async function resendInvites(fd: FormData) {
+  await requireStaff();
+  const projectId = text(fd, "project_id")!;
+  const scopeId = text(fd, "id")!;
+  const path = `${bidsPath(projectId)}/${scopeId}`;
+  const one = text(fd, "sub_id");
+  const supabase = await createClient();
+  let subIds: string[];
+  if (one) subIds = [one];
+  else {
+    const [{ data: inv }, { data: bids }] = await Promise.all([
+      supabase.from("scope_invites").select("sub_id, response").eq("scope_id", scopeId),
+      supabase.from("sub_bids").select("sub_id").eq("scope_id", scopeId),
+    ]);
+    const bid = new Set((bids ?? []).map((b) => b.sub_id as string));
+    subIds = (inv ?? []).filter((i) => i.response !== "wont_bid" && !bid.has(i.sub_id as string)).map((i) => i.sub_id as string);
+  }
+  if (!subIds.length) go(path, { ok: "Everyone has bid or said no. Nobody to remind." });
+  const r = await emailInvites([scopeId], { subIds, resend: true, origin: await requestOrigin() });
+  go(path, r.sent
+    ? { ok: `Emailed ${r.sent} sub${r.sent === 1 ? "" : "s"} again.` }
+    : { error: r.logged ? "Not sent: emails start once the app is online. See Settings > Emails." : "That package isn't out for bids." });
 }

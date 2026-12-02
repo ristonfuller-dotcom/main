@@ -33,7 +33,15 @@ export type Subcontract = {
   amount: number;
   created_at: string;
   retainage_pct?: number;
+  sign_required?: boolean;
+  signed_at?: string | null;
+  signed_name?: string | null;
+  signed_how?: "portal" | "paper" | null;
+  terms?: string | null;
 };
+
+/** Does this contract still need the sub's signature? */
+export const needsSignature = (c: Pick<Subcontract, "sign_required" | "signed_at">) => c.sign_required !== false && !c.signed_at;
 
 export const WAIVER_LABEL: Record<string, string> = { none: "No waiver", conditional: "Conditional waiver", unconditional: "Unconditional waiver" };
 

@@ -35,3 +35,60 @@ export function tradeMatches(subTrade: string | null | undefined, packageTrade: 
   const word = (s: string) => s.split(/[^a-z]+/).find((w) => w.length > 2) ?? s;
   return word(a) === word(b);
 }
+
+/**
+ * The scope checklist subs answer with their bid: each item is in their
+ * price, left out, or priced separately. Common items first, then a few for
+ * the trade. Edit them per package.
+ */
+const COMMON_ITEMS = ["Permits and inspections for this trade", "All materials", "Cleanup and haul-off of your debris", "Equipment and lifts", "One-year warranty"];
+const TRADE_ITEMS: Record<string, string[]> = {
+  "Site work": ["Erosion control", "Import fill and gravel", "Haul off spoils", "Compaction testing"],
+  Utilities: ["Tap and connection fees", "Trenching and backfill", "Testing and inspections"],
+  Concrete: ["Rebar", "Under-slab insulation", "Pump truck", "Cold-weather protection and heat"],
+  Framing: ["Set windows and exterior doors", "Stairs", "Blocking for cabinets, grab bars and TV mounts", "Hardware and fasteners"],
+  Roofing: ["Ice and water shield", "Flashings and vents", "Tear-off (if any)"],
+  Windows: ["Delivery to site", "Screens", "Hardware"],
+  Siding: ["Housewrap and taping", "Soffit and fascia", "Exterior trim"],
+  Plumbing: ["Water heaters", "Fixtures (supply)", "Fixtures (install)", "Gas piping", "Utility connections"],
+  Mechanical: ["HRV/ERV", "Bath fans", "Controls and thermostats", "Startup and balancing"],
+  Electrical: ["Service and meter base", "Light fixtures (supply)", "Light fixtures (install)", "Smoke and CO detectors", "Temporary power"],
+  "Fire sprinklers": ["Design and engineering", "Fire marshal permit", "Testing and certification"],
+  Insulation: ["Vapor barrier", "Air sealing", "Blower door test"],
+  Drywall: ["Fire-rated assemblies", "Texture", "Corner bead and trims"],
+  Painting: ["Exterior", "Doors and trim", "Primer and two coats"],
+  Flooring: ["Floor prep and leveling", "Transitions", "Base"],
+  Cabinets: ["Countertops", "Hardware", "Delivery and install"],
+  "Finish carpentry": ["Door hardware", "Closet shelving", "Base and casing"],
+  Gutters: ["Downspouts and extensions", "Heat tape"],
+  Paving: ["Base prep and grading", "Striping"],
+  Landscaping: ["Topsoil", "Seed or sod", "Plantings"],
+  Cleaning: ["Window cleaning", "Each unit before turnover"],
+};
+
+export function checklistFor(trade: string | null | undefined): string[] {
+  const key = Object.keys(TRADE_ITEMS).find((k) => tradeMatches(k, trade));
+  return [...COMMON_ITEMS, ...(key ? TRADE_ITEMS[key] : [])];
+}
+
+export type ChecklistItem = { id: string; label: string; is_alternate: boolean };
+export type ChecklistAnswer = { bid_id: string; item_id: string; answer: "in" | "out" | "price"; amount: number | null; note: string | null };
+
+/**
+ * Line the bids up item by item. "With everything in" is the base price plus
+ * anything a sub priced separately (alternates not counted), so bids that
+ * left something out don't look cheaper than they are.
+ */
+export function levelBids(items: ChecklistItem[], bids: { id: string; amount: number }[], answers: ChecklistAnswer[]) {
+  const by = new Map(answers.map((a) => [`${a.bid_id}:${a.item_id}`, a]));
+  const base = items.filter((i) => !i.is_alternate);
+  return bids.map((b) => {
+    const extra = base.reduce((t, i) => {
+      const a = by.get(`${b.id}:${i.id}`);
+      return t + (a?.answer === "price" ? Number(a.amount ?? 0) : 0);
+    }, 0);
+    const out = base.filter((i) => by.get(`${b.id}:${i.id}`)?.answer === "out").map((i) => i.label);
+    const unanswered = base.filter((i) => !by.has(`${b.id}:${i.id}`)).map((i) => i.label);
+    return { bidId: b.id, base: Number(b.amount), extra, total: Number(b.amount) + extra, out, unanswered };
+  });
+}

@@ -1,10 +1,11 @@
+import { Fragment } from "react";
 import Link from "next/link";
 import { PaperworkRule } from "@/components/PaperworkBanner";
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { date, money } from "@/lib/format";
 import { BID_STATUS_LABEL } from "@/lib/subs";
-import { sendBid } from "../../actions";
+import { bidIntent, sendBid } from "../../actions";
 
 export const metadata = { title: "Bid package" };
 
@@ -28,18 +29,28 @@ export default async function SubScopePage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ error?: string; sent?: string }>;
+  searchParams: Promise<{ error?: string; sent?: string; intent?: string }>;
 }) {
   const { id } = await params;
-  const { error, sent } = await searchParams;
+  const { error, sent, intent } = await searchParams;
   const supabase = await createClient();
   const { data: scope } = await supabase.from("scopes").select("id, project_id, title, trade, description, bid_due, status").eq("id", id).maybeSingle();
   if (!scope) notFound();
-  const [{ data: bid }, { data: jobs }, { data: docs }] = await Promise.all([
+  // Let the office know this sub opened the package.
+  await supabase.rpc("sub_open_scope", { p_scope_id: id });
+  const [{ data: bid }, { data: jobs }, { data: docs }, { data: items }, { data: invite }] = await Promise.all([
     supabase.from("sub_bids").select("id, amount, notes, exclusions, status, submitted_at").eq("scope_id", id).maybeSingle(),
     supabase.rpc("sub_projects"),
     supabase.from("documents").select("id, file_name, scope_id, created_at").eq("project_id", scope.project_id as string).eq("doc_kind", "bid_doc").order("created_at"),
+    supabase.from("scope_items").select("id, label, is_alternate").eq("scope_id", id).order("sort"),
+    supabase.from("scope_invites").select("response, response_note").eq("scope_id", id).maybeSingle(),
   ]);
+  const { data: myAnswers } = bid
+    ? await supabase.from("bid_item_answers").select("item_id, answer, amount, note").eq("bid_id", bid.id as string)
+    : { data: [] as { item_id: string; answer: string; amount: number | null; note: string | null }[] };
+  const answerOf = new Map((myAnswers ?? []).map((a) => [a.item_id as string, a]));
+  const checklist = (items ?? []) as { id: string; label: string; is_alternate: boolean }[];
+  const response = (invite?.response as string | null) ?? null;
   const { data: myFiles } = bid
     ? await supabase.from("documents").select("id, file_name, scope_id, created_at").eq("sub_bid_id", bid.id as string).eq("doc_kind", "bid").order("created_at")
     : { data: [] };
@@ -61,7 +72,39 @@ export default async function SubScopePage({
       </p>
       {error && <p className="error">{error}</p>}
       {sent && <p className="success">Your bid was sent. You can change it until the job is awarded.</p>}
-      {won && <p className="success">You got this job. Your contract will show on your home page.</p>}
+      {won && <p className="success">You got this job. Your contract is on your home page. Please open it and sign it.</p>}
+      {intent === "will_bid" && <p className="success">Thanks, we&apos;ll look for your bid.</p>}
+      {intent === "wont_bid" && <p className="success">Thanks for letting us know. You won&apos;t get reminders for this one.</p>}
+
+      {canBid && !bid && (
+        <section className="card">
+          <h2 style={{ marginTop: 0 }}>Will you bid this?</h2>
+          {response === "wont_bid" ? (
+            <p style={{ marginTop: 0 }}>You said you&apos;re not bidding this one.{invite?.response_note ? ` (${invite.response_note as string})` : ""} Changed your mind? Press I&apos;ll bid, or just send your bid below.</p>
+          ) : response === "will_bid" ? (
+            <p style={{ marginTop: 0 }}>You said you&apos;ll bid. Send it below when it&apos;s ready.</p>
+          ) : (
+            <p style={{ marginTop: 0 }}>Let us know either way, so we know who to wait for.</p>
+          )}
+          <div className="row">
+            {response !== "will_bid" && (
+              <form action={bidIntent}>
+                <input type="hidden" name="scope_id" value={id} />
+                <input type="hidden" name="response" value="will_bid" />
+                <button className="btn primary">I&apos;ll bid</button>
+              </form>
+            )}
+            {response !== "wont_bid" && (
+              <form action={bidIntent} className="row">
+                <input type="hidden" name="scope_id" value={id} />
+                <input type="hidden" name="response" value="wont_bid" />
+                <input name="note" placeholder="Why not? (optional)" aria-label="Why not" />
+                <button className="btn">Not this time</button>
+              </form>
+            )}
+          </div>
+        </section>
+      )}
 
       <section className="card">
         <h2 style={{ marginTop: 0 }}>1. Look over the plans</h2>
@@ -105,9 +148,44 @@ export default async function SubScopePage({
         <form action={sendBid} className="card stack">
           <h2 style={{ margin: 0 }}>3. {bid ? "Change your bid" : "Send your bid"}</h2>
           <input type="hidden" name="scope_id" value={id} />
+          {checklist.length > 0 && (
+            <div className="stack">
+              <div>
+                <strong>Checklist</strong>
+                <div className="small muted">For each item, tell us if it&apos;s in your price, not included, or priced separately. Every bid answers the same list.</div>
+              </div>
+              <div className="table-wrap">
+                <table>
+                  <thead><tr><th>Item</th><th>In my price</th><th>Not included</th><th>Separate price</th></tr></thead>
+                  <tbody>
+                    {checklist.map((it, n) => {
+                      const a = answerOf.get(it.id);
+                      const showAlt = it.is_alternate && (n === 0 || !checklist[n - 1].is_alternate);
+                      return (
+                        <Fragment key={it.id}>
+                          {showAlt && (
+                            <tr><td colSpan={4} className="small muted"><strong>Alternates:</strong> optional add-ons. Price them if you can, or mark not included.</td></tr>
+                          )}
+                          <tr>
+                            <td>{it.label}</td>
+                            <td><input type="radio" name={`ans_${it.id}`} value="in" defaultChecked={a?.answer === "in"} aria-label={`${it.label}: in my price`} disabled={it.is_alternate} /></td>
+                            <td><input type="radio" name={`ans_${it.id}`} value="out" defaultChecked={a?.answer === "out"} aria-label={`${it.label}: not included`} /></td>
+                            <td className="row" style={{ flexWrap: "nowrap" }}>
+                              <input type="radio" name={`ans_${it.id}`} value="price" defaultChecked={a?.answer === "price"} aria-label={`${it.label}: separate price`} />
+                              <input name={`amt_${it.id}`} inputMode="decimal" placeholder="$" defaultValue={a?.amount != null ? Number(a.amount) : ""} style={{ width: 100 }} aria-label={`${it.label}: price`} />
+                            </td>
+                          </tr>
+                        </Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
           <div className="form-grid">
             <label>
-              Total price
+              {checklist.length ? "Total price (everything marked \u201cin my price\u201d)" : "Total price"}
               <input name="amount" inputMode="decimal" placeholder="$" required defaultValue={bid ? Number(bid.amount) : ""} />
             </label>
             <label>

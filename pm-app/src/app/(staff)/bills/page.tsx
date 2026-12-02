@@ -4,6 +4,7 @@ import { money, todayLocal } from "@/lib/format";
 import { ledger, type SubInvoice, type Subcontract } from "@/lib/subs";
 import { SubInvoiceTable } from "@/components/SubInvoiceTable";
 import { docsForInvoices } from "@/lib/files";
+import { payBlockers } from "@/lib/pay-check";
 import { getProfile } from "@/lib/auth";
 import { gatherBills } from "@/lib/qbo-sync";
 import { enterInvoice } from "../subs/actions";
@@ -46,7 +47,11 @@ export default async function BillsPage({
   const paid = show === "all" ? paidAll : paidAll.slice(0, 15);
   const paidThisMonth = paidAll.filter((i) => (i.paid_date ?? "") >= monthStart);
   const rejected = rows.filter((i) => i.status === "rejected").slice(0, 10);
-  const docs = await docsForInvoices(supabase, [...toApprove, ...toPay, ...paid].map((i) => i.id));
+  const [docs, blockers] = await Promise.all([
+    docsForInvoices(supabase, [...toApprove, ...toPay, ...paid].map((i) => i.id)),
+    payBlockers(supabase, toPay.map((i) => i.id)),
+  ]);
+  const notReady = toPay.filter((i) => (blockers.get(i.id)?.length ?? 0) > 0).length;
   const sum = (l: SubInvoice[]) => l.reduce((t, i) => t + Number(i.amount) - Number(i.retainage_held ?? 0), 0);
   const back = job ? `/bills?job=${job}` : "/bills";
   const sentCounts = qbo_sent?.split(",");
@@ -77,7 +82,7 @@ export default async function BillsPage({
         <a className={`step${toPay.length ? " hot" : ""}`} href="#pay">
           <div className="n">2. To pay</div>
           <div className="v">{toPay.length}</div>
-          <div className="small muted">{money(sum(toPay))}</div>
+          <div className="small muted">{money(sum(toPay))}{notReady ? ` · ${notReady} not ready` : ""}</div>
         </a>
         <a className="step" href="#paid">
           <div className="n">3. Paid this month</div>
@@ -134,7 +139,16 @@ export default async function BillsPage({
         {toPay.length === 0 ? (
           <p className="muted" style={{ margin: 0 }}>Nothing waiting to be paid.</p>
         ) : (
-          <SubInvoiceTable invoices={toPay} back={back} docs={docs} showSub showJob={!job} bulk formKey="pay" />
+          <>
+            {notReady > 0 && (
+              <p className="notice small" style={{ marginTop: 0 }}>
+                <strong>{notReady} of {toPay.length} not ready to pay.</strong> Each bill shows what&apos;s missing: a signed contract, current paperwork, the
+                waiver for this invoice, or the unconditional waiver for the sub&apos;s last payment. Subs are asked for these in their portal. Got one on
+                paper? Add it under Lien waiver.
+              </p>
+            )}
+            <SubInvoiceTable invoices={toPay} back={back} docs={docs} showSub showJob={!job} bulk formKey="pay" blockers={blockers} />
+          </>
         )}
       </section>
 

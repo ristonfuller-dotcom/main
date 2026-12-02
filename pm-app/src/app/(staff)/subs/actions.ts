@@ -9,6 +9,8 @@ import { todayLocal } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
 import { submitInvoiceFromForm } from "@/lib/sub-invoice";
 import { attachToSub, attachToSubInvoice, pickedFile } from "@/lib/files";
+import { emailAwardResults, emailInvites, emailInvoiceStatus } from "@/lib/sub-emails";
+import { requestOrigin } from "@/lib/origin";
 
 const go = (path: string, error?: string): never => {
   revalidatePath(path);
@@ -127,6 +129,7 @@ export async function saveInvites(fd: FormData) {
   if (add.length) {
     const { error } = await supabase.from("scope_invites").insert(add.map((sub_id) => ({ scope_id: scopeId, sub_id })));
     if (error) go(path, error.message);
+    await emailInvites([scopeId], { subIds: add, origin: await requestOrigin() });
   }
   if (remove.length) {
     const { error } = await supabase.from("scope_invites").delete().eq("scope_id", scopeId).in("sub_id", remove);
@@ -140,8 +143,9 @@ export async function awardBid(fd: FormData) {
   const projectId = text(fd, "project_id")!;
   const scopeId = text(fd, "id")!;
   const supabase = await createClient();
-  const { error } = await supabase.rpc("award_bid", { p_bid_id: text(fd, "bid_id") });
-  done(`/projects/${projectId}/scopes/${scopeId}`, error?.message, "Awarded. It's now the sub's contract and in the job's budget. Their invoices will show up on Bills.");
+  const { data: contractId, error } = await supabase.rpc("award_bid", { p_bid_id: text(fd, "bid_id") });
+  if (!error && contractId) await emailAwardResults(contractId as string, await requestOrigin());
+  done(`/projects/${projectId}/scopes/${scopeId}`, error?.message, "Awarded. It's now the sub's contract and in the job's budget. They sign it in their portal, then their invoices show up on Bills.");
 }
 
 /** A contract with a sub that didn't go through bidding. */
@@ -177,6 +181,7 @@ export async function approveInvoice(fd: FormData) {
   await requireStaff();
   const supabase = await createClient();
   const { error } = await supabase.rpc("approve_sub_invoice", { p_invoice_id: text(fd, "invoice_id") });
+  if (!error) await emailInvoiceStatus(text(fd, "invoice_id")!, await requestOrigin());
   done(backTo(fd, "/subs"), error?.message, "Approved. It's in the job's costs. Pay it, then press Mark paid.");
 }
 
@@ -187,6 +192,7 @@ export async function rejectInvoice(fd: FormData) {
     p_invoice_id: text(fd, "invoice_id"),
     p_reason: text(fd, "reason") ?? "",
   });
+  if (!error) await emailInvoiceStatus(text(fd, "invoice_id")!, await requestOrigin());
   done(backTo(fd, "/subs"), error?.message, "Sent back to the sub with your reason.");
 }
 
@@ -198,6 +204,7 @@ export async function markInvoicePaid(fd: FormData) {
     .update({ status: "paid", paid_date: text(fd, "paid_date") ?? todayLocal(), paid_ref: text(fd, "paid_ref") })
     .eq("id", text(fd, "invoice_id")!)
     .eq("status", "approved");
+  if (!error) await emailInvoiceStatus(text(fd, "invoice_id")!, await requestOrigin());
   done(backTo(fd, "/subs"), error?.message, "Marked paid.");
 }
 
@@ -242,6 +249,7 @@ export async function approveInvoices(fd: FormData) {
   for (const id of ids) {
     const { error } = await supabase.rpc("approve_sub_invoice", { p_invoice_id: id });
     if (error) failed.push(error.message);
+    else await emailInvoiceStatus(id, await requestOrigin());
   }
   const back = backTo(fd, "/subs");
   if (failed.length) go(back, `${ids.length - failed.length} approved, ${failed.length} not: ${failed[0]}`);
@@ -249,19 +257,30 @@ export async function approveInvoices(fd: FormData) {
   redirect(`${back}${back.includes("?") ? "&" : "?"}approved=${ids.length}`);
 }
 
-/** Mark every ticked approved invoice as paid. */
+/** Mark every ticked approved invoice as paid. Ones that aren't ready (pay checklist) are skipped and named. */
 export async function payInvoices(fd: FormData) {
   await requireStaff();
   const ids = fd.getAll("invoice_ids").map(String).filter(Boolean);
   const back = backTo(fd, "/subs");
   if (!ids.length) go(back, "Tick the invoices you paid.");
   const supabase = await createClient();
-  const { error } = await supabase
-    .from("sub_invoices")
-    .update({ status: "paid", paid_date: text(fd, "paid_date") ?? todayLocal(), paid_ref: text(fd, "paid_ref") })
-    .in("id", ids)
-    .eq("status", "approved");
-  done(back, error?.message, `Marked ${ids.length} invoice${ids.length === 1 ? "" : "s"} paid.`);
+  const failed: string[] = [];
+  let paid = 0;
+  for (const id of ids) {
+    const { data, error } = await supabase
+      .from("sub_invoices")
+      .update({ status: "paid", paid_date: text(fd, "paid_date") ?? todayLocal(), paid_ref: text(fd, "paid_ref") })
+      .eq("id", id)
+      .eq("status", "approved")
+      .select("id");
+    if (error) failed.push(error.message);
+    else if (data?.length) {
+      paid++;
+      await emailInvoiceStatus(id, await requestOrigin());
+    }
+  }
+  if (failed.length) go(back, `${paid} marked paid, ${failed.length} not. ${failed.join(" ")}`);
+  done(back, null, `Marked ${paid} invoice${paid === 1 ? "" : "s"} paid.`);
 }
 
 // ---------------------------------------------------------------------------
@@ -356,4 +375,19 @@ export async function makeSubLink(fd: FormData) {
   const link = await makeLoginLink(email!, "/sub", origin, 24 * 7);
   revalidatePath(`/subs/${id}`);
   redirect(`/subs/${id}?link=${encodeURIComponent(link)}`);
+}
+
+/** A contract the sub signed on paper (or in person). */
+export async function markContractSigned(fd: FormData) {
+  await requireStaff();
+  const back = backTo(fd, "/subs");
+  const name = text(fd, "signed_name");
+  if (!name) go(back, "Type the name of the person who signed.");
+  const supabase = await createClient();
+  const { error } = await supabase
+    .from("subcontracts")
+    .update({ signed_at: new Date().toISOString(), signed_name: name, signed_how: "paper" })
+    .eq("id", text(fd, "contract_id")!)
+    .is("signed_at", null);
+  done(back, error?.message, "Marked signed.");
 }
