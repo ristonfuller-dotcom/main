@@ -10,7 +10,7 @@ import { addPackages, copyPackages, deleteBidDoc, sendAllPackages, uploadBidDocs
 import { TRADES } from "@/lib/trades";
 import { ProjectTabs } from "../ProjectTabs";
 
-export const metadata = { title: "Bids and subs" };
+export const metadata = { title: "Bids" };
 
 type Scope = { id: string; title: string; trade: string | null; status: string; bid_due: string | null; budget_line_id: string | null };
 
@@ -68,23 +68,29 @@ export default async function ScopesPage({ params, searchParams }: { params: Pro
   return (
     <>
       <div className="crumbs">
-        <Link href="/projects">Projects</Link> / <Link href={`/projects/${id}`}>{project.name as string}</Link>
+        <Link href="/projects">Jobs</Link> / <Link href={`/projects/${id}`}>{project.name as string}</Link>
       </div>
       <div className="page-head">
         <div>
-          <h1>Bids and subs</h1>
+          <h1>Bids</h1>
           <div className="small muted">Put each trade out to bid, compare prices, award. Awarded bids become the sub&apos;s contract and the job&apos;s budget.</div>
         </div>
         {drafts > 0 && (
           <form action={sendAllPackages}>
             <input type="hidden" name="project_id" value={id} />
-            <button className="btn primary">Send {drafts} draft package{drafts === 1 ? "" : "s"} to subs</button>
+            <button className="btn primary">Send {drafts} trade{drafts === 1 ? "" : "s"} to subs</button>
           </form>
         )}
       </div>
       <ProjectTabs id={id} active="scopes" />
       {error && <p className="error">{error}</p>}
       {ok && <p className="success">{ok}</p>}
+      <ol className="notice small" style={{ margin: "0 0 1rem", paddingLeft: "1.75rem" }}>
+        <li className={scopeList.length ? "muted" : ""}><a href="#add">Add the trades</a> you need bids for. Your subs in each trade get invited.</li>
+        <li className={(jobDocs ?? []).length ? "muted" : ""}>Upload the plans once. Every invited sub sees them.</li>
+        <li className={scopeList.length && !drafts ? "muted" : ""}>Press <strong>Send</strong>. Subs open the plans and send their price.</li>
+        <li>Open a trade, compare the bids, and press <strong>Award</strong>. It becomes the sub&apos;s contract and goes into the budget.</li>
+      </ol>
 
       {scopeList.length > 0 && (
         <div className="stats" style={{ marginBottom: "1rem" }}>
@@ -128,11 +134,11 @@ export default async function ScopesPage({ params, searchParams }: { params: Pro
         </form>
       </section>
 
-      <h2>Bid packages</h2>
+      <h2>Trades out to bid</h2>
       <section className="card table-wrap">
         {scopeList.length === 0 ? (
           <p className="muted">
-            No packages yet. Tick the trades below to add them all at once, or copy them from a past job.
+            No trades yet. Tick them in &quot;Add trades to bid&quot; below, or copy them from a past job.
           </p>
         ) : (
           <table>
@@ -166,8 +172,8 @@ export default async function ScopesPage({ params, searchParams }: { params: Pro
         )}
       </section>
 
-      <form action={addPackages} className="card stack">
-        <h2 style={{ margin: 0 }}>Add bid packages</h2>
+      <form action={addPackages} className="card stack" id="add">
+        <h2 style={{ margin: 0 }}>Add trades to bid</h2>
         <input type="hidden" name="project_id" value={id} />
         <div className="trade-grid">
           {TRADES.map((t) => {

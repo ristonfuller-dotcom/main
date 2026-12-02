@@ -7,20 +7,24 @@ export function ProjectFields({
   defaultTaxRate = 0,
   allowNewClient = false,
   defaultClientId,
+  showClient = true,
 }: {
   project?: Project;
   clients: Pick<Client, "id" | "name">[];
   defaultTaxRate?: number;
   allowNewClient?: boolean;
   defaultClientId?: string;
+  /** Off when client features are hidden: the client, contract type and tax boxes become hidden fields. */
+  showClient?: boolean;
 }) {
   const taxPct = Number(((project?.tax_rate ?? defaultTaxRate) * 100).toFixed(3));
   return (
     <div className="form-grid">
       <label className="wide">
-        Project name
+        Job name
         <input name="name" required defaultValue={project?.name} placeholder="Smith bathroom remodel" />
       </label>
+      {showClient ? (
       <label>
         Client
         <select name="client_id" defaultValue={project?.client_id ?? defaultClientId ?? ""}>
@@ -32,6 +36,9 @@ export function ProjectFields({
           ))}
         </select>
       </label>
+      ) : (
+        <input type="hidden" name="client_id" value={project?.client_id ?? defaultClientId ?? ""} />
+      )}
       <label>
         Status
         <select name="status" defaultValue={project?.status ?? "lead"}>
@@ -42,7 +49,7 @@ export function ProjectFields({
           ))}
         </select>
       </label>
-      {allowNewClient ? (
+      {allowNewClient && showClient ? (
         <details className="wide">
           <summary>Or add a new client</summary>
           <div className="form-grid" style={{ marginTop: "0.5rem" }}>
@@ -65,6 +72,8 @@ export function ProjectFields({
         Job address
         <input name="address" defaultValue={project?.address ?? ""} />
       </label>
+      {showClient ? (
+      <>
       <label>
         Contract type
         <select name="contract_type" defaultValue={project?.contract_type ?? "fixed_price"}>
@@ -79,6 +88,13 @@ export function ProjectFields({
         Sales tax %
         <input name="tax_rate_pct" type="number" step="0.001" min="0" max="99" defaultValue={taxPct} />
       </label>
+      </>
+      ) : (
+        <>
+          <input type="hidden" name="contract_type" value={project?.contract_type ?? "fixed_price"} />
+          <input type="hidden" name="tax_rate_pct" value={taxPct} />
+        </>
+      )}
       <label>
         Start date
         <input name="start_date" type="date" defaultValue={project?.start_date ?? ""} />

@@ -9,9 +9,9 @@ import { deleteSub, enterInvoice, releaseRetainage, savePaperwork, saveSub, setR
 
 export const metadata = { title: "Sub" };
 
-export default async function SubPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string }> }) {
+export default async function SubPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string; ok?: string }> }) {
   const { id } = await params;
-  const { error } = await searchParams;
+  const { error, ok } = await searchParams;
   const supabase = await createClient();
   const { data: sub } = await supabase.from("subs").select("*").eq("id", id).maybeSingle();
   if (!sub) notFound();
@@ -55,6 +55,7 @@ export default async function SubPage({ params, searchParams }: { params: Promis
         <Link className="btn" href={`/subs/${id}/statement`}>Statement</Link>
       </div>
       {error && <p className="error">{error}</p>}
+      {ok && <p className="success">{ok}</p>}
 
       <div className="stats" style={{ marginBottom: "1rem" }}>
         <div className="stat"><div className="label">Contracts</div><div className="value">{money(total.contract)}</div></div>

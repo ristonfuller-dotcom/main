@@ -31,7 +31,7 @@ export default async function ChangeOrdersPage({ params, searchParams }: { param
   return (
     <>
       <div className="crumbs">
-        <Link href="/projects">Projects</Link> / <Link href={`/projects/${id}`}>{project.name as string}</Link>
+        <Link href="/projects">Jobs</Link> / <Link href={`/projects/${id}`}>{project.name as string}</Link>
       </div>
       <h1>Change orders</h1>
       <ProjectTabs id={id} active="cos" />

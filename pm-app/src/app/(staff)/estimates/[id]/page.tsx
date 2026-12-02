@@ -41,7 +41,7 @@ export default async function EstimatePage({
   return (
     <>
       <div className="crumbs">
-        <Link href="/projects">Projects</Link> / <Link href={`/projects/${p.id}`}>{p.name}</Link>
+        <Link href="/projects">Jobs</Link> / <Link href={`/projects/${p.id}`}>{p.name}</Link>
       </div>
       <div className="page-head">
         <div>

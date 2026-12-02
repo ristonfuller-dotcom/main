@@ -12,6 +12,7 @@ export type SubInvoice = {
   status: "submitted" | "approved" | "paid" | "rejected";
   reject_reason: string | null;
   paid_date: string | null;
+  paid_ref?: string | null;
   created_at: string;
   waiver_status?: "none" | "conditional" | "unconditional";
   retainage_held?: number;
@@ -60,7 +61,7 @@ export const BID_STATUS_LABEL: Record<string, string> = {
 
 export type Ledger = { contract: number; billed: number; approved: number; paid: number; waiting: number; remaining: number; retainageHeld: number };
 
-type LedgerInvoice = Pick<SubInvoice, "amount" | "status"> & Partial<Pick<SubInvoice, "retainage_held" | "is_retainage_release">>;
+export type LedgerInvoice = Pick<SubInvoice, "amount" | "status"> & Partial<Pick<SubInvoice, "retainage_held" | "is_retainage_release">>;
 
 /**
  * Contract vs billed vs paid for one subcontract (or several added up).

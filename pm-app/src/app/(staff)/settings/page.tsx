@@ -100,6 +100,11 @@ export default async function SettingsPage({
               <input type="checkbox" name="retainage_enabled" defaultChecked={!!c.retainage_enabled} />
               Use retainage (hold back a % of each sub invoice until the work is done). Off unless you use it.
             </label>
+            <label className="wide row" style={{ flexDirection: "row", fontWeight: 400 }}>
+              <input type="checkbox" name="client_features" defaultChecked={!!c.client_features} />
+              Show client features: clients, client estimates and price list, client invoices, change orders and selections. Off keeps
+              the app to your own jobs. Nothing is deleted when it&apos;s off.
+            </label>
           </div>
           {!ro ? (
             <div style={{ marginTop: "0.75rem" }}>

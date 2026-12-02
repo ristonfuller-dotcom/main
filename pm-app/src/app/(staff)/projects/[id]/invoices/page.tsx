@@ -23,7 +23,7 @@ export default async function InvoicesPage({ params, searchParams }: { params: P
   return (
     <>
       <div className="crumbs">
-        <Link href="/projects">Projects</Link> / <Link href={`/projects/${id}`}>{project.name as string}</Link>
+        <Link href="/projects">Jobs</Link> / <Link href={`/projects/${id}`}>{project.name as string}</Link>
       </div>
       <div className="page-head">
         <h1>Client invoices</h1>

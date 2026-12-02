@@ -28,7 +28,7 @@ export default async function DrawPacketPage({ params }: { params: Promise<{ id:
   return (
     <>
       <div className="crumbs no-print">
-        <Link href="/projects">Projects</Link> / <Link href={`/projects/${id}`}>{project.name}</Link> /{" "}
+        <Link href="/projects">Jobs</Link> / <Link href={`/projects/${id}`}>{project.name}</Link> /{" "}
         <Link href={`/projects/${id}/draws`}>Draws</Link> / <Link href={`/projects/${id}/draws/${drawId}`}>Draw #{draw.number}</Link>
       </div>
 

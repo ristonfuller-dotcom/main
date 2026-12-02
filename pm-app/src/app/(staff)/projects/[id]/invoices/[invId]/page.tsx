@@ -33,7 +33,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
   return (
     <>
       <div className="crumbs no-print">
-        <Link href="/projects">Projects</Link> / <Link href={`/projects/${id}`}>{project.name as string}</Link> /{" "}
+        <Link href="/projects">Jobs</Link> / <Link href={`/projects/${id}`}>{project.name as string}</Link> /{" "}
         <Link href={`/projects/${id}/invoices`}>Client invoices</Link>
       </div>
       <div className="row no-print" style={{ marginBottom: "0.75rem" }}>

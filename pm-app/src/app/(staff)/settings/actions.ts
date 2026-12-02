@@ -24,6 +24,7 @@ export async function saveCompany(fd: FormData) {
       require_waiver: fd.get("require_waiver") === "on",
       require_paperwork: fd.get("require_paperwork") === "on",
       retainage_enabled: fd.get("retainage_enabled") === "on",
+      client_features: fd.get("client_features") === "on",
     })
     .eq("id", true);
   revalidatePath("/settings");

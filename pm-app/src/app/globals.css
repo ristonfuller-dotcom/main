@@ -44,6 +44,24 @@ p { margin: 0 0 0.75rem; }
   border-radius: 6px;
   opacity: 0.85;
 }
+.topbar .nav-count { background: #e5484d; color: #fff; border-radius: 999px; font-size: 0.75rem; padding: 0 0.4rem; margin-left: 0.3rem; font-weight: 600; }
+.nav-more { position: relative; }
+.nav-more > summary { list-style: none; cursor: pointer; color: var(--brand-contrast); padding: 0.35rem 0.6rem; border-radius: 6px; opacity: 0.85; }
+.nav-more > summary::-webkit-details-marker { display: none; }
+.nav-more > summary::after { content: " ▾"; font-size: 0.8em; }
+.nav-more[open] > summary, .nav-more > summary:hover { opacity: 1; background: rgba(255, 255, 255, 0.12); }
+.nav-menu { position: absolute; z-index: 20; top: 100%; left: 0; margin-top: 4px; background: var(--brand); border-radius: 8px; padding: 0.35rem; display: flex; flex-direction: column; min-width: 210px; box-shadow: 0 6px 20px rgba(0,0,0,0.25); }
+.pipeline td, .pipeline th { vertical-align: middle; }
+.stage { display: inline-block; font-size: 0.8rem; padding: 0.1rem 0.5rem; border-radius: 999px; background: #eef1f5; color: #3b4555; white-space: nowrap; }
+.stage.todo { background: #fff4d6; color: #7a5300; }
+.stage.go { background: #e3efff; color: #1d4ed8; }
+.stage.done { background: #e8f5ee; color: #17663a; }
+.steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0.75rem; margin-bottom: 1rem; }
+.steps a.step { display: block; border: 1px solid var(--line, #e3e6eb); border-radius: 10px; padding: 0.75rem 1rem; background: #fff; color: inherit; }
+.steps a.step:hover { text-decoration: none; border-color: #9db4d8; }
+.steps .step .n { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.04em; color: #6b7280; }
+.steps .step .v { font-size: 1.35rem; font-weight: 700; }
+.steps .step.hot { border-color: #f0b429; background: #fffbea; }
 .topbar nav a:hover { opacity: 1; background: rgba(255, 255, 255, 0.12); text-decoration: none; }
 .topbar .who { font-size: 0.85rem; opacity: 0.85; display: flex; gap: 0.5rem; align-items: center; }
 .topbar .who button {

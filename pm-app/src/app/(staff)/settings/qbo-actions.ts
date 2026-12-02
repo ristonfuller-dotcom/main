@@ -8,9 +8,9 @@ import { gatherBills, gatherInvoices, sendAllToQuickBooks } from "@/lib/qbo-sync
 import { createClient } from "@/lib/supabase/server";
 
 const back = (q: string, to?: string | null): never => {
-  if (to === "/subs") {
-    revalidatePath("/subs");
-    redirect(`/subs?${q}`);
+  if (to === "/subs" || to === "/bills") {
+    revalidatePath(to);
+    redirect(`${to}?${q}`);
   }
   revalidatePath("/settings");
   redirect(`/settings?${q}#quickbooks`);
@@ -53,7 +53,7 @@ export async function markExportedAsSent(fd?: FormData) {
   const to = fd ? text(fd, "back") : null;
   const supabase = await createClient();
   // From the Subs page only the bills were downloaded.
-  const [bills, invoices] = await Promise.all([gatherBills(supabase, true), to === "/subs" ? Promise.resolve([]) : gatherInvoices(supabase, true)]);
+  const [bills, invoices] = await Promise.all([gatherBills(supabase, true), to === "/subs" || to === "/bills" ? Promise.resolve([]) : gatherInvoices(supabase, true)]);
   const now = new Date().toISOString();
   const rows = [
     ...bills.map((b) => ({ entity: "sub_invoice", local_id: b.id, qbo_id: "csv", synced_at: now, error: null })),

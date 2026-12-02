@@ -93,8 +93,8 @@ export default async function ScopePage({
   return (
     <>
       <div className="crumbs">
-        <Link href="/projects">Projects</Link> / <Link href={`/projects/${id}`}>{project.name as string}</Link> /{" "}
-        <Link href={`/projects/${id}/scopes`}>Bids and subs</Link>
+        <Link href="/projects">Jobs</Link> / <Link href={`/projects/${id}`}>{project.name as string}</Link> /{" "}
+        <Link href={`/projects/${id}/scopes`}>Bids</Link>
       </div>
       <div className="page-head">
         <div>

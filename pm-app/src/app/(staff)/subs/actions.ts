@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireStaff } from "@/lib/auth";
 import { num, text } from "@/lib/form";
+import { todayLocal } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
 import { submitInvoiceFromForm } from "@/lib/sub-invoice";
 import { attachToSub, attachToSubInvoice, pickedFile } from "@/lib/files";
@@ -11,6 +12,12 @@ import { attachToSub, attachToSubInvoice, pickedFile } from "@/lib/files";
 const go = (path: string, error?: string): never => {
   revalidatePath(path);
   redirect(`${path}${error ? `${path.includes("?") ? "&" : "?"}error=${encodeURIComponent(error)}` : ""}`);
+};
+/** Land with a short "done" message, or the error if there was one. */
+const done = (path: string, error: string | null | undefined, ok: string): never => {
+  if (error) go(path, error);
+  revalidatePath(path);
+  redirect(`${path}${path.includes("?") ? "&" : "?"}ok=${encodeURIComponent(ok)}`);
 };
 /** Where to land after an action: the form's "back" field, or a fallback. */
 const backTo = (fd: FormData, fallback: string) => {
@@ -133,7 +140,7 @@ export async function awardBid(fd: FormData) {
   const scopeId = text(fd, "id")!;
   const supabase = await createClient();
   const { error } = await supabase.rpc("award_bid", { p_bid_id: text(fd, "bid_id") });
-  go(`/projects/${projectId}/scopes/${scopeId}`, error?.message);
+  done(`/projects/${projectId}/scopes/${scopeId}`, error?.message, "Awarded. It's now the sub's contract and in the job's budget. Their invoices will show up on Bills.");
 }
 
 /** A contract with a sub that didn't go through bidding. */
@@ -169,7 +176,7 @@ export async function approveInvoice(fd: FormData) {
   await requireStaff();
   const supabase = await createClient();
   const { error } = await supabase.rpc("approve_sub_invoice", { p_invoice_id: text(fd, "invoice_id") });
-  go(backTo(fd, "/subs"), error?.message);
+  done(backTo(fd, "/subs"), error?.message, "Approved. It's in the job's costs. Pay it, then press Mark paid.");
 }
 
 export async function rejectInvoice(fd: FormData) {
@@ -179,7 +186,7 @@ export async function rejectInvoice(fd: FormData) {
     p_invoice_id: text(fd, "invoice_id"),
     p_reason: text(fd, "reason") ?? "",
   });
-  go(backTo(fd, "/subs"), error?.message);
+  done(backTo(fd, "/subs"), error?.message, "Sent back to the sub with your reason.");
 }
 
 export async function markInvoicePaid(fd: FormData) {
@@ -187,10 +194,10 @@ export async function markInvoicePaid(fd: FormData) {
   const supabase = await createClient();
   const { error } = await supabase
     .from("sub_invoices")
-    .update({ status: "paid", paid_date: text(fd, "paid_date") ?? new Date().toISOString().slice(0, 10) })
+    .update({ status: "paid", paid_date: text(fd, "paid_date") ?? todayLocal(), paid_ref: text(fd, "paid_ref") })
     .eq("id", text(fd, "invoice_id")!)
     .eq("status", "approved");
-  go(backTo(fd, "/subs"), error?.message);
+  done(backTo(fd, "/subs"), error?.message, "Marked paid.");
 }
 
 /** Staff drop in an invoice (and its PDF) that a sub emailed or mailed. */
@@ -198,7 +205,7 @@ export async function enterInvoice(fd: FormData) {
   await requireStaff();
   const supabase = await createClient();
   const error = await submitInvoiceFromForm(supabase, fd);
-  go(backTo(fd, "/subs"), error ?? undefined);
+  done(backTo(fd, "/subs"), error, "Invoice added. Check it and approve it under 1. To approve.");
 }
 
 /** Month-end: approve every ticked invoice in one click. */
@@ -227,10 +234,10 @@ export async function payInvoices(fd: FormData) {
   const supabase = await createClient();
   const { error } = await supabase
     .from("sub_invoices")
-    .update({ status: "paid", paid_date: text(fd, "paid_date") ?? new Date().toISOString().slice(0, 10) })
+    .update({ status: "paid", paid_date: text(fd, "paid_date") ?? todayLocal(), paid_ref: text(fd, "paid_ref") })
     .in("id", ids)
     .eq("status", "approved");
-  go(back, error?.message);
+  done(back, error?.message, `Marked ${ids.length} invoice${ids.length === 1 ? "" : "s"} paid.`);
 }
 
 // ---------------------------------------------------------------------------

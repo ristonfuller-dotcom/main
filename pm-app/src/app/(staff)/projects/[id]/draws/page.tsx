@@ -38,7 +38,7 @@ export default async function DrawsPage({
   return (
     <>
       <div className="crumbs">
-        <Link href="/projects">Projects</Link> / <Link href={`/projects/${id}`}>{project.name}</Link>
+        <Link href="/projects">Jobs</Link> / <Link href={`/projects/${id}`}>{project.name}</Link>
       </div>
       <div className="page-head">
         <h1>Draws</h1>

@@ -1,8 +1,9 @@
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
+import { clientFeaturesOn } from "@/lib/settings";
 import { money, date, PROJECT_STATUSES, PROJECT_STATUS_LABEL, type ProjectStatus } from "@/lib/format";
 
-export const metadata = { title: "Projects" };
+export const metadata = { title: "Jobs" };
 
 type Row = {
   id: string;
@@ -25,15 +26,15 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
   const filter = PROJECT_STATUSES.includes(status as ProjectStatus) ? (status as ProjectStatus) : null;
   if (filter) query = query.eq("status", filter);
   else if (status !== "all") query = query.not("status", "in", "(done,lost)");
-  const { data, error } = await query;
+  const [{ data, error }, showClient] = await Promise.all([query, clientFeaturesOn()]);
   const rows = (data ?? []) as unknown as Row[];
 
   return (
     <>
       <div className="page-head">
-        <h1>Projects</h1>
+        <h1>Jobs</h1>
         <Link href="/projects/new" className="btn primary">
-          New project
+          New job
         </Link>
       </div>
       <div className="row" style={{ marginBottom: "0.75rem" }}>
@@ -52,16 +53,16 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
       {error ? <p className="error">{error.message}</p> : null}
       <div className="card table-wrap">
         {rows.length === 0 ? (
-          <p className="muted">No projects here yet.</p>
+          <p className="muted">No jobs here yet. Press <Link href="/projects/new">New job</Link> to start one.</p>
         ) : (
           <table>
             <thead>
               <tr>
                 <th>#</th>
-                <th>Project</th>
-                <th>Client</th>
+                <th>Job</th>
+                {showClient && <th>Client</th>}
                 <th>Status</th>
-                <th className="num">Contract</th>
+                {showClient && <th className="num">Contract</th>}
                 <th className="hide-sm">Target</th>
               </tr>
             </thead>
@@ -73,11 +74,11 @@ export default async function ProjectsPage({ searchParams }: { searchParams: Pro
                     <Link href={`/projects/${p.id}`}>{p.name}</Link>
                     {p.address ? <div className="small muted">{p.address}</div> : null}
                   </td>
-                  <td>{p.clients?.name ?? <span className="muted">—</span>}</td>
+                  {showClient && <td>{p.clients?.name ?? <span className="muted">—</span>}</td>}
                   <td>
                     <span className={`badge ${p.status}`}>{PROJECT_STATUS_LABEL[p.status]}</span>
                   </td>
-                  <td className="num">{money(p.contract_price)}</td>
+                  {showClient && <td className="num">{money(p.contract_price)}</td>}
                   <td className="hide-sm">{date(p.target_date)}</td>
                 </tr>
               ))}

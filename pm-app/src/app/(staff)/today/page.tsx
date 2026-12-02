@@ -2,6 +2,7 @@ import Link from "next/link";
 import { jobProgress, type ProgressTask } from "@/lib/schedule";
 import { requireStaff } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
+import { clientFeaturesOn } from "@/lib/settings";
 import { date, money, PROJECT_STATUS_LABEL, todayLocal, type ProjectStatus } from "@/lib/format";
 import { carryAll, deleteItem, moveItem, quickAdd, setDone } from "./actions";
 
@@ -26,7 +27,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
     supabase.from("projects").select("id, name, status").order("name"),
     supabase.from("todos").select("*").order("created_at"),
     supabase.from("schedule_tasks").select("id, project_id, name, start_date, end_date, status, sub_id").neq("status", "done").order("start_date"),
-    supabase.from("sub_invoices").select("id, amount, status").eq("status", "submitted"),
+    supabase.from("sub_invoices").select("id, amount, status").in("status", ["submitted", "approved"]),
     supabase.from("selections").select("id, project_id, item, status, due_date").neq("status", "approved"),
     supabase.from("scopes").select("id, project_id, title, bid_due, status").eq("status", "bidding"),
     supabase.from("sub_bids").select("scope_id, status").eq("status", "submitted"),
@@ -61,8 +62,12 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   // Things waiting on you, built from the jobs themselves.
   const needs: { text: string; href: string; tone?: "bad" }[] = [];
   const invs = (subInv.data ?? []) as R[];
-  if (invs.length) needs.push({ text: `${invs.length} sub invoice${invs.length > 1 ? "s" : ""} to approve (${money(invs.reduce((s, i) => s + Number(i.amount), 0))})`, href: "/subs" });
-  for (const s of (sels.data ?? []) as R[]) {
+  const toApprove = invs.filter((i) => i.status === "submitted");
+  const toPay = invs.filter((i) => i.status === "approved");
+  if (toApprove.length) needs.push({ text: `${toApprove.length} sub invoice${toApprove.length > 1 ? "s" : ""} to approve (${money(toApprove.reduce((s, i) => s + Number(i.amount), 0))})`, href: "/bills#approve" });
+  if (toPay.length) needs.push({ text: `${toPay.length} approved invoice${toPay.length > 1 ? "s" : ""} to pay (${money(toPay.reduce((s, i) => s + Number(i.amount), 0))})`, href: "/bills#pay" });
+  const clientsOn = await clientFeaturesOn();
+  for (const s of clientsOn ? ((sels.data ?? []) as R[]) : []) {
     if (s.status === "chosen") needs.push({ text: `Approve the client's pick: ${s.item} (${jobName.get(s.project_id as string)})`, href: `/projects/${s.project_id}/selections` });
     else if (s.due_date && (s.due_date as string) <= in3) needs.push({ text: `Client still needs to pick ${s.item}, due ${date(s.due_date as string)} (${jobName.get(s.project_id as string)})`, href: `/projects/${s.project_id}/selections`, tone: (s.due_date as string) < today ? "bad" : undefined });
   }
@@ -73,10 +78,10 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
     if (n && (!s.bid_due || (s.bid_due as string) <= today)) needs.push({ text: `${n} bid${n > 1 ? "s" : ""} in for ${s.title}. Pick one (${jobName.get(s.project_id as string)})`, href: `/projects/${s.project_id}/scopes/${s.id}` });
   }
   const weekAgo = Date.now() - 7 * 86400000;
-  for (const c of (cos.data ?? []) as R[]) {
+  for (const c of clientsOn ? ((cos.data ?? []) as R[]) : []) {
     if (c.sent_at && Date.parse(c.sent_at as string) < weekAgo) needs.push({ text: `Follow up: change order #${c.number} ${c.title} sent ${date(c.sent_at as string)}, not approved yet (${jobName.get(c.project_id as string)})`, href: `/projects/${c.project_id}/change-orders/${c.id}` });
   }
-  for (const i of (cinv.data ?? []) as R[]) {
+  for (const i of clientsOn ? ((cinv.data ?? []) as R[]) : []) {
     if (i.due_date && (i.due_date as string) < today) needs.push({ text: `Invoice #${i.number} was due ${date(i.due_date as string)} (${jobName.get(i.project_id as string)})`, href: `/projects/${i.project_id}/invoices/${i.id}`, tone: "bad" });
   }
   for (const d of (draws.data ?? []) as R[]) {
@@ -220,7 +225,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
 
       <h2>Every job</h2>
       <section className="card table-wrap">
-        {activeJobs.length === 0 ? <p className="muted">No signed or active jobs.</p> : (
+        {activeJobs.length === 0 ? <p className="muted">No active jobs yet. Start one on <Link href="/projects/new">Jobs → New job</Link>.</p> : (
           <table>
             <thead>
               <tr><th>Job</th><th>Status</th><th>Schedule</th><th className="right">Spent of budget</th><th className="right">Open items</th><th>Last daily log</th></tr>

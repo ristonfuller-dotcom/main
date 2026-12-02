@@ -42,6 +42,7 @@ export async function addPackages(fd: FormData) {
     ...custom.map((c) => ({ trade: c, title: c, description: "" })),
   ];
   let invited = 0;
+  if (sendNow) await supabase.from("projects").update({ status: "bidding" }).eq("id", projectId).eq("status", "lead");
   for (const t of rows) {
     const { data, error } = await supabase
       .from("scopes")
@@ -97,6 +98,8 @@ export async function sendAllPackages(fd: FormData) {
   const projectId = text(fd, "project_id")!;
   const supabase = await createClient();
   const { error } = await supabase.from("scopes").update({ status: "bidding" }).eq("project_id", projectId).eq("status", "draft");
+  // A job still in planning is now getting bids.
+  if (!error) await supabase.from("projects").update({ status: "bidding" }).eq("id", projectId).eq("status", "lead");
   go(bidsPath(projectId), error ? { error: error.message } : { ok: "Sent. Invited subs can see the packages and plans now." });
 }
 

@@ -59,7 +59,7 @@ export default async function BudgetPage({
   return (
     <>
       <div className="crumbs">
-        <Link href="/projects">Projects</Link> / <Link href={`/projects/${id}`}>{project.name}</Link>
+        <Link href="/projects">Jobs</Link> / <Link href={`/projects/${id}`}>{project.name}</Link>
       </div>
       <h1>Budget and costs</h1>
       <ProjectTabs id={id} active="budget" />

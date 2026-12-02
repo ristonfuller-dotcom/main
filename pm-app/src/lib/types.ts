@@ -163,4 +163,5 @@ export type CompanySettings = {
   require_waiver?: boolean;
   require_paperwork?: boolean;
   retainage_enabled?: boolean;
+  client_features?: boolean;
 };

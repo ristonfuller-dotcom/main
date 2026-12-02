@@ -17,6 +17,7 @@ export function SubInvoiceTable({
   showSub,
   showJob,
   bulk,
+  formKey,
 }: {
   invoices: Row[];
   back: string;
@@ -24,9 +25,11 @@ export function SubInvoiceTable({
   showSub?: boolean;
   showJob?: boolean;
   bulk?: boolean;
+  /** Tells two tables on one page apart. */
+  formKey?: string;
 }) {
   if (!invoices.length) return <p className="muted">No invoices here.</p>;
-  const formId = `bulk-${back.replace(/\W/g, "")}`;
+  const formId = `bulk-${back.replace(/\W/g, "")}${formKey ?? ""}`;
   const toApprove = invoices.filter((i) => i.status === "submitted");
   const toPay = invoices.filter((i) => i.status === "approved");
   const hidden = (id: string) => (
@@ -112,7 +115,7 @@ export function SubInvoiceTable({
                 </td>
                 <td>
                   <span className={`badge ${INVOICE_BADGE[i.status]}`}>{INVOICE_STATUS_LABEL[i.status]}</span>
-                  {i.status === "paid" && i.paid_date ? <div className="small muted">{date(i.paid_date)}</div> : null}
+                  {i.status === "paid" && i.paid_date ? <div className="small muted">{date(i.paid_date)}{i.paid_ref ? ` · ${i.paid_ref}` : ""}</div> : null}
                 </td>
                 <td className="no-print">
                   <div className="row">
@@ -123,10 +126,15 @@ export function SubInvoiceTable({
                       </form>
                     )}
                     {i.status === "approved" && (
-                      <form action={markInvoicePaid}>
-                        {hidden(i.id)}
-                        <button className="btn small">Mark paid</button>
-                      </form>
+                      <details>
+                        <summary className="btn small">Mark paid</summary>
+                        <form action={markInvoicePaid} className="stack" style={{ marginTop: 4, minWidth: 180 }}>
+                          {hidden(i.id)}
+                          <input name="paid_date" type="date" aria-label="Date paid" />
+                          <input name="paid_ref" placeholder="Check # (optional)" aria-label="Check number" />
+                          <button className="btn small primary">Paid</button>
+                        </form>
+                      </details>
                     )}
                     {(i.status === "submitted" || i.status === "approved") && (
                       <details>
@@ -155,13 +163,14 @@ export function SubInvoiceTable({
           )}
           {toPay.length > 0 && (
             <>
-              <button className="btn" formAction={payInvoices}>
-                Mark ticked approved invoices paid
+              <button className={`btn${toApprove.length ? "" : " primary"}`} formAction={payInvoices}>
+                Mark ticked invoices paid
               </button>
               <input name="paid_date" type="date" aria-label="Date paid" />
+              <input name="paid_ref" placeholder="Check # (optional)" aria-label="Check number" style={{ width: 150 }} />
             </>
           )}
-          <span className="small muted">Approving adds each invoice to its job&apos;s costs.</span>
+          {toApprove.length > 0 && <span className="small muted">Approving adds each invoice to its job&apos;s costs.</span>}
         </form>
       )}
     </>
