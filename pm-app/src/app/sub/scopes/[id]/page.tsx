@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { PaperworkRule } from "@/components/PaperworkBanner";
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { date, money } from "@/lib/format";
@@ -37,6 +38,7 @@ export default async function SubScopePage({
       </p>
       {error && <p className="error">{error}</p>}
       {sent && <p className="success">Your price was sent. You can change it until the job is awarded.</p>}
+      <PaperworkRule />
 
       <section className="card">
         <h2 style={{ marginTop: 0 }}>What&apos;s included</h2>

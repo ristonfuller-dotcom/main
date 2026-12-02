@@ -1,13 +1,16 @@
 import Link from "next/link";
 import { requireSub } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
+import { paperworkStatus } from "@/lib/sub-paperwork";
+import { PaperworkBanner } from "@/components/PaperworkBanner";
 
 export default async function SubLayout({ children }: { children: React.ReactNode }) {
   const profile = await requireSub();
   const supabase = await createClient();
-  const [{ data: company }, { data: sub }] = await Promise.all([
+  const [{ data: company }, { data: sub }, status] = await Promise.all([
     supabase.from("company_settings").select("name").single(),
     supabase.from("subs").select("name").eq("id", profile.sub_id).maybeSingle(),
+    paperworkStatus(supabase, profile.sub_id),
   ]);
   return (
     <>
@@ -23,7 +26,10 @@ export default async function SubLayout({ children }: { children: React.ReactNod
           <button type="submit">Sign out</button>
         </form>
       </header>
-      <main className="page">{children}</main>
+      <main className="page">
+        <PaperworkBanner status={status} />
+        {children}
+      </main>
     </>
   );
 }

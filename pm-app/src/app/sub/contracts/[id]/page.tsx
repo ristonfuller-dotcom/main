@@ -4,6 +4,9 @@ import { createClient } from "@/lib/supabase/server";
 import { date, money } from "@/lib/format";
 import { INVOICE_BADGE, INVOICE_STATUS_LABEL, ledger, type SubInvoice, type Subcontract } from "@/lib/subs";
 import { sendInvoice } from "../../actions";
+import { requireSub } from "@/lib/auth";
+import { paperworkStatus } from "@/lib/sub-paperwork";
+import { PaperworkRule } from "@/components/PaperworkBanner";
 import { docsForInvoices } from "@/lib/files";
 import { DocLinks } from "@/components/DocLinks";
 
@@ -30,6 +33,8 @@ export default async function SubContractPage({
   const docs = await docsForInvoices(supabase, inv.map((i) => i.id));
   const job = ((jobs as { id: string; name: string; address: string | null }[] | null) ?? []).find((j) => j.id === contract.project_id);
   const l = ledger([contract], inv);
+  const me = await requireSub();
+  const paper = await paperworkStatus(supabase, me.sub_id);
   let running = 0;
 
   return (
@@ -38,6 +43,7 @@ export default async function SubContractPage({
       <h1>{contract.title}</h1>
       <p className="muted" style={{ marginTop: 0 }}>{job?.name}{job?.address ? ` · ${job.address}` : ""}</p>
       {error && <p className="error">{error}</p>}
+      <PaperworkRule />
       {sent && <p className="success">Invoice sent. You&apos;ll see it change to Approved, then Paid.</p>}
 
       <div className="stats" style={{ marginBottom: "1rem" }}>
@@ -80,7 +86,14 @@ export default async function SubContractPage({
         )}
       </section>
 
-      {l.remaining > 0 && (
+      {l.remaining > 0 && paper.blocked && (
+        <div className="banner-bad">
+          <div className="banner-title">Send an invoice: locked</div>
+          <div>Your paperwork isn&apos;t complete yet ({paper.missing.join("; ")}). Update it and this form opens right away.</div>
+          <a className="btn primary" href="/sub#paperwork">Update my paperwork</a>
+        </div>
+      )}
+      {l.remaining > 0 && !paper.blocked && (
         <form action={sendInvoice} className="card stack">
           <h2 style={{ margin: 0 }}>Send an invoice</h2>
           <input type="hidden" name="subcontract_id" value={id} />

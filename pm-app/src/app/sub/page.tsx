@@ -1,8 +1,9 @@
 import Link from "next/link";
 import { requireSub } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
-import { date, money } from "@/lib/format";
+import { date, money, todayLocal } from "@/lib/format";
 import { sendInvoice, sendPaperwork, setMyTodoDone } from "./actions";
+import { PaperworkRule } from "@/components/PaperworkBanner";
 import { docsForInvoices } from "@/lib/files";
 import { DocLinks } from "@/components/DocLinks";
 import { BID_STATUS_LABEL, INVOICE_BADGE, INVOICE_STATUS_LABEL, ledger, type SubInvoice, type Subcontract } from "@/lib/subs";
@@ -34,6 +35,8 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
   ]);
   const missing = ((missingRows as string[] | null) ?? []).filter(Boolean);
   const blocked = missing.length > 0 && rule?.require_paperwork !== false;
+  const in30 = todayLocal(30);
+  const expiringSoon = [mine?.insurance_expires, mine?.workers_comp_exempt ? null : mine?.workers_comp_expires].some((d) => d && (d as string) <= in30);
   const myTasks = (taskRows ?? []) as { id: string; project_id: string; name: string; start_date: string; end_date: string; status: string }[];
   const myTodos = ((todoRows ?? []) as { id: string; project_id: string; kind: string; title: string; location: string | null; due_date: string | null; done_at: string | null }[])
     .filter((t) => !t.done_at);
@@ -48,7 +51,7 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
 
   const docsOf = (k: string) => ((myDocs ?? []) as { id: string; file_name: string; doc_kind: string }[]).filter((d) => d.doc_kind === k);
   const paperworkCard = (
-    <form action={sendPaperwork} className="card stack">
+    <form action={sendPaperwork} className="card stack" id="paperwork">
       <h2 style={{ margin: 0 }}>My paperwork</h2>
       {missing.length > 0 ? (
         <div className="notice small">
@@ -83,9 +86,12 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
       {error && <p className="error">{error}</p>}
       {sent && <p className="success">Invoice sent. You&apos;ll see it change to Approved, then Paid.</p>}
       {paperwork && <p className="success">Thanks, your paperwork is saved.</p>}
-      {(missing.length > 0 || paperwork) && paperworkCard}
+      {(missing.length > 0 || paperwork || expiringSoon) && paperworkCard}
       {open.length > 0 && blocked && (
-        <p className="notice">You can send invoices as soon as your paperwork above is complete.</p>
+        <div className="banner-bad">
+          <div className="banner-title">Send an invoice: locked</div>
+          <div>Your paperwork above isn&apos;t complete yet. Fill it in and save, and this form opens right away.</div>
+        </div>
       )}
       {open.length > 0 && !blocked && (
         <form action={sendInvoice} className="card stack">
@@ -168,7 +174,7 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
         </>
       )}
 
-      {missing.length === 0 && !paperwork && (
+      {missing.length === 0 && !paperwork && !expiringSoon && (
         <details className="card">
           <summary>My paperwork (all set{mine?.insurance_expires ? `, insurance good until ${date(mine.insurance_expires as string)}` : ""})</summary>
           {paperworkCard}
@@ -176,6 +182,7 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
       )}
 
       <h2>Asked to bid</h2>
+      <PaperworkRule />
       <section className="card table-wrap">
         {openScopes.length === 0 ? (
           <p className="muted">Nothing to bid on right now.</p>
@@ -201,6 +208,7 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
       </section>
 
       <h2>My contracts</h2>
+      {!blocked && <PaperworkRule />}
       <section className="card table-wrap">
         {cs.length === 0 ? (
           <p className="muted">No contracts yet.</p>
