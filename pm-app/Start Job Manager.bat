@@ -28,6 +28,19 @@ if errorlevel 1 (
   copy /y "package-lock.json" "node_modules\.pm-installed-lock" >nul
 )
 
+rem Back up your data to OneDrive before starting. One zip each start, last 40 kept.
+if exist ".local-data" (
+  echo.
+  echo  Backing up your data...
+  powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+    "$dir = if ($env:OneDrive) { Join-Path $env:OneDrive 'Job Manager backups' } else { Join-Path $env:USERPROFILE 'Job Manager backups' };" ^
+    "New-Item -ItemType Directory -Force -Path $dir | Out-Null;" ^
+    "$zip = Join-Path $dir ('job-manager-' + (Get-Date -Format 'yyyy-MM-dd_HHmm') + '.zip');" ^
+    "try { Compress-Archive -Path '.local-data\*' -DestinationPath $zip -Force -ErrorAction Stop; Write-Host ('  Saved to ' + $zip) }" ^
+    "catch { Write-Host '  The backup did not finish. Your data is fine. Tell Claude: ' $_.Exception.Message };" ^
+    "Get-ChildItem $dir -Filter 'job-manager-*.zip' | Sort-Object Name -Descending | Select-Object -Skip 40 | Remove-Item -Force"
+)
+
 echo.
 echo  Getting Job Manager ready. Your browser opens by itself in about a minute.
 echo  Keep this window open while you use the app. Close it to stop.
