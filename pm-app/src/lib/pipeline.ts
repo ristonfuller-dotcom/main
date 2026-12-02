@@ -87,7 +87,7 @@ export function jobPipeline(
     const base = { key: s.id, trade: name, href: pkg(s.id), who: null, billed: 0, paid: 0, left: null, price: low, priceNote: low !== null ? "low bid" : "" };
     const invited = invitedCount.get(s.id) ?? 0;
     if (s.status === "draft") {
-      rows.push({ ...base, stage: invited ? `Not sent yet (${invited} invited)` : "Not sent yet", tone: "todo", next: { label: invited ? "Send to subs" : "Invite subs", href: pkg(s.id) } });
+      rows.push({ ...base, stage: "Draft, not sent", tone: "todo", next: { label: "Fill out and send", href: pkg(s.id) } });
     } else if (s.status === "bidding" && !invited) {
       rows.push({ ...base, stage: "Nobody invited", tone: "todo", next: { label: "Invite subs", href: pkg(s.id) } });
     } else if (s.status === "bidding" && b.length === 0) {

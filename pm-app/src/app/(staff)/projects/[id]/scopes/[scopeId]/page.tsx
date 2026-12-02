@@ -45,6 +45,7 @@ export default async function ScopePage({
   const budget = line && Number(line.budgeted_cost) > 0 ? Number(line.budgeted_cost) : null;
   const status = scope.status as string;
   const open = status === "draft" || status === "bidding";
+  const draft = status === "draft";
   const trade = (scope.trade as string | null) ?? null;
   const tradeSubs = (subs ?? []).filter((s) => tradeMatches(s.trade as string | null, trade ?? (scope.title as string)));
   const otherSubs = (subs ?? []).filter((s) => !tradeSubs.includes(s));
@@ -107,7 +108,7 @@ export default async function ScopePage({
           </div>
         </div>
         <div className="row">
-          {status === "draft" && statusButton("bidding", "Send to subs", true)}
+          {status === "draft" && <Link className="btn primary" href={`/projects/${id}/scopes/send?pick=${scopeId}`}>Review and send</Link>}
           {status === "bidding" && statusButton("draft", "Pull back to draft")}
           {status === "awarded" && statusButton("closed", "Close package")}
         </div>
@@ -115,162 +116,248 @@ export default async function ScopePage({
       {error && <p className="error">{error}</p>}
       {ok && <p className="success">{ok}</p>}
       {status === "draft" && (
-        <p className="notice">Subs can&apos;t see this yet. Check who&apos;s invited and the files, then press <strong>Send to subs</strong>.</p>
+        <p className="notice">
+          <strong>Draft: only you can see this.</strong> Fill it out in the steps below and press Save on each part. Nothing goes to subs until you
+          press <strong>Review and send</strong> and confirm.
+        </p>
       )}
 
-      <h2>Bids</h2>
-      <section className="card table-wrap">
-        {bids.length === 0 ? (
-          <p className="muted">No bids yet.{invited.size ? ` ${invited.size} sub${invited.size === 1 ? "" : "s"} invited.` : " Invite subs below."}</p>
-        ) : (
-          <table>
-            <thead>
-              <tr>
-                <th>Sub</th>
-                <th className="right">Price</th>
-                <th className="right">vs. low</th>
-                {sf ? <th className="right">$/sf</th> : null}
-                {budget != null && <th className="right">vs. budget</th>}
-                <th>What&apos;s in it</th>
-                <th>Their PDF</th>
-                <th>Status</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              {bids.map((b) => {
-                const files = ((bidDocs ?? []) as Doc[]).filter((d) => d.sub_bid_id === b.id);
-                const diff = low != null ? Number(b.amount) - low : 0;
-                return (
-                  <tr key={b.id} className={b.status === "awarded" ? "awarded-row" : ""}>
-                    <td><Link href={`/subs/${b.sub_id}`}>{subName.get(b.sub_id)}</Link><div className="small muted">{date(b.submitted_at)}</div></td>
-                    <td className="right"><strong>{money(b.amount)}</strong></td>
-                    <td className="right small">{diff === 0 ? <span className="badge signed">Low</span> : `+${money(diff)}`}</td>
-                    {sf ? <td className="right small">{money(Number(b.amount) / sf)}</td> : null}
-                    {budget != null && (
-                      <td className="right small" style={{ color: Number(b.amount) > budget ? "var(--bad)" : "var(--good)" }}>
-                        {Number(b.amount) > budget ? "+" : ""}{money(Number(b.amount) - budget)}
-                      </td>
-                    )}
-                    <td className="small" style={{ maxWidth: 320 }}>
-                      {b.notes ? <div style={{ whiteSpace: "pre-wrap" }}>{b.notes}</div> : null}
-                      {b.exclusions ? <div style={{ whiteSpace: "pre-wrap" }}><strong>Excludes:</strong> {b.exclusions}</div> : null}
-                    </td>
-                    <td className="small">{files.map((d) => <div key={d.id}><a href={`/files/${d.id}`} target="_blank" rel="noopener noreferrer">📄 {d.file_name}</a></div>)}</td>
-                    <td>{BID_STATUS_LABEL[b.status]}</td>
-                    <td>
-                      {open && b.status === "submitted" && (
-                        <form action={awardBid}>
-                          {hidden}
-                          <input type="hidden" name="bid_id" value={b.id} />
-                          <button className="btn small primary">Award</button>
-                        </form>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        )}
-        {noBid.length > 0 && open && (
-          <p className="small muted" style={{ marginBottom: 0 }}>No bid yet from: {noBid.map((sid) => subName.get(sid)).join(", ")}.</p>
-        )}
-        {open && (
-          <p className="small muted" style={{ marginBottom: 0 }}>
-            Awarding makes the bid this sub&apos;s contract and sets the job&apos;s {trade ?? "trade"} budget to it (if that line has no budget yet).
-          </p>
-        )}
-        {open && (subs ?? []).length > 0 && (
-          <details style={{ marginTop: "0.75rem" }}>
-            <summary className="small">Type in a bid you got by phone or email</summary>
-            <form action={enterBidWithFile} className="row" style={{ marginTop: "0.5rem" }}>
-              {hidden}
-              <select name="sub_id" aria-label="Sub" required defaultValue="">
-                <option value="" disabled>Sub…</option>
-                {(subs ?? []).map((s) => (
-                  <option key={s.id as string} value={s.id as string}>{s.name as string}</option>
-                ))}
-              </select>
-              <input name="amount" inputMode="decimal" placeholder="Price" required style={{ width: 120 }} />
-              <input name="notes" placeholder="What's included" />
-              <input name="exclusions" placeholder="Exclusions" />
-              <input name="file" type="file" accept="application/pdf,image/jpeg,image/png" aria-label="Their bid PDF" />
-              <button className="btn">Add bid</button>
-            </form>
-          </details>
-        )}
-      </section>
-
-      <div className="grid-2">
-        <section className="card stack">
-          <h2 style={{ margin: 0 }}>Files subs see</h2>
-          <div className="small muted">Just for this package (scope sheet, details):</div>
-          {docList((pkgDocs ?? []) as Doc[], true) ?? <p className="small muted" style={{ margin: 0 }}>None.</p>}
-          <form action={uploadBidDocs} className="row">
-            <input type="hidden" name="project_id" value={id} /><input type="hidden" name="scope_id" value={scopeId} />
-            <input type="file" name="files" multiple accept="application/pdf,image/jpeg,image/png" aria-label="Files for this package" />
-            <button className="btn small">Upload</button>
+      {draft ? (
+        <>
+        <details className="card" open={draft || (open && !scope.description)}>
+          <summary>{draft ? <strong>1. What&apos;s included and due date</strong> : "Package details (what\u2019s included, due date)"}</summary>
+          <form action={saveScope} className="stack" style={{ marginTop: "0.75rem" }}>
+            {hidden}
+            <div className="form-grid">
+              <label>Name<input name="title" required defaultValue={scope.title as string} /></label>
+              <label>Trade<input name="trade" defaultValue={trade ?? ""} placeholder="e.g. Plumbing" /></label>
+              <label>Bids due<input name="bid_due" type="date" defaultValue={(scope.bid_due as string) ?? ""} /></label>
+              <label>
+                Budget line (optional)
+                <select name="budget_line_id" defaultValue={(scope.budget_line_id as string) ?? ""} disabled={!open}>
+                  <option value="">Match by trade when awarded</option>
+                  {(lines ?? []).map((l) => (
+                    <option key={l.id as string} value={l.id as string}>{(l.category as string) || (l.name as string)}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="wide">
+                What&apos;s included (subs see this)
+                <textarea name="description" defaultValue={(scope.description as string) ?? ""} style={{ minHeight: "6rem" }} />
+              </label>
+            </div>
+            {!open && <input type="hidden" name="budget_line_id" value={(scope.budget_line_id as string) ?? ""} />}
+            <div><button className="btn primary">Save</button></div>
           </form>
-          <div className="small muted">Plus the whole job&apos;s plans{(jobDocs ?? []).length ? ":" : " (none uploaded yet)."}</div>
-          {docList((jobDocs ?? []) as Doc[], false)}
-          <Link className="small" href={`/projects/${id}/scopes`}>Add plans for the whole job</Link>
-        </section>
+        </details>
+        <div className="grid-2">
+          <section className="card stack">
+            <h2 style={{ margin: 0 }}>{draft ? "2. Scope of work and plans" : "Files subs see"}</h2>
+            <div className="small muted">Your scope of work (SOW) or scope sheet for this trade. Only subs on this package see it:</div>
+            {docList((pkgDocs ?? []) as Doc[], true) ?? <p className="small muted" style={{ margin: 0 }}>None.</p>}
+            <form action={uploadBidDocs} className="row">
+              <input type="hidden" name="project_id" value={id} /><input type="hidden" name="scope_id" value={scopeId} />
+              <input type="file" name="files" multiple accept="application/pdf,image/jpeg,image/png" aria-label="Files for this package" />
+              <button className="btn small">Upload</button>
+            </form>
+            <div className="small muted">Plus the whole job&apos;s plans{(jobDocs ?? []).length ? ":" : " (none uploaded yet)."}</div>
+            {docList((jobDocs ?? []) as Doc[], false)}
+            <Link className="small" href={`/projects/${id}/scopes`}>Add plans for the whole job</Link>
+          </section>
 
-        <section className="card stack">
-          <h2 style={{ margin: 0 }}>Who&apos;s invited</h2>
-          {(subs ?? []).length === 0 ? (
-            <p className="muted">No subs yet. <Link href="/subs">Add your subs</Link> first, with their trade.</p>
-          ) : (
-            <>
-              {tradeSubs.length > 0 && (
-                <form action={inviteTrade}>
-                  {hidden}
-                  <button className="btn small">Invite all {tradeSubs.length} {trade ?? ""} sub{tradeSubs.length === 1 ? "" : "s"}</button>
-                </form>
-              )}
-              <form action={saveInvites} className="stack">
-                {hidden}
-                {tradeSubs.length > 0 && <div className="trade-grid">{tradeSubs.map(inviteBox)}</div>}
-                {otherSubs.length > 0 && (
-                  <details open={tradeSubs.length === 0}>
-                    <summary className="small">Other subs ({otherSubs.length})</summary>
-                    <div className="trade-grid" style={{ marginTop: 6 }}>{otherSubs.map(inviteBox)}</div>
-                  </details>
+          <section className="card stack">
+            <h2 style={{ margin: 0 }}>{draft ? "3. Who gets it" : "Who\u2019s invited"}</h2>
+            {(subs ?? []).length === 0 ? (
+              <p className="muted">No subs yet. <Link href="/subs">Add your subs</Link> first, with their trade.</p>
+            ) : (
+              <>
+                {tradeSubs.length > 0 && (
+                  <form action={inviteTrade}>
+                    {hidden}
+                    <button className="btn small">Invite all {tradeSubs.length} {trade ?? ""} sub{tradeSubs.length === 1 ? "" : "s"}</button>
+                  </form>
                 )}
-                <div><button className="btn">Save invites</button></div>
+                <form action={saveInvites} className="stack">
+                  {hidden}
+                  {tradeSubs.length > 0 && <div className="trade-grid">{tradeSubs.map(inviteBox)}</div>}
+                  {otherSubs.length > 0 && (
+                    <details open={tradeSubs.length === 0}>
+                      <summary className="small">Other subs ({otherSubs.length})</summary>
+                      <div className="trade-grid" style={{ marginTop: 6 }}>{otherSubs.map(inviteBox)}</div>
+                    </details>
+                  )}
+                  <div><button className="btn">Save invites</button></div>
+                </form>
+              </>
+            )}
+          </section>
+        </div>
+
+        <section className="card">
+          <h2 style={{ marginTop: 0 }}>4. Review and send</h2>
+          <p className="muted" style={{ marginTop: 0 }}>
+            Nothing has gone out yet. When this package is filled out, review it and send it. You&apos;ll see exactly what each sub gets before anything goes out.
+          </p>
+          <Link className="btn primary" href={`/projects/${id}/scopes/send?pick=${scopeId}`}>Review and send</Link>
+        </section>
+        </>
+      ) : (
+        <>
+        <h2>Bids</h2>
+        <section className="card table-wrap">
+          {bids.length === 0 ? (
+            <p className="muted">No bids yet.{invited.size ? ` ${invited.size} sub${invited.size === 1 ? "" : "s"} invited.` : " Invite subs below."}</p>
+          ) : (
+            <table>
+              <thead>
+                <tr>
+                  <th>Sub</th>
+                  <th className="right">Price</th>
+                  <th className="right">vs. low</th>
+                  {sf ? <th className="right">$/sf</th> : null}
+                  {budget != null && <th className="right">vs. budget</th>}
+                  <th>What&apos;s in it</th>
+                  <th>Their PDF</th>
+                  <th>Status</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {bids.map((b) => {
+                  const files = ((bidDocs ?? []) as Doc[]).filter((d) => d.sub_bid_id === b.id);
+                  const diff = low != null ? Number(b.amount) - low : 0;
+                  return (
+                    <tr key={b.id} className={b.status === "awarded" ? "awarded-row" : ""}>
+                      <td><Link href={`/subs/${b.sub_id}`}>{subName.get(b.sub_id)}</Link><div className="small muted">{date(b.submitted_at)}</div></td>
+                      <td className="right"><strong>{money(b.amount)}</strong></td>
+                      <td className="right small">{diff === 0 ? <span className="badge signed">Low</span> : `+${money(diff)}`}</td>
+                      {sf ? <td className="right small">{money(Number(b.amount) / sf)}</td> : null}
+                      {budget != null && (
+                        <td className="right small" style={{ color: Number(b.amount) > budget ? "var(--bad)" : "var(--good)" }}>
+                          {Number(b.amount) > budget ? "+" : ""}{money(Number(b.amount) - budget)}
+                        </td>
+                      )}
+                      <td className="small" style={{ maxWidth: 320 }}>
+                        {b.notes ? <div style={{ whiteSpace: "pre-wrap" }}>{b.notes}</div> : null}
+                        {b.exclusions ? <div style={{ whiteSpace: "pre-wrap" }}><strong>Excludes:</strong> {b.exclusions}</div> : null}
+                      </td>
+                      <td className="small">{files.map((d) => <div key={d.id}><a href={`/files/${d.id}`} target="_blank" rel="noopener noreferrer">📄 {d.file_name}</a></div>)}</td>
+                      <td>{BID_STATUS_LABEL[b.status]}</td>
+                      <td>
+                        {open && b.status === "submitted" && (
+                          <form action={awardBid}>
+                            {hidden}
+                            <input type="hidden" name="bid_id" value={b.id} />
+                            <button className="btn small primary">Award</button>
+                          </form>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+          {noBid.length > 0 && open && (
+            <p className="small muted" style={{ marginBottom: 0 }}>No bid yet from: {noBid.map((sid) => subName.get(sid)).join(", ")}.</p>
+          )}
+          {open && (
+            <p className="small muted" style={{ marginBottom: 0 }}>
+              Awarding makes the bid this sub&apos;s contract and sets the job&apos;s {trade ?? "trade"} budget to it (if that line has no budget yet).
+            </p>
+          )}
+          {open && (subs ?? []).length > 0 && (
+            <details style={{ marginTop: "0.75rem" }}>
+              <summary className="small">Type in a bid you got by phone or email</summary>
+              <form action={enterBidWithFile} className="row" style={{ marginTop: "0.5rem" }}>
+                {hidden}
+                <select name="sub_id" aria-label="Sub" required defaultValue="">
+                  <option value="" disabled>Sub…</option>
+                  {(subs ?? []).map((s) => (
+                    <option key={s.id as string} value={s.id as string}>{s.name as string}</option>
+                  ))}
+                </select>
+                <input name="amount" inputMode="decimal" placeholder="Price" required style={{ width: 120 }} />
+                <input name="notes" placeholder="What's included" />
+                <input name="exclusions" placeholder="Exclusions" />
+                <input name="file" type="file" accept="application/pdf,image/jpeg,image/png" aria-label="Their bid PDF" />
+                <button className="btn">Add bid</button>
               </form>
-            </>
+            </details>
           )}
         </section>
-      </div>
 
-      <details className="card" open={open && !scope.description}>
-        <summary>Package details (what&apos;s included, due date)</summary>
-        <form action={saveScope} className="stack" style={{ marginTop: "0.75rem" }}>
-          {hidden}
-          <div className="form-grid">
-            <label>Name<input name="title" required defaultValue={scope.title as string} /></label>
-            <label>Trade<input name="trade" defaultValue={trade ?? ""} placeholder="e.g. Plumbing" /></label>
-            <label>Bids due<input name="bid_due" type="date" defaultValue={(scope.bid_due as string) ?? ""} /></label>
-            <label>
-              Budget line (optional)
-              <select name="budget_line_id" defaultValue={(scope.budget_line_id as string) ?? ""} disabled={!open}>
-                <option value="">Match by trade when awarded</option>
-                {(lines ?? []).map((l) => (
-                  <option key={l.id as string} value={l.id as string}>{(l.category as string) || (l.name as string)}</option>
-                ))}
-              </select>
-            </label>
-            <label className="wide">
-              What&apos;s included (subs see this)
-              <textarea name="description" defaultValue={(scope.description as string) ?? ""} style={{ minHeight: "6rem" }} />
-            </label>
-          </div>
-          {!open && <input type="hidden" name="budget_line_id" value={(scope.budget_line_id as string) ?? ""} />}
-          <div><button className="btn primary">Save</button></div>
-        </form>
-      </details>
+        <div className="grid-2">
+          <section className="card stack">
+            <h2 style={{ margin: 0 }}>{draft ? "2. Scope of work and plans" : "Files subs see"}</h2>
+            <div className="small muted">Your scope of work (SOW) or scope sheet for this trade. Only subs on this package see it:</div>
+            {docList((pkgDocs ?? []) as Doc[], true) ?? <p className="small muted" style={{ margin: 0 }}>None.</p>}
+            <form action={uploadBidDocs} className="row">
+              <input type="hidden" name="project_id" value={id} /><input type="hidden" name="scope_id" value={scopeId} />
+              <input type="file" name="files" multiple accept="application/pdf,image/jpeg,image/png" aria-label="Files for this package" />
+              <button className="btn small">Upload</button>
+            </form>
+            <div className="small muted">Plus the whole job&apos;s plans{(jobDocs ?? []).length ? ":" : " (none uploaded yet)."}</div>
+            {docList((jobDocs ?? []) as Doc[], false)}
+            <Link className="small" href={`/projects/${id}/scopes`}>Add plans for the whole job</Link>
+          </section>
+
+          <section className="card stack">
+            <h2 style={{ margin: 0 }}>{draft ? "3. Who gets it" : "Who\u2019s invited"}</h2>
+            {(subs ?? []).length === 0 ? (
+              <p className="muted">No subs yet. <Link href="/subs">Add your subs</Link> first, with their trade.</p>
+            ) : (
+              <>
+                {tradeSubs.length > 0 && (
+                  <form action={inviteTrade}>
+                    {hidden}
+                    <button className="btn small">Invite all {tradeSubs.length} {trade ?? ""} sub{tradeSubs.length === 1 ? "" : "s"}</button>
+                  </form>
+                )}
+                <form action={saveInvites} className="stack">
+                  {hidden}
+                  {tradeSubs.length > 0 && <div className="trade-grid">{tradeSubs.map(inviteBox)}</div>}
+                  {otherSubs.length > 0 && (
+                    <details open={tradeSubs.length === 0}>
+                      <summary className="small">Other subs ({otherSubs.length})</summary>
+                      <div className="trade-grid" style={{ marginTop: 6 }}>{otherSubs.map(inviteBox)}</div>
+                    </details>
+                  )}
+                  <div><button className="btn">Save invites</button></div>
+                </form>
+              </>
+            )}
+          </section>
+        </div>
+
+        <details className="card" open={draft || (open && !scope.description)}>
+          <summary>{draft ? <strong>1. What&apos;s included and due date</strong> : "Package details (what\u2019s included, due date)"}</summary>
+          <form action={saveScope} className="stack" style={{ marginTop: "0.75rem" }}>
+            {hidden}
+            <div className="form-grid">
+              <label>Name<input name="title" required defaultValue={scope.title as string} /></label>
+              <label>Trade<input name="trade" defaultValue={trade ?? ""} placeholder="e.g. Plumbing" /></label>
+              <label>Bids due<input name="bid_due" type="date" defaultValue={(scope.bid_due as string) ?? ""} /></label>
+              <label>
+                Budget line (optional)
+                <select name="budget_line_id" defaultValue={(scope.budget_line_id as string) ?? ""} disabled={!open}>
+                  <option value="">Match by trade when awarded</option>
+                  {(lines ?? []).map((l) => (
+                    <option key={l.id as string} value={l.id as string}>{(l.category as string) || (l.name as string)}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="wide">
+                What&apos;s included (subs see this)
+                <textarea name="description" defaultValue={(scope.description as string) ?? ""} style={{ minHeight: "6rem" }} />
+              </label>
+            </div>
+            {!open && <input type="hidden" name="budget_line_id" value={(scope.budget_line_id as string) ?? ""} />}
+            <div><button className="btn primary">Save</button></div>
+          </form>
+        </details>
+        </>
+      )}
       {open && (
         <details className="card">
           <summary>Delete package</summary>

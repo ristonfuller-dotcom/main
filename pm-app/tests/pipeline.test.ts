@@ -28,7 +28,7 @@ describe("jobPipeline", () => {
       subs,
     );
     expect(rows.map((r) => [r.trade, r.stage, r.next?.label ?? null])).toEqual([
-      ["Drywall", "Not sent yet", "Invite subs"],
+      ["Drywall", "Draft, not sent", "Fill out and send"],
       ["Painting", "Waiting on bids (2 invited)", null],
       ["Roofing", "2 bids in", "Pick a bid"],
       ["Electrical", "Invoice to approve", "Approve"],

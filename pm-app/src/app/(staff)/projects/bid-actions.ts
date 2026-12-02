@@ -60,7 +60,9 @@ export async function addPackages(fd: FormData) {
     if (invite) invited += await inviteByTrade(supabase, (data as { id: string }).id, t.trade);
   }
   go(bidsPath(projectId), {
-    ok: `Added ${rows.length} package${rows.length === 1 ? "" : "s"}${invite ? `, invited ${invited} sub${invited === 1 ? "" : "s"} by trade` : ""}${sendNow ? ", and sent them out for bids" : ""}.`,
+    ok: sendNow
+      ? `Added ${rows.length} package${rows.length === 1 ? "" : "s"} and sent them out for bids.`
+      : `Added ${rows.length} draft${rows.length === 1 ? "" : "s"}${invite ? ` and lined up ${invited} sub${invited === 1 ? "" : "s"} by trade` : ""}. Nothing is sent yet. Open each one to fill it out, then press Review and send.`,
   });
 }
 
@@ -92,15 +94,25 @@ export async function copyPackages(fd: FormData) {
   go(bidsPath(projectId), { ok: todo.length ? `Copied ${todo.length} package${todo.length === 1 ? "" : "s"} with their invited subs. They're drafts: check them, then send.` : "Nothing new to copy." });
 }
 
-/** Send every draft package on the job out for bids. */
+/** Send the draft packages ticked on the Review and send page. Nothing else goes out. */
 export async function sendAllPackages(fd: FormData) {
   await requireStaff();
   const projectId = text(fd, "project_id")!;
+  const ids = fd.getAll("scope_ids").map(String).filter(Boolean);
+  if (!ids.length) go(`${bidsPath(projectId)}/send`, { error: "Tick the packages to send." });
+  if (fd.get("confirm") !== "on") go(`${bidsPath(projectId)}/send`, { error: "Tick the box to confirm you checked them." });
   const supabase = await createClient();
-  const { error } = await supabase.from("scopes").update({ status: "bidding" }).eq("project_id", projectId).eq("status", "draft");
+  const { data: sent, error } = await supabase
+    .from("scopes")
+    .update({ status: "bidding" })
+    .eq("project_id", projectId)
+    .eq("status", "draft")
+    .in("id", ids)
+    .select("id");
   // A job still in planning is now getting bids.
   if (!error) await supabase.from("projects").update({ status: "bidding" }).eq("id", projectId).eq("status", "lead");
-  go(bidsPath(projectId), error ? { error: error.message } : { ok: "Sent. Invited subs can see the packages and plans now." });
+  const n = (sent ?? []).length;
+  go(bidsPath(projectId), error ? { error: error.message } : { ok: `Sent ${n} package${n === 1 ? "" : "s"}. The invited subs can see them and the plans in their portal now.` });
 }
 
 /** Invite every sub whose trade matches the package. */

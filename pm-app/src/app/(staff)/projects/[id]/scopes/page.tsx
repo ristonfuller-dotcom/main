@@ -6,7 +6,7 @@ import { SCOPE_BADGE, SCOPE_STATUS_LABEL, ledger, type SubInvoice, type Subcontr
 import { SubInvoiceTable } from "@/components/SubInvoiceTable";
 import { docsForInvoices } from "@/lib/files";
 import { addSubcontract } from "../../../subs/actions";
-import { addPackages, copyPackages, deleteBidDoc, sendAllPackages, uploadBidDocs } from "../../bid-actions";
+import { addPackages, copyPackages, deleteBidDoc, uploadBidDocs } from "../../bid-actions";
 import { TRADES } from "@/lib/trades";
 import { ProjectTabs } from "../ProjectTabs";
 
@@ -76,20 +76,20 @@ export default async function ScopesPage({ params, searchParams }: { params: Pro
           <div className="small muted">Put each trade out to bid, compare prices, award. Awarded bids become the sub&apos;s contract and the job&apos;s budget.</div>
         </div>
         {drafts > 0 && (
-          <form action={sendAllPackages}>
-            <input type="hidden" name="project_id" value={id} />
-            <button className="btn primary">Send {drafts} trade{drafts === 1 ? "" : "s"} to subs</button>
-          </form>
+          <Link className="btn primary" href={`/projects/${id}/scopes/send`}>Review and send ({drafts} draft{drafts === 1 ? "" : "s"})</Link>
         )}
       </div>
       <ProjectTabs id={id} active="scopes" />
       {error && <p className="error">{error}</p>}
       {ok && <p className="success">{ok}</p>}
       <ol className="notice small" style={{ margin: "0 0 1rem", paddingLeft: "1.75rem" }}>
-        <li className={scopeList.length ? "muted" : ""}><a href="#add">Add the trades</a> you need bids for. Your subs in each trade get invited.</li>
-        <li className={(jobDocs ?? []).length ? "muted" : ""}>Upload the plans once. Every invited sub sees them.</li>
-        <li className={scopeList.length && !drafts ? "muted" : ""}>Press <strong>Send</strong>. Subs open the plans and send their price.</li>
-        <li>Open a trade, compare the bids, and press <strong>Award</strong>. It becomes the sub&apos;s contract and goes into the budget.</li>
+        <li className={scopeList.length ? "muted" : ""}><a href="#add">Add the trades</a> you need bids for. They start as drafts: nothing is sent.</li>
+        <li className={(jobDocs ?? []).length ? "muted" : ""}>Upload the plans for the whole job (below). Every invited sub will see them.</li>
+        <li>Open each trade and fill it out: what&apos;s included, your scope of work PDF, the due date, and who gets it.</li>
+        <li className={scopeList.length && !drafts ? "muted" : ""}>
+          Press <strong>Review and send</strong>. You see each package and who gets it, then confirm. Only then does it go out.
+        </li>
+        <li>When bids come in, open the trade, compare, and press <strong>Award</strong>. It becomes the sub&apos;s contract and goes into the budget.</li>
       </ol>
 
       {scopeList.length > 0 && (
@@ -190,12 +190,11 @@ export default async function ScopesPage({ params, searchParams }: { params: Pro
         <div className="row">
           <label>Bids due<input name="bid_due" type="date" /></label>
           <label className="check"><input type="checkbox" name="invite_matching" defaultChecked /> Invite my subs in each trade</label>
-          <label className="check"><input type="checkbox" name="send_now" /> Send to subs right away</label>
         </div>
         <p className="small muted" style={{ margin: 0 }}>
-          Each package starts with a short &quot;what&apos;s included&quot; you can edit. Upload the plans above once and every invited sub sees them.
+          Each trade is saved as a draft with a starting &quot;what&apos;s included&quot;. Open it to edit that, add your scope of work, and pick who gets it.
         </p>
-        <div><button className="btn primary">Add packages</button></div>
+        <div><button className="btn primary">Add as drafts</button></div>
       </form>
 
       {copyFrom.length > 0 && (
