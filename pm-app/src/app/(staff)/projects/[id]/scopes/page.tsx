@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { date, money } from "@/lib/format";
 import { SCOPE_BADGE, SCOPE_STATUS_LABEL, ledger, type SubInvoice, type Subcontract } from "@/lib/subs";
 import { SubInvoiceTable } from "@/components/SubInvoiceTable";
+import { docsForInvoices } from "@/lib/files";
 import { addSubcontract, saveScope } from "../../../subs/actions";
 import { ProjectTabs } from "../ProjectTabs";
 
@@ -33,6 +34,7 @@ export default async function ScopesPage({ params, searchParams }: { params: Pro
   const subName = new Map((subs ?? []).map((s) => [s.id as string, s.name as string]));
   const cs = (contracts ?? []) as Subcontract[];
   const inv = (invoices ?? []) as SubInvoice[];
+  const docs = await docsForInvoices(supabase, inv.map((i) => i.id));
   const contractTitle = new Map(cs.map((c) => [c.id, c.title]));
   const back = `/projects/${id}/scopes`;
 
@@ -175,6 +177,8 @@ export default async function ScopesPage({ params, searchParams }: { params: Pro
         <SubInvoiceTable
           invoices={inv.map((i) => ({ ...i, subName: subName.get(i.sub_id), contractTitle: contractTitle.get(i.subcontract_id) }))}
           back={back}
+          docs={docs}
+          bulk
           showSub
         />
       </section>

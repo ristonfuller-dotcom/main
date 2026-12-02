@@ -4,6 +4,8 @@ import { createClient } from "@/lib/supabase/server";
 import { date, money } from "@/lib/format";
 import { INVOICE_BADGE, INVOICE_STATUS_LABEL, ledger, type SubInvoice, type Subcontract } from "@/lib/subs";
 import { sendInvoice } from "../../actions";
+import { docsForInvoices } from "@/lib/files";
+import { DocLinks } from "@/components/DocLinks";
 
 export const metadata = { title: "My contract" };
 
@@ -25,6 +27,7 @@ export default async function SubContractPage({
     supabase.rpc("sub_projects"),
   ]);
   const inv = (invoices ?? []) as SubInvoice[];
+  const docs = await docsForInvoices(supabase, inv.map((i) => i.id));
   const job = ((jobs as { id: string; name: string; address: string | null }[] | null) ?? []).find((j) => j.id === contract.project_id);
   const l = ledger([contract], inv);
   let running = 0;
@@ -58,7 +61,7 @@ export default async function SubContractPage({
                 return (
                   <tr key={i.id}>
                     <td className="nowrap">{date(i.invoice_date)}</td>
-                    <td>{i.invoice_no ?? "—"}</td>
+                    <td>{i.invoice_no ?? "—"}<DocLinks docs={docs.get(i.id)} /></td>
                     <td>
                       {i.description ?? ""}
                       {i.status === "rejected" && i.reject_reason ? <div className="small muted">Rejected: {i.reject_reason}</div> : null}
@@ -86,6 +89,7 @@ export default async function SubContractPage({
             <label>Date<input name="invoice_date" type="date" /></label>
             <label>Amount<input name="amount" inputMode="decimal" required placeholder={`Up to ${money(l.remaining)}`} /></label>
             <label className="wide">What it covers<input name="description" placeholder="e.g. Rough-in complete" /></label>
+            <label className="wide">Your invoice (PDF or photo)<input name="file" type="file" accept="application/pdf,image/jpeg,image/png" required /></label>
           </div>
           <div><button className="btn primary">Send invoice</button></div>
         </form>

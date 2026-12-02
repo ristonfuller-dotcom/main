@@ -3,14 +3,15 @@ import { createClient } from "@/lib/supabase/server";
 import { money } from "@/lib/format";
 import { ledger, type SubInvoice, type Subcontract } from "@/lib/subs";
 import { SubInvoiceTable } from "@/components/SubInvoiceTable";
-import { saveSub } from "./actions";
+import { enterInvoice, saveSub } from "./actions";
+import { docsForInvoices } from "@/lib/files";
 
 export const metadata = { title: "Subs" };
 
 type Sub = { id: string; name: string; trade: string | null; contact_name: string | null; email: string | null; phone: string | null };
 
-export default async function SubsPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
-  const { error } = await searchParams;
+export default async function SubsPage({ searchParams }: { searchParams: Promise<{ error?: string; approved?: string }> }) {
+  const { error, approved } = await searchParams;
   const supabase = await createClient();
   const [{ data: subs }, { data: contracts }, { data: invoices }, { data: projects }, { data: logins }] = await Promise.all([
     supabase.from("subs").select("id, name, trade, contact_name, email, phone").order("name"),
@@ -28,7 +29,10 @@ export default async function SubsPage({ searchParams }: { searchParams: Promise
   const loggedIn = new Set((logins ?? []).map((l) => l.sub_id as string));
   const waiting = inv
     .filter((i) => i.status === "submitted" || i.status === "approved")
-    .map((i) => ({ ...i, subName: subName.get(i.sub_id), jobName: jobName.get(i.project_id), contractTitle: contractTitle.get(i.subcontract_id) }));
+    .map((i) => ({ ...i, subName: subName.get(i.sub_id), jobName: jobName.get(i.project_id), contractTitle: contractTitle.get(i.subcontract_id) }))
+    .sort((a, b) => (a.status === b.status ? a.invoice_date.localeCompare(b.invoice_date) : a.status === "submitted" ? -1 : 1));
+  const docs = await docsForInvoices(supabase, waiting.map((i) => i.id));
+  const billable = cs.filter((c) => ledger([c], inv.filter((i) => i.subcontract_id === c.id)).remaining > 0);
 
   return (
     <>
@@ -36,11 +40,42 @@ export default async function SubsPage({ searchParams }: { searchParams: Promise
         <h1>Subs</h1>
       </div>
       {error && <p className="error">{error}</p>}
+      {approved && <p className="success">Approved {approved} invoice{approved === "1" ? "" : "s"}. They are now in each job&apos;s costs.</p>}
 
       <h2>Invoices to approve or pay</h2>
+      <p className="small muted" style={{ marginTop: 0 }}>
+        Open each PDF, untick anything that&apos;s wrong, then approve the rest in one click.
+      </p>
       <section className="card">
-        <SubInvoiceTable invoices={waiting} back="/subs" showSub showJob />
+        <SubInvoiceTable invoices={waiting} back="/subs" docs={docs} showSub showJob bulk />
       </section>
+
+      {billable.length > 0 && (
+        <details className="card">
+          <summary>Drop in an invoice a sub emailed you</summary>
+          <form action={enterInvoice} className="stack" style={{ marginTop: "0.75rem" }}>
+            <input type="hidden" name="back" value="/subs" />
+            <div className="form-grid">
+              <label className="wide">
+                Sub, job and contract
+                <select name="subcontract_id" required defaultValue="">
+                  <option value="" disabled>Pick one…</option>
+                  {billable.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {subName.get(c.sub_id)} · {jobName.get(c.project_id)}: {c.title}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>Invoice #<input name="invoice_no" /></label>
+              <label>Date<input name="invoice_date" type="date" /></label>
+              <label>Amount<input name="amount" inputMode="decimal" required /></label>
+              <label className="wide">PDF or photo<input name="file" type="file" accept="application/pdf,image/jpeg,image/png" /></label>
+            </div>
+            <div><button className="btn primary">Add invoice</button></div>
+          </form>
+        </details>
+      )}
 
       <h2>All subs</h2>
       <section className="card table-wrap">

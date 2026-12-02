@@ -389,6 +389,19 @@ d("database rules", () => {
       expect(await as(subUserB, "select id from sub_invoices")).toHaveLength(0);
       expect(await as(subUserA, "select status, reject_reason from sub_invoices")).toEqual([{ status: "rejected", reject_reason: "Wrong job" }]);
     });
+
+    it("lets a sub attach a PDF only to their own invoice, and approval files it with the cost", async () => {
+      const [c] = await as<{ id: string }>(subUserA, "select id from subcontracts");
+      const [{ submit_sub_invoice: inv }] = await as<{ submit_sub_invoice: string }>(subUserA, "select submit_sub_invoice($1, 'INV-2', null, 5000, 'Trim-out')", [c.id]);
+      const doc = "insert into documents (project_id, sub_invoice_id, file_name, content_type, size_bytes, storage_path) values ($1, $2, 'inv.pdf', 'application/pdf', 10, $3)";
+      await expect(as(subUserB, doc, [jobId, inv, "b/x.pdf"])).rejects.toThrow(/row-level security/);
+      await as(subUserA, doc, [jobId, inv, "a/x.pdf"]);
+      expect(await as(subUserB, "select id from documents")).toHaveLength(0);
+      expect(await as(subUserA, "select file_name from documents")).toEqual([{ file_name: "inv.pdf" }]);
+      await as(crew, "select approve_sub_invoice($1)", [inv]);
+      const [d] = await admin<{ linked: boolean }>("select cost_entry_id is not null as linked from documents where sub_invoice_id = $1", [inv]);
+      expect(d.linked).toBe(true);
+    });
   });
 
   it("anonymous visitors get nothing", async () => {

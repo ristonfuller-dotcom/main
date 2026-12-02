@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { date, money } from "@/lib/format";
 import { BID_STATUS_LABEL, ledger, type SubInvoice, type Subcontract } from "@/lib/subs";
 import { SubInvoiceTable } from "@/components/SubInvoiceTable";
+import { docsForInvoices } from "@/lib/files";
 import { deleteSub, enterInvoice, saveSub } from "../actions";
 
 export const metadata = { title: "Sub" };
@@ -23,6 +24,7 @@ export default async function SubPage({ params, searchParams }: { params: Promis
   ]);
   const cs = (contracts ?? []) as Subcontract[];
   const inv = (invoices ?? []) as SubInvoice[];
+  const docs = await docsForInvoices(supabase, inv.map((i) => i.id));
   const jobName = new Map((projects ?? []).map((p) => [p.id as string, p.name as string]));
   const scope = new Map((scopes ?? []).map((s) => [s.id as string, s as { id: string; title: string; project_id: string }]));
   const contractTitle = new Map(cs.map((c) => [c.id, c.title]));
@@ -87,7 +89,7 @@ export default async function SubPage({ params, searchParams }: { params: Promis
 
       <h2>Invoices</h2>
       <section className="card stack">
-        <SubInvoiceTable invoices={inv.map((i) => ({ ...i, jobName: jobName.get(i.project_id), contractTitle: contractTitle.get(i.subcontract_id) }))} back={back} showJob />
+        <SubInvoiceTable invoices={inv.map((i) => ({ ...i, jobName: jobName.get(i.project_id), contractTitle: contractTitle.get(i.subcontract_id) }))} back={back} docs={docs} showJob bulk />
         {cs.length > 0 && (
           <form action={enterInvoice} className="row">
             <input type="hidden" name="back" value={back} />
@@ -100,7 +102,8 @@ export default async function SubPage({ params, searchParams }: { params: Promis
             <input name="invoice_date" type="date" aria-label="Invoice date" />
             <input name="amount" inputMode="decimal" placeholder="Amount" required style={{ width: 110 }} />
             <input name="description" placeholder="What it covers" />
-            <button className="btn">Enter a paper invoice</button>
+            <input name="file" type="file" accept="application/pdf,image/jpeg,image/png" aria-label="Invoice PDF" />
+            <button className="btn">Add invoice</button>
           </form>
         )}
       </section>

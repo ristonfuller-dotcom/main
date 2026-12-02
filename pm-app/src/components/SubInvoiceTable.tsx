@@ -1,22 +1,10 @@
 import { approveInvoice, approveInvoices, markInvoicePaid, payInvoices, rejectInvoice } from "@/app/(staff)/subs/actions";
 import { date, money } from "@/lib/format";
 import type { DocLink } from "@/lib/files";
+import { DocLinks } from "./DocLinks";
 import { INVOICE_BADGE, INVOICE_STATUS_LABEL, type SubInvoice } from "@/lib/subs";
 
 type Row = SubInvoice & { subName?: string; jobName?: string; contractTitle?: string };
-
-export function DocLinks({ docs }: { docs?: DocLink[] }) {
-  if (!docs?.length) return null;
-  return (
-    <div className="small">
-      {docs.map((d) => (
-        <a key={d.id} href={`/files/${d.id}`} target="_blank" rel="noopener noreferrer" style={{ marginRight: 8 }}>
-          📄 {d.file_name}
-        </a>
-      ))}
-    </div>
-  );
-}
 
 /**
  * Sub invoices for staff: open the PDF, approve or reject one at a time, or
