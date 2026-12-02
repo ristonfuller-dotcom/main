@@ -2,6 +2,8 @@ import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { date, todayLocal } from "@/lib/format";
 import { Gantt } from "@/components/Gantt";
+import { MiniCalendar } from "@/components/MiniCalendar";
+import { taskMarks } from "@/lib/calendar-marks";
 import { jobProgress } from "@/lib/schedule";
 import { ProjectHeader } from "@/components/ProjectHeader";
 import { delayTask, deleteTask, saveTask, setTaskStatus, shiftTasks } from "../../field-actions";
@@ -51,6 +53,7 @@ export default async function SchedulePage({ params, searchParams }: { params: P
         </p>
       )}
       {late.length > 0 && <p className="error">{late.length} task{late.length > 1 ? "s are" : " is"} past the end date: {late.map((t) => t.name).join(", ")}.</p>}
+      <div className="sched-wrap">
       <section className="card">
         {tasks.length === 0 ? <p className="muted">No tasks yet. Add the first one below.</p> : (
           <Gantt tasks={tasks.map((t) => ({ ...t, who: t.sub_id ? subName.get(t.sub_id) : null }))} />
@@ -113,6 +116,8 @@ export default async function SchedulePage({ params, searchParams }: { params: P
           </div>
         )}
       </section>
+      <aside className="card sched-cal"><MiniCalendar today={today} marks={taskMarks(tasks)} /></aside>
+      </div>
 
       <div className="grid-2">
         <form action={saveTask} className="card stack">

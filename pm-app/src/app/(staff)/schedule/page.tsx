@@ -2,6 +2,8 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { date, todayLocal } from "@/lib/format";
 import { Gantt } from "@/components/Gantt";
+import { MiniCalendar } from "@/components/MiniCalendar";
+import { taskMarks } from "@/lib/calendar-marks";
 import { jobProgress } from "@/lib/schedule";
 
 export const metadata = { title: "Schedule" };
@@ -37,6 +39,7 @@ export default async function AllSchedulesPage() {
         </div>
       </div>
 
+      <div className="sched-wrap">
       <section className="card">
         <h2 style={{ marginTop: 0 }}>Next two weeks</h2>
         {late.length === 0 && soon.length === 0 ? (
@@ -61,6 +64,8 @@ export default async function AllSchedulesPage() {
           </div>
         )}
       </section>
+      <aside className="card sched-cal"><MiniCalendar today={today} marks={taskMarks(tasks.filter((t) => jobName.has(t.project_id)), (t) => `${jobName.get((t as Task).project_id)}: ${t.name}`)} /></aside>
+      </div>
 
       {jobs.map((j) => {
         const list = byJob.get(j.id) ?? [];
