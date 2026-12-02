@@ -1,3 +1,4 @@
+import { runDailyChecksSoon } from "@/lib/sub-emails";
 import { SideNav } from "@/components/SideNav";
 import { requireStaff } from "@/lib/auth";
 import { ROLE_LABEL } from "@/lib/format";
@@ -6,6 +7,7 @@ import { clientFeaturesOn } from "@/lib/settings";
 
 export default async function StaffLayout({ children }: { children: React.ReactNode }) {
   const profile = await requireStaff();
+  runDailyChecksSoon(); // bid-due and paperwork reminders, at most once an hour
   const supabase = await createClient();
   const [clients, { count }] = await Promise.all([
     clientFeaturesOn(),

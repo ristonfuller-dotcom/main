@@ -49,3 +49,20 @@ export async function setRole(fd: FormData) {
   revalidatePath("/settings");
   redirect(error ? `/settings?error=${encodeURIComponent(error.message)}` : "/settings?saved=1");
 }
+
+/** Subs: automatic emails, signed contracts, and the pay checklist. */
+export async function saveSubRules(fd: FormData) {
+  await requireOwner();
+  const supabase = await createClient();
+  const { error } = await supabase
+    .from("company_settings")
+    .update({
+      email_subs: fd.get("email_subs") === "on",
+      require_signed_contract: fd.get("require_signed_contract") === "on",
+      require_pay_waivers: fd.get("require_pay_waivers") === "on",
+      subcontract_terms: text(fd, "subcontract_terms") ?? "",
+    })
+    .eq("id", true);
+  revalidatePath("/settings");
+  redirect(error ? `/settings?error=${encodeURIComponent(error.message)}` : "/settings?saved=1#subs");
+}

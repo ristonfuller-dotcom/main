@@ -3,7 +3,11 @@ import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { date, money } from "@/lib/format";
 import { INVOICE_BADGE, INVOICE_STATUS_LABEL, ledger, type SubInvoice, type Subcontract } from "@/lib/subs";
-import { sendInvoice } from "../../actions";
+import { sendInvoice, sendWaiver, signContract } from "../../actions";
+import { loadContract } from "@/lib/contract";
+import { ContractDoc } from "@/components/ContractDoc";
+import { needsSignature } from "@/lib/subs";
+import { WaiversNeeded } from "@/components/WaiversNeeded";
 import { requireSub } from "@/lib/auth";
 import { paperworkStatus } from "@/lib/sub-paperwork";
 import { PaperworkRule } from "@/components/PaperworkBanner";
@@ -17,10 +21,10 @@ export default async function SubContractPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ error?: string; sent?: string }>;
+  searchParams: Promise<{ error?: string; sent?: string; signed?: string; waiver?: string }>;
 }) {
   const { id } = await params;
-  const { error, sent } = await searchParams;
+  const { error, sent, signed, waiver } = await searchParams;
   const supabase = await createClient();
   const { data: c } = await supabase.from("subcontracts").select("*").eq("id", id).maybeSingle();
   if (!c) notFound();
@@ -35,6 +39,8 @@ export default async function SubContractPage({
   const l = ledger([contract], inv);
   const me = await requireSub();
   const paper = await paperworkStatus(supabase, me.sub_id);
+  const view = await loadContract(supabase, id);
+  const unsigned = needsSignature(contract);
   let running = 0;
 
   return (
@@ -45,6 +51,15 @@ export default async function SubContractPage({
       {error && <p className="error">{error}</p>}
       <PaperworkRule />
       {sent && <p className="success">Invoice sent. You&apos;ll see it change to Approved, then Paid.</p>}
+      {signed && <p className="success">Thanks, your contract is signed. You can send invoices now.</p>}
+      {waiver && <p className="success">Thanks, your lien waiver is in.</p>}
+      {unsigned && (
+        <div className="banner-bad">
+          <div className="banner-title">Please sign your contract</div>
+          <div>Read it below and sign at the bottom. You can send invoices once it&apos;s signed.</div>
+        </div>
+      )}
+      <WaiversNeeded invoices={inv} back={`/sub/contracts/${id}`} action={sendWaiver} titles={new Map([[contract.id, contract.title]])} />
 
       <div className="stats" style={{ marginBottom: "1rem" }}>
         <div className="stat"><div className="label">Contract</div><div className="value">{money(l.contract)}</div></div>
@@ -86,14 +101,25 @@ export default async function SubContractPage({
         )}
       </section>
 
-      {l.remaining > 0 && paper.blocked && (
+      {view && <ContractDoc c={view} />}
+      {unsigned && (
+        <form action={signContract} className="card stack" id="sign">
+          <h2 style={{ margin: 0 }}>Sign this contract</h2>
+          <input type="hidden" name="contract_id" value={id} />
+          <label className="check"><input type="checkbox" name="agree" /> I read this contract and agree to it for my company.</label>
+          <label>Type your full name to sign<input name="signed_name" required autoComplete="name" /></label>
+          <div><button className="btn primary">Sign contract</button></div>
+        </form>
+      )}
+
+      {l.remaining > 0 && !unsigned && paper.blocked && (
         <div className="banner-bad">
           <div className="banner-title">Send an invoice: locked</div>
           <div>Your paperwork isn&apos;t complete yet ({paper.missing.join("; ")}). Update it and this form opens right away.</div>
           <a className="btn primary" href="/sub#paperwork">Update my paperwork</a>
         </div>
       )}
-      {l.remaining > 0 && !paper.blocked && (
+      {l.remaining > 0 && !unsigned && !paper.blocked && (
         <form action={sendInvoice} className="card stack">
           <h2 style={{ margin: 0 }}>Send an invoice</h2>
           <input type="hidden" name="subcontract_id" value={id} />

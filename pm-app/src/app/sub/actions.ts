@@ -6,7 +6,7 @@ import { requireSub } from "@/lib/auth";
 import { text } from "@/lib/form";
 import { createClient } from "@/lib/supabase/server";
 import { submitInvoiceFromForm } from "@/lib/sub-invoice";
-import { attachToBid, attachToSub, pickedFile } from "@/lib/files";
+import { attachToBid, attachToSub, attachToSubInvoice, pickedFile } from "@/lib/files";
 
 const go = (path: string, q: string): never => {
   revalidatePath(path);
@@ -26,6 +26,19 @@ export async function sendBid(fd: FormData) {
     go(path, `error=${encodeURIComponent((e as Error).message)}`);
   }
   const supabase = await createClient();
+  // The scope checklist: every item answered in, out, or with its own price.
+  const { data: items } = await supabase.from("scope_items").select("id, label").eq("scope_id", scopeId).order("sort");
+  const answers: { item_id: string; answer: string; amount: number | null; note: string | null }[] = [];
+  for (const it of items ?? []) {
+    const answer = String(fd.get(`ans_${it.id}`) ?? "");
+    const raw = String(fd.get(`amt_${it.id}`) ?? "").replace(/[$,\s]/g, "");
+    if (!["in", "out", "price"].includes(answer)) go(path, `error=${encodeURIComponent(`Answer every checklist item. Missing: ${it.label}.`)}`);
+    const amt = raw ? Number(raw) : null;
+    if (answer === "price" && (amt == null || !Number.isFinite(amt) || amt < 0)) {
+      go(path, `error=${encodeURIComponent(`Enter your price for "${it.label}", or mark it in or not included.`)}`);
+    }
+    answers.push({ item_id: it.id as string, answer, amount: answer === "price" ? amt : null, note: text(fd, `note_${it.id}`) });
+  }
   const { data: bidId, error } = await supabase.rpc("submit_bid", {
     p_scope_id: scopeId,
     p_amount: amount,
@@ -33,6 +46,10 @@ export async function sendBid(fd: FormData) {
     p_exclusions: text(fd, "exclusions"),
   });
   if (error) go(path, `error=${encodeURIComponent(error.message)}`);
+  if (answers.length) {
+    const { error: aErr } = await supabase.rpc("submit_bid_answers", { p_bid_id: bidId, p_answers: answers });
+    if (aErr) go(path, `error=${encodeURIComponent(`Your price was saved, but not your checklist: ${aErr.message}`)}`);
+  }
   if (file && bidId) {
     const { data: scope } = await supabase.from("scopes").select("project_id").eq("id", scopeId).maybeSingle();
     try {
@@ -83,4 +100,49 @@ export async function sendPaperwork(fd: FormData) {
   }
   revalidatePath("/sub");
   redirect(msg ? `/sub?error=${encodeURIComponent(msg)}` : "/sub?paperwork=1");
+}
+
+/** "I'll bid" or "Not this time". */
+export async function bidIntent(fd: FormData) {
+  await requireSub();
+  const scopeId = text(fd, "scope_id")!;
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("sub_bid_intent", { p_scope_id: scopeId, p_response: text(fd, "response"), p_note: text(fd, "note") });
+  go(`/sub/scopes/${scopeId}`, error ? `error=${encodeURIComponent(error.message)}` : `intent=${text(fd, "response")}`);
+}
+
+/** Sign my contract by typing my name. */
+export async function signContract(fd: FormData) {
+  await requireSub();
+  const id = text(fd, "contract_id")!;
+  const path = `/sub/contracts/${id}`;
+  if (fd.get("agree") !== "on") go(path, `error=${encodeURIComponent("Tick the box to agree, then sign.")}`);
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("sign_subcontract", { p_id: id, p_name: text(fd, "signed_name") ?? "" });
+  go(path, error ? `error=${encodeURIComponent(error.message)}` : "signed=1");
+}
+
+/** Upload a lien waiver for one of my invoices. */
+export async function sendWaiver(fd: FormData) {
+  await requireSub();
+  const back = text(fd, "back")?.startsWith("/sub") ? text(fd, "back")! : "/sub";
+  const invoiceId = text(fd, "invoice_id")!;
+  const kind = text(fd, "kind") === "unconditional" ? "unconditional" : "conditional";
+  let file: File | null = null;
+  try {
+    file = pickedFile(fd, "waiver_file");
+  } catch (e) {
+    go(back, `error=${encodeURIComponent((e as Error).message)}`);
+  }
+  if (!file) go(back, `error=${encodeURIComponent("Pick the signed waiver (PDF or photo).")}`);
+  const supabase = await createClient();
+  const { data: inv } = await supabase.from("sub_invoices").select("id, project_id").eq("id", invoiceId).maybeSingle();
+  if (!inv) go(back, `error=${encodeURIComponent("Invoice not found.")}`);
+  try {
+    await attachToSubInvoice(supabase, file!, inv as { id: string; project_id: string }, "waiver");
+  } catch (e) {
+    go(back, `error=${encodeURIComponent((e as Error).message)}`);
+  }
+  const { error } = await supabase.rpc("sub_set_waiver", { p_invoice_id: invoiceId, p_kind: kind });
+  go(back, error ? `error=${encodeURIComponent(error.message)}` : "waiver=1");
 }

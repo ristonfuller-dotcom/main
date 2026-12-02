@@ -3,6 +3,8 @@ import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { date, money, todayLocal } from "@/lib/format";
 import { BID_STATUS_LABEL, ledger, type SubInvoice, type Subcontract } from "@/lib/subs";
+import { needsSignature } from "@/lib/subs";
+import { payBlockers } from "@/lib/pay-check";
 import { SubInvoiceTable } from "@/components/SubInvoiceTable";
 import { docsForInvoices } from "@/lib/files";
 import { deleteSub, enterInvoice, makeSubLink, releaseRetainage, savePaperwork, saveSub, setRetainage } from "../actions";
@@ -37,6 +39,7 @@ export default async function SubPage({ params, searchParams }: { params: Promis
   const cs = (contracts ?? []) as Subcontract[];
   const inv = (invoices ?? []) as SubInvoice[];
   const docs = await docsForInvoices(supabase, inv.map((i) => i.id));
+  const blockers = await payBlockers(supabase, inv.filter((i) => i.status === "approved").map((i) => i.id));
   const jobName = new Map((projects ?? []).map((p) => [p.id as string, p.name as string]));
   const scope = new Map((scopes ?? []).map((s) => [s.id as string, s as { id: string; title: string; project_id: string }]));
   const contractTitle = new Map(cs.map((c) => [c.id, c.title]));
@@ -133,7 +136,16 @@ export default async function SubPage({ params, searchParams }: { params: Promis
                 return (
                   <tr key={c.id}>
                     <td><Link href={`/projects/${c.project_id}/scopes`}>{jobName.get(c.project_id)}</Link></td>
-                    <td>{c.title}</td>
+                    <td>
+                      <Link href={`/projects/${c.project_id}/contracts/${c.id}`}>{c.title}</Link>
+                      <div>
+                        {c.signed_at ? (
+                          <span className="small muted">Signed {date(c.signed_at)}</span>
+                        ) : needsSignature(c) ? (
+                          <span className="badge punch_list">Not signed yet</span>
+                        ) : null}
+                      </div>
+                    </td>
                     <td className="right">{money(l.contract)}</td>
                     <td className="right">{money(l.billed)}</td>
                     <td className="right">{money(l.paid)}</td>
@@ -164,7 +176,7 @@ export default async function SubPage({ params, searchParams }: { params: Promis
 
       <h2>Invoices</h2>
       <section className="card stack">
-        <SubInvoiceTable invoices={inv.map((i) => ({ ...i, jobName: jobName.get(i.project_id), contractTitle: contractTitle.get(i.subcontract_id) }))} back={back} docs={docs} showJob bulk />
+        <SubInvoiceTable invoices={inv.map((i) => ({ ...i, jobName: jobName.get(i.project_id), contractTitle: contractTitle.get(i.subcontract_id) }))} back={back} docs={docs} showJob bulk blockers={blockers} />
         {cs.length > 0 && (
           <details>
             <summary>Add an invoice they emailed or mailed you</summary>

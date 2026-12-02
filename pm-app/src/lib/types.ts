@@ -162,6 +162,10 @@ export type CompanySettings = {
   payment_instructions?: string | null;
   require_waiver?: boolean;
   require_paperwork?: boolean;
+  email_subs?: boolean;
+  require_signed_contract?: boolean;
+  require_pay_waivers?: boolean;
+  subcontract_terms?: string;
   retainage_enabled?: boolean;
   client_features?: boolean;
 };

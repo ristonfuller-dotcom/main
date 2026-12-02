@@ -1,0 +1,222 @@
+// What the app tells subs, and when. Each function looks up what it needs
+// with trusted access and hands the email to notify.ts, which logs it and
+// sends it once the app is online.
+import "server-only";
+import { emailSub } from "./notify";
+
+type Row = Record<string, unknown>;
+
+async function q<T = Row>(sql: string, params: unknown[] = []): Promise<T[]> {
+  if (process.env.PM_LOCAL !== "1") return [];
+  const { asAdmin } = await import("./local/db");
+  return asAdmin(async (db) => (await db.query(sql, params)).rows as T[]);
+}
+
+const money = (n: unknown) => Number(n ?? 0).toLocaleString("en-US", { style: "currency", currency: "USD" });
+const day = (d: unknown) =>
+  d ? new Date(`${String(d).slice(0, 10)}T12:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }) : "";
+
+async function company(): Promise<string> {
+  const [c] = await q<{ name: string }>("select name from public.company_settings limit 1");
+  return c?.name && c.name !== "Your Company" ? c.name : "us";
+}
+
+type Invite = { scope_id: string; sub_id: string; project_id: string; title: string; bid_due: string | null; job: string; address: string | null; items: number; days: number | null };
+
+const inviteSql = `
+  select i.scope_id, i.sub_id, s.project_id, s.title, s.bid_due, p.name as job, p.address,
+         (select count(*)::int from public.scope_items x where x.scope_id = s.id) as items,
+         (s.bid_due - current_date) as days
+    from public.scope_invites i
+    join public.scopes s on s.id = i.scope_id
+    join public.projects p on p.id = s.project_id
+   where s.status = 'bidding'`;
+
+function inviteBody(i: Invite, from: string, lead: string) {
+  return [
+    lead,
+    "",
+    `Job: ${i.job}${i.address ? `, ${i.address}` : ""}`,
+    `Package: ${i.title}`,
+    i.bid_due ? `Bids due: ${day(i.bid_due)}` : null,
+    "",
+    `The plans and what's included are in your portal. ${i.items ? `There's a short checklist to fill in with your price, so every bid covers the same scope. ` : ""}Please press "I'll bid" or "Not this time" so ${from === "us" ? "we know" : `${from} knows`} either way.`,
+  ]
+    .filter((l) => l !== null)
+    .join("\n");
+}
+
+/**
+ * Invite emails for packages that are out for bids. Each sub gets one per
+ * package unless `resend` is set (the Resend button).
+ */
+export async function emailInvites(scopeIds: string[], opts: { subIds?: string[]; resend?: boolean; origin?: string } = {}) {
+  if (!scopeIds.length) return { sent: 0, logged: 0 };
+  const rows = await q<Invite>(`${inviteSql} and i.scope_id = any($1::uuid[]) ${opts.subIds ? "and i.sub_id = any($2::uuid[])" : ""}`,
+    opts.subIds ? [scopeIds, opts.subIds] : [scopeIds]);
+  const from = await company();
+  let sent = 0;
+  for (const i of rows) {
+    const r = await emailSub(
+      {
+        kind: opts.resend ? "invite_again" : "invite",
+        subId: i.sub_id,
+        projectId: i.project_id,
+        subject: `${opts.resend ? "Reminder: " : ""}Bid request: ${i.title} at ${i.job}${i.bid_due ? `, due ${day(i.bid_due)}` : ""}`,
+        body: inviteBody(i, from, `${from === "us" ? "We'd" : `${from} would`} like your bid on this work.`),
+        linkPath: `/sub/scopes/${i.scope_id}`,
+        dedupeKey: opts.resend ? `invite_again:${i.scope_id}:${i.sub_id}:${Date.now()}` : `invite:${i.scope_id}:${i.sub_id}`,
+      },
+      opts.origin,
+    );
+    if (r.status === "sent") sent++;
+  }
+  return { sent, logged: rows.length };
+}
+
+/** After an award: the winner signs their contract; the others hear it went another way. */
+export async function emailAwardResults(contractId: string, origin?: string) {
+  const [c] = await q<{ id: string; sub_id: string; project_id: string; scope_id: string | null; title: string; amount: number; job: string; sign_required: boolean }>(
+    `select c.id, c.sub_id, c.project_id, c.scope_id, c.title, c.amount, p.name as job, c.sign_required
+       from public.subcontracts c join public.projects p on p.id = c.project_id where c.id = $1`,
+    [contractId],
+  );
+  if (!c) return;
+  const from = await company();
+  await emailSub(
+    {
+      kind: "awarded",
+      subId: c.sub_id,
+      projectId: c.project_id,
+      subject: `You got it: ${c.title} at ${c.job}`,
+      body: [
+        `Your bid of ${money(c.amount)} for ${c.title} at ${c.job} was accepted.`,
+        "",
+        c.sign_required
+          ? "Please open your contract, read it, and sign it at the bottom. You can send invoices once it's signed."
+          : "Your contract is in your portal.",
+      ].join("\n"),
+      linkPath: `/sub/contracts/${c.id}`,
+      dedupeKey: `awarded:${c.id}`,
+    },
+    origin,
+  );
+  if (!c.scope_id) return;
+  const others = await q<{ sub_id: string }>(
+    "select sub_id from public.sub_bids where scope_id = $1 and sub_id <> $2 and status = 'not_selected'",
+    [c.scope_id, c.sub_id],
+  );
+  for (const o of others) {
+    await emailSub(
+      {
+        kind: "not_selected",
+        subId: o.sub_id,
+        projectId: c.project_id,
+        subject: `${c.title} at ${c.job}: went with another bid`,
+        body: `Thanks for bidding ${c.title} at ${c.job}. ${from === "us" ? "We" : from} went with another bid this time. We'll send the next one your way.`,
+        dedupeKey: `not_selected:${c.scope_id}:${o.sub_id}`,
+      },
+      origin,
+    );
+  }
+}
+
+type Inv = { id: string; sub_id: string; project_id: string; invoice_no: string | null; amount: number; status: string; paid_date: string | null; paid_ref: string | null; reject_reason: string | null; title: string; job: string; waiver_status: string };
+
+async function invoice(id: string) {
+  const [i] = await q<Inv>(
+    `select i.id, i.sub_id, i.project_id, i.invoice_no, i.amount, i.status, i.paid_date, i.paid_ref, i.reject_reason, i.waiver_status,
+            c.title, p.name as job
+       from public.sub_invoices i join public.subcontracts c on c.id = i.subcontract_id join public.projects p on p.id = i.project_id
+      where i.id = $1`,
+    [id],
+  );
+  return i;
+}
+
+/** Invoice approved, paid or sent back. */
+export async function emailInvoiceStatus(invoiceId: string, origin?: string) {
+  const i = await invoice(invoiceId);
+  if (!i) return;
+  const label = `invoice ${i.invoice_no ? `#${i.invoice_no} ` : ""}(${money(i.amount)}) for ${i.title} at ${i.job}`;
+  const msg =
+    i.status === "approved"
+      ? { subject: `Approved: ${label}`, body: `Your ${label} was approved and is lined up for payment.${i.waiver_status === "none" ? "\n\nWe still need a lien waiver for this invoice before it can be paid. You can upload it in your portal." : ""}` }
+      : i.status === "paid"
+        ? {
+            subject: `Paid: ${label}`,
+            body: `Your ${label} was paid${i.paid_date ? ` on ${day(i.paid_date)}` : ""}${i.paid_ref ? ` (${i.paid_ref})` : ""}.\n\nPlease upload an unconditional lien waiver for this payment in your portal. Your next payment waits until it's in.`,
+          }
+        : i.status === "rejected"
+          ? { subject: `Sent back: ${label}`, body: `Your ${label} was sent back${i.reject_reason ? ` with this note: ${i.reject_reason}` : ""}.\n\nPlease fix it and send it again from your portal.` }
+          : null;
+  if (!msg) return;
+  await emailSub(
+    { kind: `invoice_${i.status}`, subId: i.sub_id, projectId: i.project_id, ...msg, linkPath: "/sub", dedupeKey: `invoice_${i.status}:${i.id}` },
+    origin,
+  );
+}
+
+/**
+ * The daily round: bid-due reminders (3 days and 1 day out) for subs who
+ * haven't bid or declined, and paperwork that expires in 30 days or has
+ * expired. Safe to run as often as you like: each reminder goes once.
+ */
+export async function runDailyChecks(origin?: string) {
+  const from = await company();
+  const due = await q<Invite>(
+    `${inviteSql}
+       and s.bid_due is not null and (s.bid_due - current_date) in (1, 3)
+       and coalesce(i.response, '') <> 'wont_bid'
+       and not exists (select 1 from public.sub_bids b where b.scope_id = i.scope_id and b.sub_id = i.sub_id)`,
+  );
+  for (const i of due) {
+    await emailSub(
+      {
+        kind: "bid_due",
+        subId: i.sub_id,
+        projectId: i.project_id,
+        subject: `Bid due ${Number(i.days) === 1 ? "tomorrow" : `in ${i.days} days`}: ${i.title} at ${i.job}`,
+        body: inviteBody(i, from, `Just a reminder: bids for ${i.title} are due ${day(i.bid_due)}. We don't have yours yet.`),
+        linkPath: `/sub/scopes/${i.scope_id}`,
+        dedupeKey: `bid_due:${i.scope_id}:${i.sub_id}:${i.days}`,
+      },
+      origin,
+    );
+  }
+
+  // Paperwork, only for subs with work: an open bid or a contract.
+  const papers = await q<{ id: string; what: string; ends: string; expired: boolean }>(
+    `select s.id, x.what, x.ends, x.ends < current_date as expired
+       from public.subs s
+       cross join lateral (values ('liability insurance', s.insurance_expires),
+                                  ('workers comp', case when s.workers_comp_exempt then null else s.workers_comp_expires end)) as x(what, ends)
+      where x.ends is not null and x.ends <= current_date + 30 and x.ends >= current_date - 1
+        and (exists (select 1 from public.subcontracts c where c.sub_id = s.id)
+             or exists (select 1 from public.scope_invites i join public.scopes sc on sc.id = i.scope_id where i.sub_id = s.id and sc.status = 'bidding'))`,
+  );
+  for (const p of papers) {
+    await emailSub(
+      {
+        kind: p.expired ? "paperwork_expired" : "paperwork_expiring",
+        subId: p.id,
+        subject: p.expired ? `Your ${p.what} on file has expired` : `Your ${p.what} expires ${day(p.ends)}`,
+        body: p.expired
+          ? `The ${p.what} we have on file ended ${day(p.ends)}. Invoices can't be paid until we have the new one. Please upload your new certificate in your portal.`
+          : `The ${p.what} we have on file ends ${day(p.ends)}. When it renews, please upload the new certificate in your portal so your payments don't stop.`,
+        linkPath: "/sub#paperwork",
+        dedupeKey: `${p.expired ? "paper_expired" : "paper_30"}:${p.id}:${p.what}:${String(p.ends).slice(0, 10)}`,
+      },
+      origin,
+    );
+  }
+  return { reminders: due.length, paperwork: papers.length };
+}
+
+let lastRun = 0;
+/** Run the daily round at most once an hour, in the background. */
+export function runDailyChecksSoon() {
+  if (process.env.PM_LOCAL !== "1" || Date.now() - lastRun < 60 * 60 * 1000) return;
+  lastRun = Date.now();
+  runDailyChecks().catch((e) => console.error("[mail] daily checks failed:", e));
+}

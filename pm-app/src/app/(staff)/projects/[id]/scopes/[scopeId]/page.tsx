@@ -6,6 +6,9 @@ import { BID_STATUS_LABEL, SCOPE_BADGE, SCOPE_STATUS_LABEL } from "@/lib/subs";
 import { tradeMatches } from "@/lib/trades";
 import { awardBid, deleteScope, saveInvites, saveScope, setScopeStatus } from "../../../../subs/actions";
 import { deleteBidDoc, enterBidWithFile, inviteTrade, uploadBidDocs } from "../../../bid-actions";
+import { BidLeveling, ChecklistEditor, InviteTracker, type InviteRow } from "@/components/BidFollowUp";
+import { ContractStatus } from "@/components/ContractDoc";
+import type { ChecklistAnswer, ChecklistItem } from "@/lib/trades";
 
 export const metadata = { title: "Bid package" };
 
@@ -30,16 +33,31 @@ export default async function ScopePage({
   const [{ data: lines }, { data: subs }, { data: invites }, { data: bidRows }, { data: pkgDocs }, { data: jobDocs }] = await Promise.all([
     supabase.from("budget_lines").select("id, name, category, budgeted_cost").eq("project_id", id).order("sort"),
     supabase.from("subs").select("id, name, trade, email").order("name"),
-    supabase.from("scope_invites").select("sub_id").eq("scope_id", scopeId),
+    supabase.from("scope_invites").select("sub_id, sent_at, viewed_at, response, responded_at, response_note").eq("scope_id", scopeId),
     supabase.from("sub_bids").select("id, sub_id, amount, notes, exclusions, status, submitted_at").eq("scope_id", scopeId).order("amount"),
     supabase.from("documents").select("id, file_name, sub_bid_id").eq("scope_id", scopeId).eq("doc_kind", "bid_doc").order("created_at"),
     supabase.from("documents").select("id, file_name, sub_bid_id").eq("project_id", id).eq("doc_kind", "bid_doc").is("scope_id", null).order("created_at"),
   ]);
   const bids = (bidRows ?? []) as Bid[];
-  const { data: bidDocs } = bids.length
-    ? await supabase.from("documents").select("id, file_name, sub_bid_id").in("sub_bid_id", bids.map((b) => b.id))
-    : { data: [] as Doc[] };
+  const [{ data: bidDocs }, { data: itemRows }, { data: answerRows }, { data: mailRows }, { data: contractRows }] = await Promise.all([
+    bids.length
+      ? supabase.from("documents").select("id, file_name, sub_bid_id").in("sub_bid_id", bids.map((b) => b.id))
+      : Promise.resolve({ data: [] as Doc[] }),
+    supabase.from("scope_items").select("id, label, is_alternate").eq("scope_id", scopeId).order("sort"),
+    bids.length
+      ? supabase.from("bid_item_answers").select("bid_id, item_id, answer, amount, note").in("bid_id", bids.map((b) => b.id))
+      : Promise.resolve({ data: [] as ChecklistAnswer[] }),
+    supabase.from("email_log").select("sub_id, created_at, status, dedupe_key").eq("project_id", id).order("created_at"),
+    supabase.from("subcontracts").select("id, sub_id, title, amount, sign_required, signed_at, signed_name, signed_how").eq("scope_id", scopeId),
+  ]);
+  const items = (itemRows ?? []) as ChecklistItem[];
+  const answers = (answerRows ?? []) as ChecklistAnswer[];
+  const lastMail = new Map<string, { at: string; status: string }>();
+  for (const m of mailRows ?? []) {
+    if (/^invite/.test(String(m.dedupe_key)) && String(m.dedupe_key).includes(scopeId) && m.sub_id) lastMail.set(m.sub_id as string, { at: m.created_at as string, status: m.status as string });
+  }
   const invited = new Set((invites ?? []).map((i) => i.sub_id as string));
+  const subInfo = new Map((subs ?? []).map((s) => [s.id as string, { name: s.name as string, email: (s.email as string | null) ?? null }]));
   const subName = new Map((subs ?? []).map((s) => [s.id as string, s.name as string]));
   const line = (lines ?? []).find((l) => l.id === scope.budget_line_id);
   const budget = line && Number(line.budgeted_cost) > 0 ? Number(line.budgeted_cost) : null;
@@ -150,6 +168,12 @@ export default async function ScopePage({
             <div><button className="btn primary">Save</button></div>
           </form>
         </details>
+        <details className="card" open>
+          <summary><strong>1b. Scope checklist</strong> <span className="small muted">({items.length} item{items.length === 1 ? "" : "s"})</span></summary>
+          <div style={{ marginTop: "0.75rem" }}>
+            <ChecklistEditor projectId={id} scopeId={scopeId} items={items} hasBids={bids.length > 0} open={open} />
+          </div>
+        </details>
         <div className="grid-2">
           <section className="card stack">
             <h2 style={{ margin: 0 }}>{draft ? "2. Scope of work and plans" : "Files subs see"}</h2>
@@ -259,7 +283,7 @@ export default async function ScopePage({
             </table>
           )}
           {noBid.length > 0 && open && (
-            <p className="small muted" style={{ marginBottom: 0 }}>No bid yet from: {noBid.map((sid) => subName.get(sid)).join(", ")}.</p>
+            <p className="small muted" style={{ marginBottom: 0 }}>No bid yet from: {noBid.map((sid) => subName.get(sid)).join(", ")}. See where each one stands below.</p>
           )}
           {open && (
             <p className="small muted" style={{ marginBottom: 0 }}>
@@ -287,6 +311,25 @@ export default async function ScopePage({
           )}
         </section>
 
+        {(contractRows ?? []).map((c) => (
+          <ContractStatus key={c.id as string} contract={c as never} subName={subName.get(c.sub_id as string) ?? ""} projectId={id} back={`/projects/${id}/scopes/${scopeId}`} />
+        ))}
+        <BidLeveling items={items} bids={bids.filter((b) => b.status !== "withdrawn")} answers={answers} subName={subName} />
+        <InviteTracker
+          projectId={id}
+          scopeId={scopeId}
+          invites={(invites ?? []) as InviteRow[]}
+          bidSubIds={new Set(bids.map((b) => b.sub_id))}
+          subs={subInfo}
+          emails={lastMail}
+          canResend={status === "bidding"}
+        />
+        <details className="card">
+          <summary>Scope checklist ({items.length} item{items.length === 1 ? "" : "s"})</summary>
+          <div style={{ marginTop: "0.75rem" }}>
+            <ChecklistEditor projectId={id} scopeId={scopeId} items={items} hasBids={bids.length > 0} open={open} />
+          </div>
+        </details>
         <div className="grid-2">
           <section className="card stack">
             <h2 style={{ margin: 0 }}>{draft ? "2. Scope of work and plans" : "Files subs see"}</h2>

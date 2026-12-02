@@ -2,16 +2,17 @@ import Link from "next/link";
 import { requireSub } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { date, money, todayLocal } from "@/lib/format";
-import { sendInvoice, sendPaperwork, setMyTodoDone } from "./actions";
+import { sendInvoice, sendPaperwork, sendWaiver, setMyTodoDone } from "./actions";
+import { WaiversNeeded } from "@/components/WaiversNeeded";
 import { PaperworkRule } from "@/components/PaperworkBanner";
 import { docsForInvoices } from "@/lib/files";
 import { DocLinks } from "@/components/DocLinks";
-import { BID_STATUS_LABEL, INVOICE_BADGE, INVOICE_STATUS_LABEL, ledger, type SubInvoice, type Subcontract } from "@/lib/subs";
+import { BID_STATUS_LABEL, INVOICE_BADGE, INVOICE_STATUS_LABEL, ledger, needsSignature, type SubInvoice, type Subcontract } from "@/lib/subs";
 
 export const metadata = { title: "My work" };
 
-export default async function SubHome({ searchParams }: { searchParams: Promise<{ error?: string; sent?: string; paperwork?: string }> }) {
-  const { error, sent, paperwork } = await searchParams;
+export default async function SubHome({ searchParams }: { searchParams: Promise<{ error?: string; sent?: string; paperwork?: string; waiver?: string }> }) {
+  const { error, sent, paperwork, waiver } = await searchParams;
   const me = await requireSub();
   const supabase = await createClient();
   // Row-level security limits every query here to this sub's own rows.
@@ -46,7 +47,8 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
   const inv = (invoices ?? []) as SubInvoice[];
   const total = ledger(cs, inv);
   const docs = await docsForInvoices(supabase, inv.slice(0, 10).map((i) => i.id));
-  const open = cs.filter((c) => ledger([c], inv.filter((i) => i.subcontract_id === c.id)).remaining > 0);
+  const toSign = cs.filter(needsSignature);
+  const open = cs.filter((c) => !needsSignature(c) && ledger([c], inv.filter((i) => i.subcontract_id === c.id)).remaining > 0);
   const openScopes = (scopes ?? []).filter((s) => s.status === "bidding" || myBid.has(s.id as string));
 
   const docsOf = (k: string) => ((myDocs ?? []) as { id: string; file_name: string; doc_kind: string }[]).filter((d) => d.doc_kind === k);
@@ -86,6 +88,21 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
       {error && <p className="error">{error}</p>}
       {sent && <p className="success">Invoice sent. You&apos;ll see it change to Approved, then Paid.</p>}
       {paperwork && <p className="success">Thanks, your paperwork is saved.</p>}
+      {waiver && <p className="success">Thanks, your lien waiver is in.</p>}
+      {toSign.length > 0 && (
+        <section className="banner-bad">
+          <div className="banner-title">Contract{toSign.length === 1 ? "" : "s"} to sign ({toSign.length})</div>
+          <div>You got the work. Read and sign before you send invoices.</div>
+          <div className="row" style={{ marginTop: 6 }}>
+            {toSign.map((c) => (
+              <Link key={c.id} className="btn primary" href={`/sub/contracts/${c.id}#sign`}>
+                {jobName.get(c.project_id)}: {c.title} ({money(c.amount)})
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
+      <WaiversNeeded invoices={inv} back="/sub" action={sendWaiver} titles={new Map(cs.map((c) => [c.id, `${jobName.get(c.project_id) ?? ""}: ${c.title}`]))} />
       {(missing.length > 0 || paperwork || expiringSoon) && paperworkCard}
       {open.length > 0 && blocked && (
         <div className="banner-bad">

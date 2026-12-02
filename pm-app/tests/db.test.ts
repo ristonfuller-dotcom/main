@@ -331,6 +331,10 @@ d("database rules", () => {
   });
 
   describe("subs", () => {
+    // These older checks predate signed contracts and the pay checklist; those have their own tests below.
+    beforeAll(async () => {
+      await admin("update company_settings set require_signed_contract = false, require_pay_waivers = false");
+    });
     let subA: string, subB: string, subUserA: string, subUserB: string, scopeId: string, lineId: string, jobId: string;
 
     it("links a sub login by email", async () => {
@@ -711,6 +715,115 @@ d("database rules", () => {
       expect(moves.map((m) => m.to_project_id)).toEqual([job.id, null]);
       expect(await as(clientUser, "select id from equipment")).toHaveLength(0);
       await expect(as(clientUser, "select move_equipment($1, null)", [[b.id]])).rejects.toThrow(/Not allowed/);
+    });
+  });
+
+  describe("sub follow-up", () => {
+    let job: string, sub: string, subUser: string, otherUser: string, pkg: string, bidId: string, contract: string;
+    beforeAll(async () => {
+      await admin("update company_settings set require_signed_contract = true, require_pay_waivers = true, require_waiver = false, require_paperwork = true");
+    });
+
+    it("tracks each invite: sent when the package goes out, opened, won't bid", async () => {
+      [{ id: job }] = await as<{ id: string }>(crew, "insert into projects (name) values ('Follow-up job') returning id");
+      [{ id: sub }] = await as<{ id: string }>(crew, "insert into subs (name, trade, email, insurance_expires, workers_comp_exempt, w9_received) values ('Mat-Su Framing', 'Framing', 'f@frame.com', current_date + 200, true, true) returning id");
+      const [other] = await as<{ id: string }>(crew, "insert into subs (name, trade, email) values ('Kenai Framing', 'Framing', 'k@frame.com') returning id");
+      subUser = await signUp("f@frame.com");
+      otherUser = await signUp("k@frame.com");
+      [{ id: pkg }] = await as<{ id: string }>(crew, "insert into scopes (project_id, title, trade) values ($1, 'Framing', 'Framing') returning id", [job]);
+      await as(crew, "insert into scope_invites (scope_id, sub_id) values ($1, $2), ($1, $3)", [pkg, sub, other.id]);
+      const before = await admin<{ sent_at: string | null }>("select sent_at from scope_invites where scope_id = $1", [pkg]);
+      expect(before.every((r) => r.sent_at === null)).toBe(true);
+      await as(crew, "update scopes set status = 'bidding' where id = $1", [pkg]);
+      const after = await admin<{ sent_at: string | null }>("select sent_at from scope_invites where scope_id = $1", [pkg]);
+      expect(after.every((r) => r.sent_at !== null)).toBe(true);
+      await as(subUser, "select sub_open_scope($1)", [pkg]);
+      await as(otherUser, "select sub_bid_intent($1, 'wont_bid', 'Booked until spring')", [pkg]);
+      const rows = await as<{ sub_id: string; viewed_at: string | null; response: string | null; response_note: string | null }>(
+        crew, "select sub_id, viewed_at, response, response_note from scope_invites where scope_id = $1", [pkg]);
+      const mine = rows.find((r) => r.sub_id === sub)!;
+      const theirs = rows.find((r) => r.sub_id === other.id)!;
+      expect(mine.viewed_at).not.toBeNull();
+      expect(mine.response).toBeNull();
+      expect(theirs).toMatchObject({ response: "wont_bid", response_note: "Booked until spring" });
+      expect(theirs.viewed_at).not.toBeNull();
+      // A sub sees only their own invite.
+      expect(await as(subUser, "select sub_id from scope_invites")).toHaveLength(1);
+    });
+
+    it("makes subs answer every checklist item and keeps answers private", async () => {
+      await as(crew, "insert into scope_items (scope_id, label, sort) values ($1, 'Permits', 1), ($1, 'Cleanup and haul-off', 2)", [pkg]);
+      await as(crew, "insert into scope_items (scope_id, label, is_alternate, sort) values ($1, 'Upgrade to 2x6 walls', true, 3)", [pkg]);
+      const items = await as<{ id: string; label: string }>(subUser, "select id, label from scope_items order by sort");
+      expect(items.map((i) => i.label)).toEqual(["Permits", "Cleanup and haul-off", "Upgrade to 2x6 walls"]);
+      [{ submit_bid: bidId }] = await as<{ submit_bid: string }>(subUser, "select submit_bid($1, 210000, null, null)", [pkg]);
+      const part = JSON.stringify([{ item_id: items[0].id, answer: "in" }]);
+      await expect(as(subUser, "select submit_bid_answers($1, $2::jsonb)", [bidId, part])).rejects.toThrow(/Answer every checklist item \(2 left\)/);
+      const noPrice = JSON.stringify([
+        { item_id: items[0].id, answer: "in" },
+        { item_id: items[1].id, answer: "price" },
+        { item_id: items[2].id, answer: "out" },
+      ]);
+      await expect(as(subUser, "select submit_bid_answers($1, $2::jsonb)", [bidId, noPrice])).rejects.toThrow(/Enter a price/);
+      const full = JSON.stringify([
+        { item_id: items[0].id, answer: "in" },
+        { item_id: items[1].id, answer: "price", amount: "2500" },
+        { item_id: items[2].id, answer: "price", amount: 18000 },
+      ]);
+      await as(subUser, "select submit_bid_answers($1, $2::jsonb)", [bidId, full]);
+      const ans = await as<{ answer: string; amount: string | null }>(crew, "select answer, amount from bid_item_answers where bid_id = $1 order by amount nulls first", [bidId]);
+      expect(ans).toEqual([{ answer: "in", amount: null }, { answer: "price", amount: "2500.00" }, { answer: "price", amount: "18000.00" }]);
+      expect(await as(otherUser, "select * from bid_item_answers")).toHaveLength(0);
+      expect(await as(otherUser, "select * from scope_items")).toHaveLength(3); // invited, so they see the checklist
+      await expect(as(otherUser, "select submit_bid_answers($1, $2::jsonb)", [bidId, full])).rejects.toThrow(/Bid not found/);
+    });
+
+    it("copies the terms into the contract and holds invoices until the sub signs", async () => {
+      await admin("update company_settings set subcontract_terms = 'Terms v1'");
+      [{ award_bid: contract }] = await as<{ award_bid: string }>(crew, "select award_bid($1)", [bidId]);
+      await admin("update company_settings set subcontract_terms = 'Terms v2'");
+      const [c] = await as<{ terms: string; signed_at: string | null; sign_required: boolean }>(subUser, "select terms, signed_at, sign_required from subcontracts where id = $1", [contract]);
+      expect(c).toEqual({ terms: "Terms v1", signed_at: null, sign_required: true });
+      const bill = "select submit_sub_invoice($1, $2, current_date, $3, 'Walls')";
+      await expect(as(subUser, bill, [contract, "F-1", 50000])).rejects.toThrow(/sign your contract/);
+      await expect(as(otherUser, "select sign_subcontract($1, 'Kenai Guy')", [contract])).rejects.toThrow(/isn't yours/);
+      await expect(as(subUser, "select sign_subcontract($1, '  ')", [contract])).rejects.toThrow(/Type your full name/);
+      await as(subUser, "select sign_subcontract($1, 'Pat Framer')", [contract]);
+      const [signed] = await admin<{ signed_name: string; signed_how: string }>("select signed_name, signed_how from subcontracts where id = $1", [contract]);
+      expect(signed).toEqual({ signed_name: "Pat Framer", signed_how: "portal" });
+      await as(subUser, bill, [contract, "F-1", 50000]);
+    });
+
+    it("won't mark a bill paid until the checklist is green, including the last payment's unconditional waiver", async () => {
+      const [i1] = await admin<{ id: string }>("select id from sub_invoices where subcontract_id = $1 and invoice_no = 'F-1'", [contract]);
+      const [{ sub_invoice_pay_blockers: b0 }] = await as<{ sub_invoice_pay_blockers: string[] }>(crew, "select sub_invoice_pay_blockers($1)", [i1.id]);
+      expect(b0).toEqual(["Approve it first", "Lien waiver for this invoice"]);
+      await as(crew, "select approve_sub_invoice($1)", [i1.id]);
+      const pay = "update sub_invoices set status = 'paid', paid_date = current_date where id = $1";
+      await expect(as(crew, pay, [i1.id])).rejects.toThrow(/Not ready to pay Mat-Su Framing invoice F-1: Lien waiver for this invoice/);
+      await as(subUser, "select sub_set_waiver($1, 'conditional')", [i1.id]);
+      await as(crew, pay, [i1.id]);
+
+      await as(subUser, "select submit_sub_invoice($1, 'F-2', current_date, 40000, 'Roof framing')", [contract]);
+      const [i2] = await admin<{ id: string }>("select id from sub_invoices where subcontract_id = $1 and invoice_no = 'F-2'", [contract]);
+      await as(crew, "select approve_sub_invoice($1)", [i2.id]);
+      await as(subUser, "select sub_set_waiver($1, 'conditional')", [i2.id]);
+      await expect(as(crew, pay, [i2.id])).rejects.toThrow(/Unconditional waiver for the last payment \(#F-1\)/);
+      await as(subUser, "select sub_set_waiver($1, 'unconditional')", [i1.id]);
+      // Expired insurance blocks payment too.
+      await admin("update subs set insurance_expires = current_date - 1 where id = $1", [sub]);
+      await expect(as(crew, pay, [i2.id])).rejects.toThrow(/Paperwork: Liability insurance \(expired/);
+      await admin("update subs set insurance_expires = current_date + 200 where id = $1", [sub]);
+      const [{ sub_invoice_pay_blockers: b2 }] = await as<{ sub_invoice_pay_blockers: string[] }>(crew, "select sub_invoice_pay_blockers($1)", [i2.id]);
+      expect(b2).toEqual([]);
+      await as(crew, pay, [i2.id]);
+      await expect(as(otherUser, "select sub_set_waiver($1, 'unconditional')", [i2.id])).rejects.toThrow(/Invoice not found/);
+    });
+
+    it("keeps the email log for staff only", async () => {
+      await admin("insert into email_log (kind, to_email, subject, body, status) values ('test', 'f@frame.com', 'Hi', 'Body', 'not_sent')");
+      expect(await as(crew, "select id from email_log")).toHaveLength(1);
+      expect(await as(subUser, "select id from email_log")).toHaveLength(0);
     });
   });
 

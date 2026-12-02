@@ -3,6 +3,7 @@ import { date, money, todayLocal } from "@/lib/format";
 import type { DocLink } from "@/lib/files";
 import { DocLinks } from "./DocLinks";
 import { INVOICE_BADGE, INVOICE_STATUS_LABEL, WAIVER_LABEL, type SubInvoice } from "@/lib/subs";
+import { PAY_STEPS } from "@/lib/pay-check";
 
 type Row = SubInvoice & { subName?: string; jobName?: string; contractTitle?: string };
 
@@ -18,6 +19,7 @@ export function SubInvoiceTable({
   showJob,
   bulk,
   formKey,
+  blockers,
 }: {
   invoices: Row[];
   back: string;
@@ -27,12 +29,15 @@ export function SubInvoiceTable({
   bulk?: boolean;
   /** Tells two tables on one page apart. */
   formKey?: string;
+  /** The pay checklist: what's still missing per approved invoice. */
+  blockers?: Map<string, string[]>;
 }) {
   if (!invoices.length) return <p className="muted">No invoices here.</p>;
   const formId = `bulk-${back.replace(/\W/g, "")}${formKey ?? ""}`;
   const today = todayLocal();
   const toApprove = invoices.filter((i) => i.status === "submitted");
   const toPay = invoices.filter((i) => i.status === "approved");
+  const blocked = (i: SubInvoice) => i.status === "approved" && (blockers?.get(i.id)?.length ?? 0) > 0;
   const hidden = (id: string) => (
     <>
       <input type="hidden" name="invoice_id" value={id} />
@@ -63,7 +68,7 @@ export function SubInvoiceTable({
                 {bulk && (
                   <td>
                     {(i.status === "submitted" || i.status === "approved") && (
-                      <input type="checkbox" name="invoice_ids" value={i.id} form={formId} defaultChecked aria-label="Select invoice" />
+                      <input type="checkbox" name="invoice_ids" value={i.id} form={formId} defaultChecked={!blocked(i)} disabled={blocked(i)} aria-label="Select invoice" />
                     )}
                   </td>
                 )}
@@ -143,6 +148,19 @@ export function SubInvoiceTable({
                 </td>
                 <td>
                   <span className={`badge ${INVOICE_BADGE[i.status]}`}>{INVOICE_STATUS_LABEL[i.status]}</span>
+                  {i.status === "approved" && blockers?.has(i.id) && (
+                    <div className="small" style={{ marginTop: 4, minWidth: 190 }}>
+                      {blocked(i) ? <strong style={{ color: "var(--bad)" }}>Not ready to pay</strong> : <strong style={{ color: "var(--good)" }}>Ready to pay</strong>}
+                      {PAY_STEPS.map((step) => {
+                        const miss = blockers.get(i.id)!.find((b) => step.match.test(b));
+                        return (
+                          <div key={step.label} style={{ color: miss ? "var(--bad)" : undefined }}>
+                            {miss ? "✗" : "✓"} {miss && step.label === "Paperwork current" ? miss : step.label}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                   {i.status === "paid" && i.paid_date ? <div className="small muted">{date(i.paid_date)}{i.paid_ref ? ` · ${i.paid_ref}` : ""}</div> : null}
                 </td>
                 <td className="no-print">
@@ -153,7 +171,7 @@ export function SubInvoiceTable({
                         <button className="btn small primary">Approve</button>
                       </form>
                     )}
-                    {i.status === "approved" && (
+                    {i.status === "approved" && !blocked(i) && (
                       <details>
                         <summary className="btn small">Mark paid</summary>
                         <form action={markInvoicePaid} className="stack" style={{ marginTop: 4, minWidth: 180 }}>
