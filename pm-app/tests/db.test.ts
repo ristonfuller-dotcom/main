@@ -404,6 +404,60 @@ d("database rules", () => {
     });
   });
 
+  describe("change orders and client invoices", () => {
+    let job: string, line: string;
+
+    it("lets a client approve a sent change order, updating contract and budget", async () => {
+      [{ id: job }] = await as<{ id: string }>(crew, "insert into projects (name, client_id, contract_price) values ('Smith addition', $1, 100000) returning id", [clientId]);
+      [{ id: line }] = await as<{ id: string }>(crew, "insert into budget_lines (project_id, name, category, budgeted_cost, price, source) values ($1, 'Framing', 'Framing', 20000, 25000, 'manual') returning id", [job]);
+      const [co] = await as<{ id: string; number: number }>(crew, "insert into change_orders (project_id, title, budget_line_id, cost_change, price_change) values ($1, 'Bigger deck', $2, 4000, 5500) returning id, number", [job, line]);
+      expect(co.number).toBe(1);
+      expect(await as(clientUser, "select * from client_change_orders()")).toHaveLength(0); // draft
+      await expect(as(clientUser, "select approve_change_order($1, 'Jane')", [co.id])).rejects.toThrow(/not found/);
+      await as(crew, "update change_orders set status = 'sent' where id = $1", [co.id]);
+      const seen = await as<Record<string, unknown>>(clientUser, "select * from client_change_orders()");
+      expect(seen).toHaveLength(1);
+      expect(seen[0]).not.toHaveProperty("cost_change");
+      expect(await as(clientUser, "select id from change_orders")).toHaveLength(0);
+      await expect(as(otherClientUser, "select approve_change_order($1, 'Bob')", [co.id])).rejects.toThrow(/not found/);
+      await as(clientUser, "select approve_change_order($1, 'Jane Smith')", [co.id]);
+      const [p] = await admin<{ contract_price: string }>("select contract_price from projects where id = $1", [job]);
+      expect(p.contract_price).toBe("105500.00");
+      const [l] = await admin<{ budgeted_cost: string; price: string }>("select budgeted_cost, price from budget_lines where id = $1", [line]);
+      expect(l).toEqual({ budgeted_cost: "24000.00", price: "30500.00" });
+      await expect(as(crew, "update change_orders set price_change = 1 where id = $1", [co.id])).rejects.toThrow(/can't be changed/);
+    });
+
+    it("approves in-house change orders with a new budget line and a sub contract change", async () => {
+      const [p] = await as<{ id: string }>(crew, "insert into projects (name) values ('Spec fourplex') returning id");
+      const [s] = await as<{ id: string }>(crew, "insert into subs (name) values ('Kenai Electric') returning id");
+      const [c] = await as<{ id: string }>(crew, "insert into subcontracts (project_id, sub_id, title, amount) values ($1, $2, 'Wiring', 30000) returning id", [p.id, s.id]);
+      const [co] = await as<{ id: string }>(crew, "insert into change_orders (project_id, title, new_category, cost_change, subcontract_id, sub_change) values ($1, 'EV chargers', 'EV Chargers', 6000, $2, 6000) returning id", [p.id, c.id]);
+      await as(crew, "select approve_change_order($1, 'Riston')", [co.id]);
+      const [line] = await admin<{ budgeted_cost: string; committed_cost: string }>("select budgeted_cost, committed_cost from budget_lines where project_id = $1 and name = 'EV Chargers'", [p.id]);
+      expect(line).toEqual({ budgeted_cost: "6000.00", committed_cost: "6000.00" });
+      const [sc] = await admin<{ amount: string }>("select amount from subcontracts where id = $1", [c.id]);
+      expect(sc.amount).toBe("36000.00");
+      const [pr] = await admin<{ contract_price: string | null }>("select contract_price from projects where id = $1", [p.id]);
+      expect(pr.contract_price).toBeNull();
+    });
+
+    it("shows sent invoices to the client, freezes lines, and marks paid when covered", async () => {
+      const [inv] = await as<{ id: string; number: number }>(crew, "insert into client_invoices (project_id) values ($1) returning id, number", [job]);
+      await as(crew, "insert into client_invoice_lines (invoice_id, description, amount) values ($1, 'Draw 1: 30% of contract', 30000), ($1, 'CO #1', 5500)", [inv.id]);
+      expect(await as(clientUser, "select id from client_invoices")).toHaveLength(0);
+      await as(crew, "update client_invoices set status = 'sent' where id = $1", [inv.id]);
+      expect(await as(clientUser, "select id from client_invoice_lines")).toHaveLength(2);
+      expect(await as(otherClientUser, "select id from client_invoices")).toHaveLength(0);
+      await expect(as(crew, "update client_invoice_lines set amount = 1 where invoice_id = $1", [inv.id])).rejects.toThrow(/was sent/);
+      await as(crew, "insert into client_payments (invoice_id, amount) values ($1, 20000)", [inv.id]);
+      expect((await admin<{ status: string }>("select status from client_invoices where id = $1", [inv.id]))[0].status).toBe("sent");
+      await as(crew, "insert into client_payments (invoice_id, amount) values ($1, 15500)", [inv.id]);
+      expect((await admin<{ status: string }>("select status from client_invoices where id = $1", [inv.id]))[0].status).toBe("paid");
+      await expect(as(clientUser, "insert into client_payments (invoice_id, amount) values ($1, 1)", [inv.id])).rejects.toThrow(/row-level security/);
+    });
+  });
+
   it("anonymous visitors get nothing", async () => {
     await db.query("begin");
     await db.query("set local role anon");

@@ -159,4 +159,5 @@ export type CompanySettings = {
   default_markup_pct: number;
   default_tax_rate: number;
   default_terms: string;
+  payment_instructions?: string | null;
 };

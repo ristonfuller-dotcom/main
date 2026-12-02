@@ -21,6 +21,21 @@ export default async function PortalHome() {
     .select("id, name, address, status, contract_price, estimates(id, title, version, status, sent_at)")
     .order("created_at", { ascending: false });
   const projects = (data ?? []) as Row[];
+  const [{ data: coData }, { data: invData }] = await Promise.all([
+    supabase.rpc("client_change_orders"),
+    supabase.from("client_invoices").select("id, project_id, number, invoice_date, due_date, status").order("number"),
+  ]);
+  const cos = (coData as { id: string; project_id: string; number: number; title: string; price_change: number; status: string }[] | null) ?? [];
+  const invs = (invData ?? []) as { id: string; project_id: string; number: number; invoice_date: string; due_date: string | null; status: string }[];
+  const invIds = invs.map((i) => i.id);
+  const [{ data: invLines }, { data: invPays }] = invIds.length
+    ? await Promise.all([
+        supabase.from("client_invoice_lines").select("invoice_id, amount").in("invoice_id", invIds),
+        supabase.from("client_payments").select("invoice_id, amount").in("invoice_id", invIds),
+      ])
+    : [{ data: [] }, { data: [] }];
+  const sumFor = (rows: { invoice_id: string; amount: number }[] | null, invId: string) =>
+    (rows ?? []).filter((r) => r.invoice_id === invId).reduce((s, r) => s + Number(r.amount), 0);
 
   return (
     <>
@@ -63,6 +78,40 @@ export default async function PortalHome() {
             <p className="small muted" style={{ marginTop: "0.5rem" }}>
               No estimates yet.
             </p>
+          )}
+          {cos.some((c) => c.project_id === p.id) && (
+            <>
+              <h3 style={{ marginBottom: 0 }}>Change orders</h3>
+              <table>
+                <tbody>
+                  {cos.filter((c) => c.project_id === p.id).map((c) => (
+                    <tr key={c.id}>
+                      <td><Link href={`/portal/change-orders/${c.id}`}>#{c.number} {c.title}</Link></td>
+                      <td className="right">{money(c.price_change)}</td>
+                      <td><span className={`badge ${c.status === "approved" ? "signed" : c.status === "sent" ? "sent" : "declined"}`}>{c.status === "sent" ? "Needs your approval" : c.status === "approved" ? "Approved" : c.status === "declined" ? "Declined" : "Cancelled"}</span></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </>
+          )}
+          {invs.some((i) => i.project_id === p.id) && (
+            <>
+              <h3 style={{ marginBottom: 0 }}>Invoices</h3>
+              <table>
+                <tbody>
+                  {invs.filter((i) => i.project_id === p.id && i.status !== "void").map((i) => {
+                    const bal = sumFor(invLines as never, i.id) - sumFor(invPays as never, i.id);
+                    return (
+                      <tr key={i.id}>
+                        <td><Link href={`/portal/invoices/${i.id}`}>Invoice #{i.number}</Link> <span className="small muted">{date(i.invoice_date)}</span></td>
+                        <td className="right">{bal > 0 ? `${money(bal)} due${i.due_date ? ` ${date(i.due_date)}` : ""}` : "Paid"}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </>
           )}
         </section>
       ))}

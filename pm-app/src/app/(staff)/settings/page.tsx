@@ -82,6 +82,10 @@ export default async function SettingsPage({
               Default terms for new estimates
               <textarea name="default_terms" defaultValue={c.default_terms} />
             </label>
+            <label className="wide">
+              How clients pay you (shown on their invoices)
+              <textarea name="payment_instructions" defaultValue={c.payment_instructions ?? ""} />
+            </label>
           </div>
           {!ro ? (
             <div style={{ marginTop: "0.75rem" }}>

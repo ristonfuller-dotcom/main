@@ -20,6 +20,7 @@ export async function saveCompany(fd: FormData) {
       default_markup_pct: num(fd, "default_markup_pct", 20),
       default_tax_rate: percentAsFraction(fd, "default_tax_pct"),
       default_terms: text(fd, "default_terms") ?? "",
+      payment_instructions: text(fd, "payment_instructions") ?? "",
     })
     .eq("id", true);
   revalidatePath("/settings");

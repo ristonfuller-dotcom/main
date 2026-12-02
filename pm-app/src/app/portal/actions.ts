@@ -40,3 +40,28 @@ export async function clientDecline(fd: FormData) {
   revalidatePath("/portal");
   redirect(`/portal/estimates/${id}`);
 }
+
+export async function clientApproveChangeOrder(fd: FormData) {
+  await requireClient();
+  const id = text(fd, "id");
+  if (!id) return;
+  const back = (q: string): never => redirect(`/portal/change-orders/${id}?${q}`);
+  const name = text(fd, "signer_name");
+  if (!name) back(`error=${encodeURIComponent("Type your full name to approve.")}`);
+  if (!bool(fd, "agree")) back(`error=${encodeURIComponent("Tick the box to agree to the change.")}`);
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("approve_change_order", { p_id: id, p_name: name });
+  if (error) back(`error=${encodeURIComponent(error.message)}`);
+  revalidatePath("/portal");
+  back("approved=1");
+}
+
+export async function clientDeclineChangeOrder(fd: FormData) {
+  await requireClient();
+  const id = text(fd, "id");
+  if (!id) return;
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("decline_change_order", { p_id: id, p_reason: text(fd, "reason") ?? "" });
+  revalidatePath("/portal");
+  redirect(`/portal/change-orders/${id}${error ? `?error=${encodeURIComponent(error.message)}` : ""}`);
+}

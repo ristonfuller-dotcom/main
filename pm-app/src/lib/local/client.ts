@@ -68,6 +68,7 @@ class Query implements PromiseLike<Result> {
   private orders: string[] = [];
   private mode: "many" | "single" | "maybe" = "many";
   private countOnly = false;
+  private limitN: number | null = null;
 
   constructor(
     private uid: string | null,
@@ -107,6 +108,27 @@ class Query implements PromiseLike<Result> {
     this.filters.push({ sql: (p) => `t.${ident(col)} = ${p(v)}` });
     return this;
   }
+  neq(col: string, v: unknown) {
+    this.filters.push({ sql: (p) => `t.${ident(col)} is distinct from ${p(v)}` });
+    return this;
+  }
+  gte(col: string, v: unknown) {
+    this.filters.push({ sql: (p) => `t.${ident(col)} >= ${p(v)}` });
+    return this;
+  }
+  lte(col: string, v: unknown) {
+    this.filters.push({ sql: (p) => `t.${ident(col)} <= ${p(v)}` });
+    return this;
+  }
+  is(col: string, v: null) {
+    if (v !== null) throw new Error("Only is(col, null) is supported");
+    this.filters.push({ sql: () => `t.${ident(col)} is null` });
+    return this;
+  }
+  limit(n: number) {
+    this.limitN = Math.max(0, Math.floor(n));
+    return this;
+  }
   in(col: string, vs: unknown[]) {
     this.filters.push({ sql: (p) => `t.${ident(col)}::text = any(${p(vs.map(String))}::text[])` });
     return this;
@@ -143,7 +165,8 @@ class Query implements PromiseLike<Result> {
     if (this.op === "select") {
       if (this.countOnly) return { sql: `select count(*) as count from ${t}${where()}`, params };
       const order = this.orders.length ? ` order by ${this.orders.join(", ")}` : "";
-      return { sql: `select ${selectList(this.table, this.cols, "t")} from ${t}${where()}${order}`, params };
+      const lim = this.limitN !== null ? ` limit ${this.limitN}` : "";
+      return { sql: `select ${selectList(this.table, this.cols, "t")} from ${t}${where()}${order}${lim}`, params };
     }
     if (this.op === "delete") return { sql: `delete from ${t}${where()}${ret()}`, params };
     if (this.op === "update") {
