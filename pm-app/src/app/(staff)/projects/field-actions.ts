@@ -23,17 +23,27 @@ export async function saveTask(fd: FormData) {
   await requireStaff();
   const projectId = pid(fd);
   const id = text(fd, "id");
-  const start = text(fd, "start_date");
+  let start = text(fd, "start_date");
   let end = text(fd, "end_date");
   const days = num(fd, "days");
-  if (!text(fd, "name") || !start) go(projectId, "schedule", "A task needs a name and a start date.");
+  const after = text(fd, "after_task_id");
+  const supabase = await createClient();
+  // Waiting on another task with no start date: start the day after it ends.
+  if (!start && after) {
+    const { data: pred } = await supabase.from("schedule_tasks").select("end_date").eq("id", after).maybeSingle();
+    if (pred) {
+      const d = new Date(`${pred.end_date as string}T00:00:00Z`);
+      d.setUTCDate(d.getUTCDate() + 1);
+      start = d.toISOString().slice(0, 10);
+    }
+  }
+  if (!text(fd, "name") || !start) go(projectId, "schedule", "A task needs a name and a start date (or a task it starts after).");
   if (!end && days > 0) {
     const d = new Date(`${start}T00:00:00Z`);
     d.setUTCDate(d.getUTCDate() + Math.round(days) - 1);
     end = d.toISOString().slice(0, 10);
   }
-  const fields = { name: text(fd, "name"), start_date: start, end_date: end ?? start, sub_id: text(fd, "sub_id"), notes: text(fd, "notes") };
-  const supabase = await createClient();
+  const fields = { name: text(fd, "name"), start_date: start, end_date: end ?? start, sub_id: text(fd, "sub_id"), notes: text(fd, "notes"), after_task_id: after };
   const { error } = id
     ? await supabase.from("schedule_tasks").update(fields).eq("id", id)
     : await supabase.from("schedule_tasks").insert({ ...fields, project_id: projectId });
@@ -43,8 +53,28 @@ export async function saveTask(fd: FormData) {
 export async function setTaskStatus(fd: FormData) {
   await requireStaff();
   const supabase = await createClient();
-  const { error } = await supabase.from("schedule_tasks").update({ status: text(fd, "status") }).eq("id", text(fd, "id")!);
+  // The % done drives the status (0 = not started, 100 = done); see the database trigger.
+  const pct = text(fd, "percent");
+  const change = pct !== null ? { percent_complete: Math.min(100, Math.max(0, Math.round(num(fd, "percent")))) } : { status: text(fd, "status") };
+  const { error } = await supabase.from("schedule_tasks").update(change).eq("id", text(fd, "id")!);
   go(pid(fd), "schedule", error?.message);
+}
+
+/** Running late: add days to one task. Only the tasks waiting on it move. */
+export async function delayTask(fd: FormData) {
+  await requireStaff();
+  const projectId = pid(fd);
+  const days = Math.round(num(fd, "days"));
+  if (!days) go(projectId, "schedule", "Enter how many days.");
+  const supabase = await createClient();
+  const { data: t } = await supabase.from("schedule_tasks").select("start_date, end_date").eq("id", text(fd, "id")!).maybeSingle();
+  if (!t) go(projectId, "schedule", "Task not found.");
+  const d = new Date(`${t!.end_date as string}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  const end = d.toISOString().slice(0, 10);
+  if (end < (t!.start_date as string)) go(projectId, "schedule", "That would end the task before it starts.");
+  const { error } = await supabase.from("schedule_tasks").update({ end_date: end }).eq("id", text(fd, "id")!);
+  go(projectId, "schedule", error?.message);
 }
 
 export async function deleteTask(fd: FormData) {

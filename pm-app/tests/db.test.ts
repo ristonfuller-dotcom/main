@@ -566,6 +566,47 @@ d("database rules", () => {
     });
   });
 
+  describe("schedule progress and dependencies", () => {
+    let job: string;
+    const ins = async (name: string, start: string, end: string, after: string | null = null) =>
+      (await as<{ id: string }>(crew, "insert into schedule_tasks (project_id, name, start_date, end_date, after_task_id) values ($1, $2, $3, $4, $5) returning id", [job, name, start, end, after]))[0].id;
+    const get = async (id: string) =>
+      (await admin<{ start_date: string; end_date: string; status: string; percent_complete: number }>(
+        "select to_char(start_date, 'YYYY-MM-DD') as start_date, to_char(end_date, 'YYYY-MM-DD') as end_date, status, percent_complete from schedule_tasks where id = $1", [id]))[0];
+
+    it("keeps % done and status in step", async () => {
+      [{ id: job }] = await as<{ id: string }>(crew, "insert into projects (name) values ('Schedule job') returning id");
+      const t = await ins("Framing", "2027-01-04", "2027-01-15");
+      await as(crew, "update schedule_tasks set percent_complete = 40 where id = $1", [t]);
+      expect(await get(t)).toMatchObject({ status: "in_progress", percent_complete: 40 });
+      await as(crew, "update schedule_tasks set percent_complete = 100 where id = $1", [t]);
+      expect(await get(t)).toMatchObject({ status: "done", percent_complete: 100 });
+      await as(crew, "update schedule_tasks set status = 'in_progress' where id = $1", [t]);
+      expect(await get(t)).toMatchObject({ status: "in_progress", percent_complete: 50 });
+      await as(crew, "update schedule_tasks set status = 'not_started' where id = $1", [t]);
+      expect((await get(t)).percent_complete).toBe(0);
+    });
+
+    it("moves only the tasks waiting on a late task, down the chain", async () => {
+      const a = await ins("Foundation", "2027-02-01", "2027-02-05");
+      const b = await ins("Framing", "2027-02-01", "2027-02-10", a); // can't start until a is done
+      expect(await get(b)).toMatchObject({ start_date: "2027-02-06", end_date: "2027-02-15" });
+      const c = await ins("Roofing", "2027-02-16", "2027-02-18", b);
+      const other = await ins("Order windows", "2027-02-02", "2027-02-03");
+      await as(crew, "update schedule_tasks set end_date = '2027-02-08' where id = $1", [a]); // 3 days late
+      expect(await get(b)).toMatchObject({ start_date: "2027-02-09", end_date: "2027-02-18" });
+      expect(await get(c)).toMatchObject({ start_date: "2027-02-19", end_date: "2027-02-21" });
+      expect(await get(other)).toMatchObject({ start_date: "2027-02-02", end_date: "2027-02-03" });
+      // Finishing early doesn't pull the others in.
+      await as(crew, "update schedule_tasks set end_date = '2027-02-04' where id = $1", [a]);
+      expect((await get(b)).start_date).toBe("2027-02-09");
+      // No loops, and no waiting on another job's task.
+      await expect(as(crew, "update schedule_tasks set after_task_id = $1 where id = $2", [c, a])).rejects.toThrow(/loop/);
+      const [p2] = await as<{ id: string }>(crew, "insert into projects (name) values ('Other job') returning id");
+      await expect(as(crew, "insert into schedule_tasks (project_id, name, start_date, end_date, after_task_id) values ($1, 'X', '2027-03-01', '2027-03-02', $2)", [p2.id, a])).rejects.toThrow(/same job/);
+    });
+  });
+
   it("anonymous visitors get nothing", async () => {
     await db.query("begin");
     await db.query("set local role anon");

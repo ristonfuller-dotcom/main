@@ -1,6 +1,6 @@
 import { date } from "@/lib/format";
 
-export type GanttTask = { id: string; name: string; start_date: string; end_date: string; status: string; who?: string | null };
+export type GanttTask = { id: string; name: string; start_date: string; end_date: string; status: string; percent_complete?: number | null; who?: string | null };
 
 const DAY = 86400000;
 const t = (iso: string) => Date.parse(`${iso}T00:00:00Z`);
@@ -28,9 +28,13 @@ export function Gantt({ tasks }: { tasks: GanttTask[] }) {
             <div className="gantt-track">
               <div
                 className="gantt-bar"
-                style={{ left: pct(t(x.start_date)), width: `${((t(x.end_date) + DAY - t(x.start_date)) / span) * 100}%`, background: color(x.status) }}
-                title={`${x.name}: ${date(x.start_date)} to ${date(x.end_date)}`}
-              />
+                style={{ left: pct(t(x.start_date)), width: `${((t(x.end_date) + DAY - t(x.start_date)) / span) * 100}%`, background: x.status === "done" ? color("done") : "#c9d3df" }}
+                title={`${x.name}: ${date(x.start_date)} to ${date(x.end_date)}, ${x.status === "done" ? 100 : (x.percent_complete ?? 0)}% done`}
+              >
+                {x.status !== "done" && (x.percent_complete ?? 0) > 0 ? (
+                  <span className="gantt-fill" style={{ width: `${x.percent_complete}%`, background: color(x.status) }} />
+                ) : null}
+              </div>
             </div>
           </div>
         ))}

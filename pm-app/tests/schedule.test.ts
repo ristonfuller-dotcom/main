@@ -1,0 +1,13 @@
+import { describe, expect, it } from "vitest";
+import { jobProgress } from "@/lib/schedule";
+
+describe("job progress", () => {
+  it("weights each task by its length in days", () => {
+    // 10-day task half done, 2-day task done: (10*50 + 2*100) / 12 = 58%
+    expect(jobProgress([
+      { start_date: "2026-12-01", end_date: "2026-12-10", percent_complete: 50 },
+      { start_date: "2026-12-11", end_date: "2026-12-12", percent_complete: 0, status: "done" },
+    ])).toBe(58);
+    expect(jobProgress([])).toBeNull();
+  });
+});

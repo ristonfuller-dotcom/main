@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { jobProgress, type ProgressTask } from "@/lib/schedule";
 import { requireStaff } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { date, money, PROJECT_STATUS_LABEL, todayLocal, type ProjectStatus } from "@/lib/format";
@@ -101,9 +102,9 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   const spentBy = sumBy((costs.data ?? []) as R[], "amount");
   const lastLog = new Map<string, string>();
   for (const l of (logs.data ?? []) as R[]) if (!lastLog.has(l.project_id as string)) lastLog.set(l.project_id as string, l.log_date as string);
-  const { data: doneTasks } = await supabase.from("schedule_tasks").select("project_id").eq("status", "done");
-  const doneCount = new Map<string, number>();
-  for (const t of (doneTasks ?? []) as R[]) doneCount.set(t.project_id as string, (doneCount.get(t.project_id as string) ?? 0) + 1);
+  const { data: everyTask } = await supabase.from("schedule_tasks").select("project_id, start_date, end_date, status, percent_complete");
+  const tasksByJob = new Map<string, ProgressTask[]>();
+  for (const t of (everyTask ?? []) as (ProgressTask & { project_id: string })[]) tasksByJob.set(t.project_id, [...(tasksByJob.get(t.project_id) ?? []), t]);
   const activeJobs = jobs.filter((j) => ACTIVE.includes(j.status));
 
   const row = (t: Todo) => (
@@ -225,8 +226,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
             <tbody>
               {activeJobs.map((j) => {
                 const jt = allTasks.filter((t) => t.project_id === j.id);
-                const done = doneCount.get(j.id) ?? 0;
-                const totalTasks = jt.length + done;
+                const progress = jobProgress(tasksByJob.get(j.id) ?? []);
                 const lateN = jt.filter((t) => t.end_date < today).length;
                 const next = jt.find((t) => t.end_date >= today);
                 const b = budgetBy.get(j.id) ?? 0;
@@ -240,7 +240,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
                     <td><Link href={`/projects/${j.id}`}>{j.name}</Link></td>
                     <td><span className={`badge ${j.status}`}>{PROJECT_STATUS_LABEL[j.status]}</span></td>
                     <td className="small">
-                      {totalTasks ? `${done} of ${totalTasks} done` : "No schedule"}
+                      {progress !== null ? <><strong>{progress}% complete</strong><div className="progress"><span style={{ width: `${progress}%` }} /></div></> : "No schedule"}
                       {lateN > 0 && <span className="late"> · {lateN} late</span>}
                       {next && <div className="muted">Next: {next.name}</div>}
                     </td>
