@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { loadBudget } from "@/lib/budget";
+import { costsByRow, loadBudget, rowKey } from "@/lib/budget";
+import { ExpandRow } from "@/components/ExpandRow";
 import { date, money } from "@/lib/format";
 import { round2 } from "@/lib/estimate-math";
 import { addCost, deleteBudgetLine, deleteCost, saveBudgetLine, setVendorCategory } from "../../budget-actions";
@@ -11,6 +12,7 @@ export const metadata = { title: "Budget and costs" };
 
 type Cost = {
   id: string;
+  budget_line_id: string | null;
   entry_date: string | null;
   vendor: string | null;
   invoice_no: string | null;
@@ -27,19 +29,38 @@ export default async function BudgetPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ error?: string; ok?: string; imported?: string; all?: string; total?: string; left_out?: string; dups?: string }>;
+  searchParams: Promise<{
+    error?: string;
+    ok?: string;
+    imported?: string;
+    all?: string;
+    total?: string;
+    left_out?: string;
+    dups?: string;
+  }>;
 }) {
   const { id } = await params;
   const { error, imported, all, total, left_out, dups, ok } = await searchParams;
   const supabase = await createClient();
-  const { data: project } = await supabase.from("projects").select("id, name, number, square_feet").eq("id", id).maybeSingle();
+  const { data: project } = await supabase
+    .from("projects")
+    .select("id, name, number, square_feet")
+    .eq("id", id)
+    .maybeSingle();
   if (!project) notFound();
 
-  const [budget, { data: costRows }] = await Promise.all([
+  const [budget, { data: costRows }, { data: costDocs }] = await Promise.all([
     loadBudget(supabase, id),
     supabase.from("cost_entries").select("*").eq("project_id", id).order("entry_date", { ascending: false }),
+    supabase.from("documents").select("id, cost_entry_id, file_name").eq("project_id", id),
   ]);
   const costs = (costRows ?? []) as Cost[];
+  const byRow = costsByRow(budget.rows, costs);
+  const docsByCost = new Map<string, { id: string; file_name: string }[]>();
+  for (const d of (costDocs ?? []) as { id: string; cost_entry_id: string | null; file_name: string }[]) {
+    if (!d.cost_entry_id) continue;
+    docsByCost.set(d.cost_entry_id, [...(docsByCost.get(d.cost_entry_id) ?? []), d]);
+  }
   const lines = budget.rows.filter((r) => r.id);
   const categories = [...new Set([...budget.rows.map((r) => r.label), ...costs.map((c) => c.category ?? "")])]
     .filter((c) => c && c !== "Uncategorized")
@@ -84,10 +105,22 @@ export default async function BudgetPage({
       ) : null}
 
       <div className="stats" style={{ marginBottom: "1rem" }}>
-        <div className="stat"><div className="label">Budget</div><div className="value">{money(budget.totals.budget)}</div></div>
-        <div className="stat"><div className="label">Committed</div><div className="value">{money(budget.totals.committed)}</div></div>
-        <div className="stat"><div className="label">Spent</div><div className="value">{money(budget.totals.actual)}</div></div>
-        <div className="stat"><div className="label">Drawn</div><div className="value">{money(budget.totals.drawn)}</div></div>
+        <div className="stat">
+          <div className="label">Budget</div>
+          <div className="value">{money(budget.totals.budget)}</div>
+        </div>
+        <div className="stat">
+          <div className="label">Committed</div>
+          <div className="value">{money(budget.totals.committed)}</div>
+        </div>
+        <div className="stat">
+          <div className="label">Spent</div>
+          <div className="value">{money(budget.totals.actual)}</div>
+        </div>
+        <div className="stat">
+          <div className="label">Drawn</div>
+          <div className="value">{money(budget.totals.drawn)}</div>
+        </div>
         <div className="stat">
           <div className="label">Spent per sq ft</div>
           <div className="value">{sf ? money(round2(budget.totals.actual / sf)) : "—"}</div>
@@ -98,7 +131,8 @@ export default async function BudgetPage({
         <section className="card">
           <h2>Sort these vendors</h2>
           <p className="small muted">
-            These costs couldn&apos;t be placed in a category. Pick one for each vendor. It&apos;s remembered for future imports.
+            These costs couldn&apos;t be placed in a category. Pick one for each vendor. It&apos;s remembered for future
+            imports.
           </p>
           <datalist id="cats">
             {categories.map((c) => (
@@ -138,6 +172,7 @@ export default async function BudgetPage({
 
       <section className="card table-wrap">
         <h2>Budget</h2>
+        <p className="small muted">Click a line to see every bill that makes it up.</p>
         <table>
           <thead>
             <tr>
@@ -152,48 +187,69 @@ export default async function BudgetPage({
             </tr>
           </thead>
           <tbody>
-            {budget.rows.map((r) => (
-              <tr key={r.id ?? `x-${r.label}`} className={r.id ? "" : "dim"}>
-                <td>
-                  {r.label}
-                  {!r.id ? <div className="small muted">Spent, but not in the budget</div> : null}
-                </td>
-                <td className="num">{money(r.budget)}</td>
-                <td className="num">{money(r.committed)}</td>
-                <td className="num">{money(r.actual)}</td>
-                <td className="num">{pctOf(r.actual, r.budget)}</td>
-                <td className="num" style={r.remaining < 0 ? { color: "var(--bad)" } : undefined}>
-                  {money(r.remaining)}
-                </td>
-                <td className="num hide-sm">{money(r.drawn)}</td>
-                <td className="nowrap">
-                  {r.id ? (
-                    <details>
-                      <summary className="small">Edit</summary>
-                      <form action={saveBudgetLine} className="stack" style={{ marginTop: 6, minWidth: 220 }}>
-                        <input type="hidden" name="project_id" value={id} />
-                        <input type="hidden" name="id" value={r.id} />
-                        <input name="name" defaultValue={r.label} aria-label="Category" />
-                        <label>Budget<input name="budgeted_cost" type="number" step="0.01" defaultValue={r.budget} /></label>
-                        <label>Committed<input name="committed_cost" type="number" step="0.01" defaultValue={r.committed} /></label>
-                        <button className="btn small">Save</button>
-                      </form>
-                      <form action={deleteBudgetLine} style={{ marginTop: 6 }}>
-                        <input type="hidden" name="project_id" value={id} />
-                        <input type="hidden" name="id" value={r.id} />
-                        <button className="btn small danger">Delete line</button>
-                      </form>
-                    </details>
-                  ) : (
-                    <form action={saveBudgetLine}>
-                      <input type="hidden" name="project_id" value={id} />
-                      <input type="hidden" name="name" value={r.label} />
-                      <button className="btn small">Add to budget</button>
-                    </form>
-                  )}
-                </td>
-              </tr>
-            ))}
+            {budget.rows.map((r) => {
+              const bills = byRow.get(rowKey(r)) ?? [];
+              return (
+                <ExpandRow
+                  key={rowKey(r)}
+                  className={r.id ? "" : "dim"}
+                  colSpan={8}
+                  disabled={!bills.length}
+                  label={
+                    <>
+                      {r.label}
+                      {bills.length ? <span className="small muted"> ({bills.length})</span> : null}
+                      {!r.id ? <div className="small muted">Spent, but not in the budget</div> : null}
+                    </>
+                  }
+                  detail={<BillsBreakdown bills={bills} docs={docsByCost} />}
+                  cells={
+                    <>
+                      <td className="num">{money(r.budget)}</td>
+                      <td className="num">{money(r.committed)}</td>
+                      <td className="num">{money(r.actual)}</td>
+                      <td className="num">{pctOf(r.actual, r.budget)}</td>
+                      <td className="num" style={r.remaining < 0 ? { color: "var(--bad)" } : undefined}>
+                        {money(r.remaining)}
+                      </td>
+                      <td className="num hide-sm">{money(r.drawn)}</td>
+                      <td className="nowrap">
+                        {r.id ? (
+                          <details>
+                            <summary className="small">Edit</summary>
+                            <form action={saveBudgetLine} className="stack" style={{ marginTop: 6, minWidth: 220 }}>
+                              <input type="hidden" name="project_id" value={id} />
+                              <input type="hidden" name="id" value={r.id} />
+                              <input name="name" defaultValue={r.label} aria-label="Category" />
+                              <label>
+                                Budget
+                                <input name="budgeted_cost" type="number" step="0.01" defaultValue={r.budget} />
+                              </label>
+                              <label>
+                                Committed
+                                <input name="committed_cost" type="number" step="0.01" defaultValue={r.committed} />
+                              </label>
+                              <button className="btn small">Save</button>
+                            </form>
+                            <form action={deleteBudgetLine} style={{ marginTop: 6 }}>
+                              <input type="hidden" name="project_id" value={id} />
+                              <input type="hidden" name="id" value={r.id} />
+                              <button className="btn small danger">Delete line</button>
+                            </form>
+                          </details>
+                        ) : (
+                          <form action={saveBudgetLine}>
+                            <input type="hidden" name="project_id" value={id} />
+                            <input type="hidden" name="name" value={r.label} />
+                            <button className="btn small">Add to budget</button>
+                          </form>
+                        )}
+                      </td>
+                    </>
+                  }
+                />
+              );
+            })}
           </tbody>
           <tfoot>
             <tr>
@@ -212,7 +268,13 @@ export default async function BudgetPage({
           <input type="hidden" name="project_id" value={id} />
           <input name="name" placeholder="New category, e.g. Framing labor" required style={{ flex: "2 1 200px" }} />
           <input name="budgeted_cost" type="number" step="0.01" placeholder="Budget" style={{ flex: "1 1 110px" }} />
-          <input name="committed_cost" type="number" step="0.01" placeholder="Committed" style={{ flex: "1 1 110px" }} />
+          <input
+            name="committed_cost"
+            type="number"
+            step="0.01"
+            placeholder="Committed"
+            style={{ flex: "1 1 110px" }}
+          />
           <button className="btn">Add budget line</button>
         </form>
       </section>
@@ -221,21 +283,39 @@ export default async function BudgetPage({
         <h2>Add a cost</h2>
         <form action={addCost} className="form-grid">
           <input type="hidden" name="project_id" value={id} />
-          <label>Date<input name="entry_date" type="date" /></label>
-          <label>Vendor<input name="vendor" /></label>
-          <label>Invoice #<input name="invoice_no" /></label>
+          <label>
+            Date
+            <input name="entry_date" type="date" />
+          </label>
+          <label>
+            Vendor
+            <input name="vendor" />
+          </label>
+          <label>
+            Invoice #<input name="invoice_no" />
+          </label>
           <label>
             Budget line
             <select name="budget_line_id" defaultValue="">
               <option value="">Not sure yet</option>
               {lines.map((l) => (
-                <option key={l.id!} value={l.id!}>{l.label}</option>
+                <option key={l.id!} value={l.id!}>
+                  {l.label}
+                </option>
               ))}
             </select>
           </label>
-          <label className="wide">What it was for<input name="description" /></label>
-          <label>Amount ($)<input name="amount" type="number" step="0.01" required /></label>
-          <div style={{ alignSelf: "end" }}><button className="btn primary">Add cost</button></div>
+          <label className="wide">
+            What it was for
+            <input name="description" />
+          </label>
+          <label>
+            Amount ($)
+            <input name="amount" type="number" step="0.01" required />
+          </label>
+          <div style={{ alignSelf: "end" }}>
+            <button className="btn primary">Add cost</button>
+          </div>
         </form>
       </section>
 
@@ -268,7 +348,9 @@ export default async function BudgetPage({
                       <form action={deleteCost}>
                         <input type="hidden" name="project_id" value={id} />
                         <input type="hidden" name="id" value={c.id} />
-                        <button className="btn small danger" aria-label="Delete cost">✕</button>
+                        <button className="btn small danger" aria-label="Delete cost">
+                          ✕
+                        </button>
                       </form>
                     ) : (
                       <span className="small muted">Imported</span>
@@ -288,3 +370,84 @@ export default async function BudgetPage({
     </>
   );
 }
+
+/** The bills behind one budget line: totals by vendor, then every bill. */
+function BillsBreakdown({ bills, docs }: { bills: Cost[]; docs: Map<string, { id: string; file_name: string }[]> }) {
+  const vendors = new Map<string, { total: number; count: number }>();
+  for (const b of bills) {
+    const v = vendors.get(b.vendor ?? "No vendor") ?? { total: 0, count: 0 };
+    v.total += Number(b.amount);
+    v.count += 1;
+    vendors.set(b.vendor ?? "No vendor", v);
+  }
+  const total = round2(bills.reduce((s, b) => s + Number(b.amount), 0));
+  const sorted = [...bills].sort((a, b) => (a.entry_date ?? "").localeCompare(b.entry_date ?? ""));
+  return (
+    <>
+      {vendors.size > 1 ? (
+        <div className="vendor-sums">
+          {[...vendors.entries()]
+            .sort((a, b) => b[1].total - a[1].total)
+            .map(([v, x]) => (
+              <span key={v}>
+                <strong>{v}</strong> {money(round2(x.total))} <span className="muted">({x.count})</span>
+              </span>
+            ))}
+        </div>
+      ) : null}
+      <table>
+        <thead>
+          <tr>
+            <th>Date</th>
+            <th>Vendor</th>
+            <th>Invoice #</th>
+            <th>What it was for</th>
+            <th className="num">Amount</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {sorted.map((b) => (
+            <tr key={b.id}>
+              <td className="nowrap">{date(b.entry_date)}</td>
+              <td>{b.vendor ?? <span className="muted">—</span>}</td>
+              <td className="small">{b.invoice_no}</td>
+              <td className="small">{b.description}</td>
+              <td className="num">{money(b.amount)}</td>
+              <td className="small nowrap">
+                {(docs.get(b.id) ?? []).map((d) => (
+                  <a
+                    key={d.id}
+                    href={`/files/${d.id}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{ marginRight: 6 }}
+                  >
+                    📄 PDF
+                  </a>
+                ))}
+                <span className="muted">{SOURCE[b.source] ?? ""}</span>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+        <tfoot>
+          <tr>
+            <td colSpan={4}>
+              {bills.length} bill{bills.length > 1 ? "s" : ""}
+            </td>
+            <td className="num">{money(total)}</td>
+            <td />
+          </tr>
+        </tfoot>
+      </table>
+    </>
+  );
+}
+
+const SOURCE: Record<string, string> = {
+  manual: "Added by hand",
+  sub_invoice: "Sub invoice",
+  yardi_payee_ledger: "Yardi",
+  yardi_job_cost: "Yardi report",
+};

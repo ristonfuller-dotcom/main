@@ -12,6 +12,7 @@ import { EQUIPMENT_COLUMNS, type Equipment } from "@/lib/equipment";
 import { ProjectFields } from "../ProjectForm";
 import { ProjectTabs } from "./ProjectTabs";
 import { clientFeaturesOn } from "@/lib/settings";
+import { ExpandRow } from "@/components/ExpandRow";
 import { jobPipeline, pipelineTotals, type PipeBid, type PipeContract, type PipeInvoice, type PipeScope } from "@/lib/pipeline";
 
 export default async function ProjectPage({
@@ -39,7 +40,7 @@ export default async function ProjectPage({
     supabase.from("equipment").select(EQUIPMENT_COLUMNS).eq("project_id", id).order("name"),
     clientFeaturesOn(),
     supabase.from("subcontracts").select("id, scope_id, sub_id, title, amount").eq("project_id", id).order("created_at"),
-    supabase.from("sub_invoices").select("subcontract_id, amount, status, retainage_held, is_retainage_release").eq("project_id", id),
+    supabase.from("sub_invoices").select("id, subcontract_id, invoice_no, invoice_date, description, paid_date, amount, status, retainage_held, is_retainage_release").eq("project_id", id).order("invoice_date"),
     supabase.from("subs").select("id, name"),
   ]);
   const scopeRows = (scopes ?? []) as PipeScope[];
@@ -47,7 +48,7 @@ export default async function ProjectPage({
   const [{ data: invites }, { data: bids }] = scopeIds.length
     ? await Promise.all([
         supabase.from("scope_invites").select("scope_id").in("scope_id", scopeIds),
-        supabase.from("sub_bids").select("scope_id, amount, status").in("scope_id", scopeIds),
+        supabase.from("sub_bids").select("scope_id, sub_id, amount, status").in("scope_id", scopeIds),
       ])
     : [{ data: [] }, { data: [] }];
   const invitedCount = new Map<string, number>();
@@ -62,6 +63,53 @@ export default async function ProjectPage({
     new Map((subs ?? []).map((x) => [x.id as string, x.name as string])),
   );
   const pt = pipelineTotals(pipe);
+  const subNames = new Map((subs ?? []).map((x) => [x.id as string, x.name as string]));
+  type InvRow = { id: string; subcontract_id: string; invoice_no: string | null; invoice_date: string; description: string | null; paid_date: string | null; amount: number; status: string };
+  const invRows = (subInv ?? []) as InvRow[];
+  const bidRows = (bids ?? []) as { scope_id: string; sub_id: string; amount: number; status: string }[];
+  const { data: invDocs } = invRows.length
+    ? await supabase.from("documents").select("id, sub_invoice_id").in("sub_invoice_id", invRows.map((i) => i.id))
+    : { data: [] as { id: string; sub_invoice_id: string }[] };
+  const pdfOf = new Map((invDocs ?? []).map((d) => [d.sub_invoice_id as string, d.id as string]));
+  // What each trade row is made of: invoices for an awarded trade, bids for one still out.
+  const pipeDetail = (key: string) => {
+    const inv = invRows.filter((i) => i.subcontract_id === key);
+    if (inv.length)
+      return (
+        <table>
+          <thead><tr><th>Date</th><th>Invoice #</th><th>What for</th><th>Status</th><th className="num">Amount</th><th /></tr></thead>
+          <tbody>
+            {inv.map((i) => (
+              <tr key={i.id}>
+                <td className="nowrap">{date(i.invoice_date)}</td>
+                <td className="small">{i.invoice_no}</td>
+                <td className="small">{i.description}</td>
+                <td className="small">{i.status === "paid" ? `Paid ${date(i.paid_date)}` : i.status === "submitted" ? "To approve" : i.status === "approved" ? "To pay" : "Rejected"}</td>
+                <td className="num">{money(i.amount)}</td>
+                <td className="small">{pdfOf.get(i.id) ? <a href={`/files/${pdfOf.get(i.id)}`} target="_blank" rel="noopener noreferrer">📄 PDF</a> : null}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      );
+    const b = bidRows.filter((x) => x.scope_id === key && x.status !== "withdrawn").sort((x, y) => Number(x.amount) - Number(y.amount));
+    if (b.length)
+      return (
+        <table>
+          <thead><tr><th>Sub</th><th>Status</th><th className="num">Bid</th></tr></thead>
+          <tbody>
+            {b.map((x) => (
+              <tr key={x.sub_id}>
+                <td>{subNames.get(x.sub_id) ?? "Sub"}</td>
+                <td className="small">{x.status}</td>
+                <td className="num">{money(x.amount)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      );
+    return null;
+  };
   const onSite = (gear ?? []) as Equipment[];
 
   const ests = (estimates ?? []) as Estimate[];
@@ -150,9 +198,10 @@ export default async function ProjectPage({
                 </tr>
               </thead>
               <tbody>
-                {pipe.map((r) => (
-                  <tr key={r.key}>
-                    <td><Link href={r.href}>{r.trade}</Link></td>
+                {pipe.map((r) => {
+                  const detail = pipeDetail(r.key);
+                  return (
+                  <ExpandRow key={r.key} colSpan={8} disabled={!detail} detail={detail} label={<Link href={r.href}>{r.trade}</Link>} cells={<>
                     <td><span className={`stage ${r.tone}`}>{r.stage}</span></td>
                     <td className="small">{r.who ?? <span className="muted">—</span>}</td>
                     <td className="right nowrap">
@@ -163,8 +212,9 @@ export default async function ProjectPage({
                     <td className="right">{r.paid ? money(r.paid) : <span className="muted">—</span>}</td>
                     <td className="right">{r.left !== null ? money(r.left) : <span className="muted">—</span>}</td>
                     <td className="right">{r.next ? <Link className="btn small primary" href={r.next.href}>{r.next.label}</Link> : null}</td>
-                  </tr>
-                ))}
+                  </>} />
+                  );
+                })}
               </tbody>
               <tfoot>
                 <tr>

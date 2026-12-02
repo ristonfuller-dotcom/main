@@ -89,3 +89,30 @@ export async function loadBudget(supabase: DB, projectId: string): Promise<Budge
     totals: { budget: sum("budget"), committed: sum("committed"), actual: sum("actual"), drawn: sum("drawn"), remaining: sum("remaining") },
   };
 }
+
+/** Key of the budget row a cost lands on: the line id, or "x-<category>" for costs outside the budget. */
+export const rowKey = (r: Pick<BudgetRow, "id" | "label">) => r.id ?? `x-${key(r.label)}`;
+
+/**
+ * Group costs under the budget rows they add up to, using the same matching
+ * as loadBudget, so each row can show the bills behind its "Spent" number.
+ */
+export function costsByRow<C extends { budget_line_id?: string | null; category: string | null }>(
+  rows: BudgetRow[],
+  costs: C[],
+): Map<string, C[]> {
+  const ids = new Set(rows.filter((r) => r.id).map((r) => r.id as string));
+  const byName = new Map<string, string>();
+  for (const r of rows) if (r.id && !byName.has(key(r.label))) byName.set(key(r.label), r.id);
+  const out = new Map<string, C[]>();
+  for (const c of costs) {
+    const k =
+      (c.budget_line_id && ids.has(c.budget_line_id) ? c.budget_line_id : null) ??
+      byName.get(key(c.category)) ??
+      `x-${key(c.category?.trim() || "Uncategorized")}`;
+    const list = out.get(k);
+    if (list) list.push(c);
+    else out.set(k, [c]);
+  }
+  return out;
+}
