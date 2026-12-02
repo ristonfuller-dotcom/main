@@ -49,3 +49,19 @@ export async function createProjectFromBid(fd: FormData) {
   if (lineError) back(lineError.message);
   redirect(`/projects/${(project as { id: string }).id}/budget`);
 }
+
+export type WriteUpState = { text?: string; error?: string };
+
+/** Ask Claude for a plain-English write-up of the bid helper's numbers. */
+export async function aiWriteUp(_prev: WriteUpState, fd: FormData): Promise<WriteUpState> {
+  await requireStaff();
+  const { aiEnabled, writeUpBid } = await import("@/lib/ai-writeup");
+  if (!aiEnabled()) return { error: "The AI write-up is off. It turns on once an ANTHROPIC_API_KEY is added." };
+  try {
+    const input = JSON.parse(String(fd.get("input") ?? "{}"));
+    input.notes = (text(fd, "notes") ?? "").slice(0, 4000);
+    return { text: await writeUpBid(input) };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}

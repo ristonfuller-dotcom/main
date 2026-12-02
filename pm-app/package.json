@@ -13,6 +13,7 @@
     "local": "next build && next start -H 127.0.0.1 -p 3000"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.16.0",
     "@electric-sql/pglite": "^0.3.16",
     "@supabase/ssr": "0.12.7",
     "@supabase/supabase-js": "2.120.0",

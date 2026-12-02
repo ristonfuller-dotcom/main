@@ -4,6 +4,8 @@ import { loadBudget } from "@/lib/budget";
 import { suggestBid, type PastJob } from "@/lib/bid-helper";
 import { money } from "@/lib/format";
 import { createProjectFromBid } from "./actions";
+import { AiWriteUp } from "./AiWriteUp";
+import { aiEnabled } from "@/lib/ai-writeup";
 
 export const metadata = { title: "Bid helper" };
 
@@ -228,6 +230,22 @@ export default async function BidHelperPage({ searchParams }: { searchParams: Pr
             Costs filed under &quot;Uncategorized&quot; are left out. Sort them on each job&apos;s Budget page to make
             these numbers better.
           </p>
+
+          {sf > 0 && result.categories.length > 0 && (
+            <AiWriteUp
+              enabled={aiEnabled()}
+              input={JSON.stringify({
+                squareFeet: sf,
+                units: units || null,
+                jobType: sp.type || null,
+                escalationPct: esc,
+                notes: "",
+                jobs: result.jobs.map(({ name, squareFeet, total, perSf, basis }) => ({ name, squareFeet, total, perSf, basis })),
+                categories: result.categories.map(({ category, avg, min, max, jobsWithIt, suggested }) => ({ category, avg, min, max, jobsWithIt, suggested })),
+                total: result.total,
+              })}
+            />
+          )}
 
           {sf > 0 && result.categories.length > 0 && (
             <form action={createProjectFromBid} className="card stack">
