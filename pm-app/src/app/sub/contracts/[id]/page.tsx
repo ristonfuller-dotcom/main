@@ -98,8 +98,11 @@ export default async function SubContractPage({
           <h2 style={{ margin: 0 }}>Send an invoice</h2>
           <input type="hidden" name="subcontract_id" value={id} />
           <div className="form-grid">
-            <label>Invoice #<input name="invoice_no" /></label>
-            <label>Date<input name="invoice_date" type="date" /></label>
+            <label>Invoice #<input name="invoice_no" required /></label>
+            <label>Invoice date<input name="invoice_date" type="date" /></label>
+            <label>Due date<input name="due_date" type="date" /></label>
+            <label>Work from<input name="period_from" type="date" /></label>
+            <label>Work to<input name="period_to" type="date" /></label>
             <label>Amount<input name="amount" inputMode="decimal" required placeholder={`Up to ${money(l.remaining)}`} /></label>
             <label className="wide">What it covers<input name="description" placeholder="e.g. Rough-in complete" /></label>
             <label className="wide">Your invoice (PDF or photo)<input name="file" type="file" accept="application/pdf,image/jpeg,image/png" required /></label>

@@ -166,21 +166,32 @@ export default async function SubPage({ params, searchParams }: { params: Promis
       <section className="card stack">
         <SubInvoiceTable invoices={inv.map((i) => ({ ...i, jobName: jobName.get(i.project_id), contractTitle: contractTitle.get(i.subcontract_id) }))} back={back} docs={docs} showJob bulk />
         {cs.length > 0 && (
-          <form action={enterInvoice} className="row">
-            <input type="hidden" name="back" value={back} />
-            <select name="subcontract_id" aria-label="Contract" required>
-              {cs.map((c) => (
-                <option key={c.id} value={c.id}>{jobName.get(c.project_id)}: {c.title}</option>
-              ))}
-            </select>
-            <input name="invoice_no" placeholder="Invoice #" style={{ width: 100 }} />
-            <input name="invoice_date" type="date" aria-label="Invoice date" />
-            <input name="amount" inputMode="decimal" placeholder="Amount" required style={{ width: 110 }} />
-            <input name="description" placeholder="What it covers" />
-            <input name="file" type="file" accept="application/pdf,image/jpeg,image/png" aria-label="Invoice PDF" />
-            <input name="waiver" type="file" accept="application/pdf,image/jpeg,image/png" aria-label="Lien waiver" title="Lien waiver (optional)" />
-            <button className="btn">Add invoice</button>
-          </form>
+          <details>
+            <summary>Add an invoice they emailed or mailed you</summary>
+            <form action={enterInvoice} className="stack" style={{ marginTop: "0.75rem" }}>
+              <input type="hidden" name="back" value={back} />
+              <div className="form-grid">
+                <label className="wide">
+                  Job and contract
+                  <select name="subcontract_id" required>
+                    {cs.map((c) => (
+                      <option key={c.id} value={c.id}>{jobName.get(c.project_id)}: {c.title}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>Invoice #<input name="invoice_no" /></label>
+                <label>Invoice date<input name="invoice_date" type="date" /></label>
+                <label>Due date<input name="due_date" type="date" /></label>
+                <label>Amount<input name="amount" inputMode="decimal" required /></label>
+                <label>Work from<input name="period_from" type="date" /></label>
+                <label>Work to<input name="period_to" type="date" /></label>
+                <label className="wide">What it covers<input name="description" placeholder="e.g. Rough-in complete" /></label>
+                <label className="wide">Invoice PDF or photo<input name="file" type="file" accept="application/pdf,image/jpeg,image/png" /></label>
+                <label className="wide">Lien waiver (optional)<input name="waiver" type="file" accept="application/pdf,image/jpeg,image/png" /></label>
+              </div>
+              <div><button className="btn primary">Add invoice</button></div>
+            </form>
+          </details>
         )}
       </section>
 

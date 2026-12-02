@@ -1,5 +1,5 @@
-import { approveInvoice, approveInvoices, markInvoicePaid, payInvoices, rejectInvoice, saveWaiver } from "@/app/(staff)/subs/actions";
-import { date, money } from "@/lib/format";
+import { approveInvoice, approveInvoices, markInvoicePaid, payInvoices, rejectInvoice, saveInvoiceDetails, saveWaiver } from "@/app/(staff)/subs/actions";
+import { date, money, todayLocal } from "@/lib/format";
 import type { DocLink } from "@/lib/files";
 import { DocLinks } from "./DocLinks";
 import { INVOICE_BADGE, INVOICE_STATUS_LABEL, WAIVER_LABEL, type SubInvoice } from "@/lib/subs";
@@ -30,6 +30,7 @@ export function SubInvoiceTable({
 }) {
   if (!invoices.length) return <p className="muted">No invoices here.</p>;
   const formId = `bulk-${back.replace(/\W/g, "")}${formKey ?? ""}`;
+  const today = todayLocal();
   const toApprove = invoices.filter((i) => i.status === "submitted");
   const toPay = invoices.filter((i) => i.status === "approved");
   const hidden = (id: string) => (
@@ -66,7 +67,14 @@ export function SubInvoiceTable({
                     )}
                   </td>
                 )}
-                <td className="nowrap">{date(i.invoice_date)}</td>
+                <td className="nowrap">
+                  {date(i.invoice_date)}
+                  {i.due_date ? (
+                    <div className={`small${i.status !== "paid" && i.status !== "rejected" && i.due_date < today ? " error" : " muted"}`}>
+                      Due {date(i.due_date)}
+                    </div>
+                  ) : null}
+                </td>
                 {showSub && <td>{i.subName}</td>}
                 {showJob && <td>{i.jobName}</td>}
                 <td>
@@ -77,6 +85,26 @@ export function SubInvoiceTable({
                 <td>
                   {i.contractTitle}
                   {i.description ? <div className="small muted">{i.description}</div> : null}
+                  {i.period_from || i.period_to ? (
+                    <div className="small muted">
+                      Work {i.period_from ? date(i.period_from) : "…"} to {i.period_to ? date(i.period_to) : "…"}
+                    </div>
+                  ) : null}
+                  {i.notes ? <div className="small">📝 {i.notes}</div> : null}
+                  <details className="no-print">
+                    <summary className="small">Details and notes</summary>
+                    <form action={saveInvoiceDetails} className="stack" style={{ marginTop: 4, minWidth: 240 }}>
+                      {hidden(i.id)}
+                      <label className="small">Invoice #<input name="invoice_no" defaultValue={i.invoice_no ?? ""} /></label>
+                      <label className="small">Invoice date<input name="invoice_date" type="date" defaultValue={i.invoice_date} /></label>
+                      <label className="small">Due date<input name="due_date" type="date" defaultValue={i.due_date ?? ""} /></label>
+                      <label className="small">Work from<input name="period_from" type="date" defaultValue={i.period_from ?? ""} /></label>
+                      <label className="small">Work to<input name="period_to" type="date" defaultValue={i.period_to ?? ""} /></label>
+                      <label className="small">What it covers<input name="description" defaultValue={i.description ?? ""} /></label>
+                      <label className="small">Your notes (not shown to the sub)<textarea name="notes" rows={2} defaultValue={i.notes ?? ""} /></label>
+                      <button className="btn small">Save</button>
+                    </form>
+                  </details>
                   {i.status === "rejected" && i.reject_reason ? <div className="small muted">Rejected: {i.reject_reason}</div> : null}
                 </td>
                 <td className="right">

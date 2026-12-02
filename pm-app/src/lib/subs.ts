@@ -9,6 +9,10 @@ export type SubInvoice = {
   invoice_date: string;
   amount: number;
   description: string | null;
+  due_date?: string | null;
+  period_from?: string | null;
+  period_to?: string | null;
+  notes?: string | null;
   status: "submitted" | "approved" | "paid" | "rejected";
   reject_reason: string | null;
   paid_date: string | null;

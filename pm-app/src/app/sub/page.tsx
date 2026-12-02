@@ -109,8 +109,11 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
                 ))}
               </select>
             </label>
-            <label>Invoice #<input name="invoice_no" /></label>
-            <label>Date<input name="invoice_date" type="date" /></label>
+            <label>Invoice #<input name="invoice_no" required /></label>
+            <label>Invoice date<input name="invoice_date" type="date" /></label>
+            <label>Due date<input name="due_date" type="date" /></label>
+            <label>Work from<input name="period_from" type="date" /></label>
+            <label>Work to<input name="period_to" type="date" /></label>
             <label>Amount<input name="amount" inputMode="decimal" required /></label>
             <label className="wide">What it covers<input name="description" placeholder="e.g. Rough-in complete" /></label>
             <label className="wide">Your invoice (PDF or photo)<input name="file" type="file" accept="application/pdf,image/jpeg,image/png" required /></label>

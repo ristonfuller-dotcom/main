@@ -40,7 +40,7 @@ export default async function ProjectPage({
     supabase.from("equipment").select(EQUIPMENT_COLUMNS).eq("project_id", id).order("name"),
     clientFeaturesOn(),
     supabase.from("subcontracts").select("id, scope_id, sub_id, title, amount").eq("project_id", id).order("created_at"),
-    supabase.from("sub_invoices").select("id, subcontract_id, invoice_no, invoice_date, description, paid_date, amount, status, retainage_held, is_retainage_release").eq("project_id", id).order("invoice_date"),
+    supabase.from("sub_invoices").select("id, subcontract_id, invoice_no, invoice_date, due_date, period_from, period_to, notes, description, paid_date, paid_ref, amount, status, retainage_held, is_retainage_release").eq("project_id", id).order("invoice_date"),
     supabase.from("subs").select("id, name"),
   ]);
   const scopeRows = (scopes ?? []) as PipeScope[];
@@ -64,7 +64,7 @@ export default async function ProjectPage({
   );
   const pt = pipelineTotals(pipe);
   const subNames = new Map((subs ?? []).map((x) => [x.id as string, x.name as string]));
-  type InvRow = { id: string; subcontract_id: string; invoice_no: string | null; invoice_date: string; description: string | null; paid_date: string | null; amount: number; status: string };
+  type InvRow = { id: string; subcontract_id: string; invoice_no: string | null; invoice_date: string; due_date: string | null; period_from: string | null; period_to: string | null; notes: string | null; description: string | null; paid_date: string | null; paid_ref: string | null; amount: number; status: string };
   const invRows = (subInv ?? []) as InvRow[];
   const bidRows = (bids ?? []) as { scope_id: string; sub_id: string; amount: number; status: string }[];
   const { data: invDocs } = invRows.length
@@ -77,14 +77,15 @@ export default async function ProjectPage({
     if (inv.length)
       return (
         <table>
-          <thead><tr><th>Date</th><th>Invoice #</th><th>What for</th><th>Status</th><th className="num">Amount</th><th /></tr></thead>
+          <thead><tr><th>Date</th><th>Invoice #</th><th>What for</th><th>Work period</th><th>Status</th><th className="num">Amount</th><th /></tr></thead>
           <tbody>
             {inv.map((i) => (
               <tr key={i.id}>
-                <td className="nowrap">{date(i.invoice_date)}</td>
+                <td className="nowrap">{date(i.invoice_date)}{i.due_date ? <div className="small muted">Due {date(i.due_date)}</div> : null}</td>
                 <td className="small">{i.invoice_no}</td>
-                <td className="small">{i.description}</td>
-                <td className="small">{i.status === "paid" ? `Paid ${date(i.paid_date)}` : i.status === "submitted" ? "To approve" : i.status === "approved" ? "To pay" : "Rejected"}</td>
+                <td className="small">{i.description}{i.notes ? <div>📝 {i.notes}</div> : null}</td>
+                <td className="small nowrap">{i.period_from || i.period_to ? `${i.period_from ? date(i.period_from) : "…"} to ${i.period_to ? date(i.period_to) : "…"}` : ""}</td>
+                <td className="small">{i.status === "paid" ? `Paid ${date(i.paid_date)}${i.paid_ref ? ` · ${i.paid_ref}` : ""}` : i.status === "submitted" ? "To approve" : i.status === "approved" ? "To pay" : "Rejected"}</td>
                 <td className="num">{money(i.amount)}</td>
                 <td className="small">{pdfOf.get(i.id) ? <a href={`/files/${pdfOf.get(i.id)}`} target="_blank" rel="noopener noreferrer">📄 PDF</a> : null}</td>
               </tr>

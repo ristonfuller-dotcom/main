@@ -574,7 +574,7 @@ d("database rules", () => {
       const [s] = await as<{ id: string }>(crew, "insert into subs (name, email) values ('Nome Siding', 'n@siding.com') returning id");
       const n = await signUp("n@siding.com");
       const [c] = await as<{ id: string }>(crew, "insert into subcontracts (project_id, sub_id, title, amount) values ($1, $2, 'Siding', 9000) returning id", [p.id, s.id]);
-      const bill = () => as(n, "select submit_sub_invoice($1, 'S-1', null, 1000, null)", [c.id]);
+      const bill = (no = "S-1") => as(n, "select submit_sub_invoice($1, $2, null, 1000, null)", [c.id, no]);
       await expect(bill()).rejects.toThrow(/Liability insurance certificate.*Workers comp.*W-9/);
       // Staff can still enter one for them.
       await as(crew, "select submit_sub_invoice($1, 'S-0', null, 500, null)", [c.id]);
@@ -588,7 +588,10 @@ d("database rules", () => {
       await admin("update subs set insurance_expires = current_date - 1 where id = $1", [s.id]);
       await expect(bill()).rejects.toThrow(/expired/);
       await as(owner, "update company_settings set require_paperwork = false");
-      await bill();
+      // The same invoice number can't be sent twice, and subs must give one.
+      await expect(bill("s-1 ")).rejects.toThrow(/already sent/);
+      await expect(bill("")).rejects.toThrow(/invoice number/);
+      await bill("S-2");
       await as(owner, "update company_settings set require_paperwork = true");
       expect(await as(clientUser, "select sub_paperwork_missing($1) as m", [s.id])).toEqual([{ m: null }]);
       await expect(as(clientUser, "select sub_update_paperwork(null, null, null)")).rejects.toThrow(/Only a sub/);

@@ -201,6 +201,29 @@ export async function markInvoicePaid(fd: FormData) {
   done(backTo(fd, "/subs"), error?.message, "Marked paid.");
 }
 
+/** Fix or fill in an invoice's details, and keep a note on it (staff only). */
+export async function saveInvoiceDetails(fd: FormData) {
+  await requireStaff();
+  const from = text(fd, "period_from");
+  const to = text(fd, "period_to");
+  const back = backTo(fd, "/bills");
+  if (from && to && to < from) go(back, "The work period ends before it starts.");
+  const supabase = await createClient();
+  const { error } = await supabase
+    .from("sub_invoices")
+    .update({
+      invoice_no: text(fd, "invoice_no"),
+      invoice_date: text(fd, "invoice_date") ?? todayLocal(),
+      due_date: text(fd, "due_date"),
+      period_from: from,
+      period_to: to,
+      description: text(fd, "description"),
+      notes: text(fd, "notes"),
+    })
+    .eq("id", text(fd, "invoice_id")!);
+  done(back, error?.message, "Invoice details saved.");
+}
+
 /** Staff drop in an invoice (and its PDF) that a sub emailed or mailed. */
 export async function enterInvoice(fd: FormData) {
   await requireStaff();

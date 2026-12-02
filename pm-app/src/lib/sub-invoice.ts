@@ -27,6 +27,9 @@ export async function submitInvoiceFromForm(supabase: DB, fd: FormData): Promise
     p_invoice_date: text(fd, "invoice_date"),
     p_amount: num(fd, "amount"),
     p_description: text(fd, "description") ?? "",
+    p_due_date: text(fd, "due_date"),
+    p_period_from: text(fd, "period_from"),
+    p_period_to: text(fd, "period_to"),
   });
   if (error) return error.message;
   if (!file && !waiver) return null;

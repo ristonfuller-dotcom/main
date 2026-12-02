@@ -183,8 +183,12 @@ export default async function BillsPage({
                 </select>
               </label>
               <label>Invoice #<input name="invoice_no" /></label>
-              <label>Date<input name="invoice_date" type="date" /></label>
+              <label>Invoice date<input name="invoice_date" type="date" /></label>
+              <label>Due date<input name="due_date" type="date" /></label>
               <label>Amount<input name="amount" inputMode="decimal" required /></label>
+              <label>Work from<input name="period_from" type="date" /></label>
+              <label>Work to<input name="period_to" type="date" /></label>
+              <label className="wide">What it covers<input name="description" placeholder="e.g. Rough-in complete" /></label>
               <label className="wide">PDF or photo<input name="file" type="file" accept="application/pdf,image/jpeg,image/png" /></label>
             </div>
             <div><button className="btn primary">Add invoice</button></div>
