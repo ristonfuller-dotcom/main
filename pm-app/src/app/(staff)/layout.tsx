@@ -13,6 +13,7 @@ export default async function StaffLayout({ children }: { children: React.ReactN
         <nav>
           <Link href="/today">Today</Link>
           <Link href="/projects">Projects</Link>
+          <Link href="/schedule">Schedule</Link>
           <Link href="/clients">Clients</Link>
           <Link href="/subs">Subs</Link>
           <Link href="/catalog">Price list</Link>

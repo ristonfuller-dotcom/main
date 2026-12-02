@@ -110,7 +110,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
     <li key={t.id} className="today-item">
       <form action={setDone}>
         <input type="hidden" name="id" value={t.id} /><input type="hidden" name="done" value="1" />
-        <button className="check" aria-label="Done" title="Done">✓</button>
+        <button className="tick" aria-label="Done" title="Done">✓</button>
       </form>
       <div className="grow">
         <div>{t.kind === "punch" && <span className="small muted">Punch: </span>}{t.title}</div>
@@ -176,7 +176,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
               <summary className="small">Someday ({someday.length})</summary>
               <ul className="today-list">{someday.map((t) => (
                 <li key={t.id} className="today-item">
-                  <form action={setDone}><input type="hidden" name="id" value={t.id} /><input type="hidden" name="done" value="1" /><button className="check" aria-label="Done">✓</button></form>
+                  <form action={setDone}><input type="hidden" name="id" value={t.id} /><input type="hidden" name="done" value="1" /><button className="tick" aria-label="Done">✓</button></form>
                   <div className="grow">{t.title}<div className="small muted">{t.project_id ? jobName.get(t.project_id) : "General"}</div></div>
                   <form action={moveItem} className="row move"><input type="hidden" name="id" value={t.id} /><input type="hidden" name="when" value="today" /><button className="btn small">Today</button></form>
                   <form action={deleteItem}><input type="hidden" name="id" value={t.id} /><button className="btn small danger" aria-label="Delete">×</button></form>
@@ -189,7 +189,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
               <summary className="small">Done today ({doneToday.length})</summary>
               <ul className="today-list">{doneToday.map((t) => (
                 <li key={t.id} className="today-item done">
-                  <form action={setDone}><input type="hidden" name="id" value={t.id} /><input type="hidden" name="done" value="0" /><button className="check on" aria-label="Undo">✓</button></form>
+                  <form action={setDone}><input type="hidden" name="id" value={t.id} /><input type="hidden" name="done" value="0" /><button className="tick on" aria-label="Undo">✓</button></form>
                   <div className="grow">{t.title}</div>
                 </li>
               ))}</ul>

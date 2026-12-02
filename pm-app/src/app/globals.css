@@ -75,6 +75,7 @@ main.page { max-width: 1200px; margin: 0 auto; padding: 1rem; }
 /* Forms */
 label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.85rem; color: var(--muted); font-weight: 500; }
 label.check { flex-direction: row; align-items: center; gap: 0.4rem; color: var(--text); }
+label.check input { flex: none; }
 input, select, textarea {
   font: inherit;
   color: var(--text);
@@ -229,9 +230,9 @@ details summary { cursor: pointer; font-weight: 600; }
 .today-item .move { gap: 0.25rem; opacity: 0.55; }
 .today-item:hover .move { opacity: 1; }
 .today-item.done .grow { color: var(--muted); text-decoration: line-through; }
-.check { width: 1.6rem; height: 1.6rem; border-radius: 50%; border: 2px solid var(--border); background: transparent; color: transparent; cursor: pointer; font-weight: 700; flex: none; }
-.check:hover { border-color: var(--good); color: var(--good); }
-.check.on { background: var(--good); border-color: var(--good); color: #fff; }
+.tick { width: 1.6rem; height: 1.6rem; border-radius: 50%; border: 2px solid var(--border); background: transparent; color: transparent; cursor: pointer; font-weight: 700; flex: none; }
+.tick:hover { border-color: var(--good); color: var(--good); }
+.tick.on { background: var(--good); border-color: var(--good); color: #fff; }
 .needs { list-style: none; padding: 0; margin: 0.5rem 0; display: grid; gap: 0.4rem; }
 .needs li { padding-left: 0.75rem; border-left: 3px solid var(--border); }
 .needs li.bad { border-left-color: var(--bad); }
