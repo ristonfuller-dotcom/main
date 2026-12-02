@@ -17,12 +17,15 @@ if not exist ".env.local" (
   > ".env.local" echo PM_LOCAL=1
 )
 
-if not exist "node_modules" (
+rem Install on first run, and again whenever an update changes the package list.
+fc /b "package-lock.json" "node_modules\.pm-installed-lock" >nul 2>&1
+if errorlevel 1 (
   echo.
-  echo  First run: installing. This takes a few minutes and only happens once.
+  echo  Installing. This takes a few minutes the first time and after an update.
   echo.
   call npm install
   if errorlevel 1 goto failed
+  copy /y "package-lock.json" "node_modules\.pm-installed-lock" >nul
 )
 
 echo.
