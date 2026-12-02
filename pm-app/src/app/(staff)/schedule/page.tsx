@@ -2,6 +2,7 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { date, todayLocal } from "@/lib/format";
 import { Gantt } from "@/components/Gantt";
+import { PrintButton } from "@/components/PrintButton";
 import { MiniCalendar } from "@/components/MiniCalendar";
 import { taskMarks } from "@/lib/calendar-marks";
 import { jobProgress } from "@/lib/schedule";
@@ -37,6 +38,10 @@ export default async function AllSchedulesPage() {
           <h1>Schedule</h1>
           <div className="small muted">Every job in one place. To add or change tasks, open the job&apos;s schedule.</div>
         </div>
+        <div className="row no-print" style={{ gap: "0.5rem" }}>
+          <PrintButton />
+          <a className="btn" href="/exports/schedule">Download Excel</a>
+        </div>
       </div>
 
       <div className="sched-wrap">
@@ -64,7 +69,7 @@ export default async function AllSchedulesPage() {
           </div>
         )}
       </section>
-      <aside className="card sched-cal"><MiniCalendar today={today} marks={taskMarks(tasks.filter((t) => jobName.has(t.project_id)), (t) => `${jobName.get((t as Task).project_id)}: ${t.name}`)} /></aside>
+      <aside className="card sched-cal no-print"><MiniCalendar today={today} marks={taskMarks(tasks.filter((t) => jobName.has(t.project_id)), (t) => `${jobName.get((t as Task).project_id)}: ${t.name}`)} /></aside>
       </div>
 
       {jobs.map((j) => {

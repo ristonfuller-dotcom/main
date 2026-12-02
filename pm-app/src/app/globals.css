@@ -260,6 +260,15 @@ details summary { cursor: pointer; font-weight: 600; }
 .sched-wrap > .card { margin-top: 0; margin-bottom: 0; }
 .sched-wrap { margin-bottom: 1rem; }
 @media (max-width: 1000px) { .sched-wrap { grid-template-columns: 1fr; } .sched-cal { max-width: 320px; } }
+.print-title { margin-bottom: 0.75rem; padding-bottom: 0.5rem; border-bottom: 3px solid var(--gold); }
+.print-table { width: 100%; margin-top: 0.5rem; }
+.print-sheet { background: #fff; padding: 1rem; border: 2px solid #111; }
+@media print {
+  .sched-wrap { display: block; }
+  .print-sheet { border: none; padding: 0; }
+  .gantt-row, .print-table tr { break-inside: avoid; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
 .mini-cal { font-size: 0.85rem; }
 .mini-cal-today { font-weight: 700; padding-bottom: 0.5rem; margin-bottom: 0.5rem; border-bottom: 2px solid #111; }
 .mini-cal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.35rem; }

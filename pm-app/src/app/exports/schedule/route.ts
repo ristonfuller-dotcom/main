@@ -1,0 +1,53 @@
+import { NextResponse } from "next/server";
+import { getProfile } from "@/lib/auth";
+import { toCsv } from "@/lib/qbo";
+import { createClient } from "@/lib/supabase/server";
+
+type Task = { project_id: string; name: string; start_date: string; end_date: string; sub_id: string | null; status: string; percent_complete: number; after_task_id: string | null; notes: string | null; id: string };
+
+const mdY = (iso: string) => { const [y, m, d] = iso.split("-"); return `${m}/${d}/${y}`; };
+const STATUS: Record<string, string> = { done: "Done", in_progress: "In progress", not_started: "Not started" };
+
+/** Schedule as a spreadsheet (opens in Excel). ?project=<id> for one job, otherwise every open job. */
+export async function GET(req: Request) {
+  const profile = await getProfile();
+  if (profile?.role !== "owner" && profile?.role !== "crew") return new NextResponse("Not found", { status: 404 });
+  const supabase = await createClient();
+  const projectId = new URL(req.url).searchParams.get("project");
+  let q = supabase.from("schedule_tasks").select("id, project_id, name, start_date, end_date, sub_id, status, percent_complete, after_task_id, notes").order("start_date").order("sort");
+  if (projectId) q = q.eq("project_id", projectId);
+  const [{ data: rows }, { data: projects }, { data: subs }] = await Promise.all([
+    q,
+    supabase.from("projects").select("id, name, status"),
+    supabase.from("subs").select("id, name"),
+  ]);
+  const jobs = new Map(((projects ?? []) as { id: string; name: string; status: string }[]).map((p) => [p.id, p]));
+  const subName = new Map((subs ?? []).map((s) => [s.id as string, s.name as string]));
+  let tasks = (rows ?? []) as Task[];
+  if (!projectId) tasks = tasks.filter((t) => { const j = jobs.get(t.project_id); return j && !["lost", "done"].includes(j.status); });
+  const taskName = new Map(tasks.map((t) => [t.id, t.name]));
+  const days = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000) + 1;
+  const csv = toCsv([
+    ["Job", "Task", "Sub", "Start", "Finish", "Days", "% done", "Status", "Starts after", "Notes"],
+    ...tasks.map((t) => [
+      jobs.get(t.project_id)?.name ?? "",
+      t.name,
+      t.sub_id ? subName.get(t.sub_id) ?? "" : "",
+      mdY(t.start_date),
+      mdY(t.end_date),
+      days(t.start_date, t.end_date),
+      t.status === "done" ? 100 : t.percent_complete,
+      STATUS[t.status] ?? t.status,
+      t.after_task_id ? taskName.get(t.after_task_id) ?? "" : "",
+      t.notes ?? "",
+    ]),
+  ]);
+  const job = projectId ? jobs.get(projectId)?.name : null;
+  const slug = (job ?? "all-jobs").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "").toLowerCase() || "job";
+  return new NextResponse("﻿" + csv, {
+    headers: {
+      "Content-Type": "text/csv; charset=utf-8",
+      "Content-Disposition": `attachment; filename="schedule-${slug}-${new Date().toISOString().slice(0, 10)}.csv"`,
+    },
+  });
+}
