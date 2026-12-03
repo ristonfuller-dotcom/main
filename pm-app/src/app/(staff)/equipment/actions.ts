@@ -71,6 +71,40 @@ export async function saveEquipment(fd: FormData) {
   go(`/equipment/${id}`, error ? { error: friendly(error.message) } : { ok: "Saved." });
 }
 
+/**
+ * Copy an item's details into a new item in the yard, then open it for editing.
+ * The ID number and serial belong to one physical item, so they start blank.
+ * Photos and move history stay with the original.
+ */
+export async function duplicateEquipment(fd: FormData) {
+  await requireStaff();
+  const id = text(fd, "id")!;
+  const supabase = await createClient();
+  const { data: src } = await supabase
+    .from("equipment")
+    .select("name, category, quantity, status, notes")
+    .eq("id", id)
+    .maybeSingle();
+  if (!src) go("/equipment", { error: "That item is gone." });
+  const s = src as { name: string; category: string | null; quantity: number; status: string; notes: string | null };
+  const { data, error } = await supabase
+    .from("equipment")
+    .insert({
+      name: `${s.name} (copy)`,
+      category: s.category,
+      quantity: s.quantity,
+      status: s.status === "retired" ? "ok" : s.status,
+      notes: s.notes,
+      project_id: null,
+    })
+    .select("id")
+    .single();
+  if (error || !data) go(`/equipment/${id}`, { error: error?.message ?? "Could not copy the item." });
+  const newId = (data as { id: string }).id;
+  revalidatePath("/equipment");
+  redirect(`/equipment/${newId}?edit=1&ok=${encodeURIComponent("Copied. Change the name and give it an ID number, then Save.")}`);
+}
+
 /** Move the checked items to a job, or back to the yard. */
 export async function moveEquipment(fd: FormData) {
   await requireStaff();

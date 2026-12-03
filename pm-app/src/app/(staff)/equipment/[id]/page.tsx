@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { date, todayLocal } from "@/lib/format";
 import { EQUIPMENT_CATEGORIES, EQUIPMENT_COLUMNS, EQUIPMENT_STATUS_LABEL, daysSince, type Equipment } from "@/lib/equipment";
-import { deleteEquipment, deleteEquipmentPhoto, moveEquipment, saveEquipment, uploadEquipmentPhotos } from "../actions";
+import { deleteEquipment, deleteEquipmentPhoto, duplicateEquipment, moveEquipment, saveEquipment, uploadEquipmentPhotos } from "../actions";
 
 export const metadata = { title: "Equipment" };
 
@@ -14,10 +14,10 @@ export default async function EquipmentItemPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ ok?: string; error?: string }>;
+  searchParams: Promise<{ ok?: string; error?: string; edit?: string }>;
 }) {
   const { id } = await params;
-  const { ok, error } = await searchParams;
+  const { ok, error, edit } = await searchParams;
   const supabase = await createClient();
   const { data: row } = await supabase.from("equipment").select(EQUIPMENT_COLUMNS).eq("id", id).maybeSingle();
   if (!row) notFound();
@@ -46,6 +46,10 @@ export default async function EquipmentItemPage({
             <span className={e.status === "repair" ? "late" : ""}>{EQUIPMENT_STATUS_LABEL[e.status]}</span>
           </div>
         </div>
+        <form action={duplicateEquipment}>
+          <input type="hidden" name="id" value={e.id} />
+          <button className="btn" title="Make a new item with the same details">Duplicate</button>
+        </form>
       </div>
       {ok && <p className="success">{ok}</p>}
       {error && <p className="error">{error}</p>}
@@ -131,12 +135,12 @@ export default async function EquipmentItemPage({
         )}
       </section>
 
-      <details className="card">
+      <details className="card" open={edit === "1"}>
         <summary>Edit details (name, ID, condition)</summary>
         <form action={saveEquipment} className="stack" style={{ marginTop: "0.75rem" }}>
           <input type="hidden" name="id" value={e.id} />
           <div className="form-grid">
-            <label>What is it<input name="name" required defaultValue={e.name} /></label>
+            <label>What is it<input name="name" required defaultValue={e.name} autoFocus={edit === "1"} /></label>
             <label>
               Kind
               <input name="category" list="equipment-kinds" defaultValue={e.category ?? ""} />
