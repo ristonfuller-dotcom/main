@@ -64,7 +64,7 @@ and hosting below.
 The online version runs the same built-in database as the PC copy, kept on a
 Railway volume so it survives restarts and redeploys.
 
-1. Service settings: Root Directory `pm-app`, the branch to deploy, and a
+1. Service settings: Root Directory `pm-app`, branch `main`, and a
    volume mounted at `/data`. `railway.json` sets the build and start commands.
 2. Variables:
    - `PM_LOCAL=1`, `PM_ONLINE=1`, `PM_LOCAL_DATA_DIR=/data/app`
