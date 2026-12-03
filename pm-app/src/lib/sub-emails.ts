@@ -74,33 +74,51 @@ export async function emailInvites(scopeIds: string[], opts: { subIds?: string[]
   return { sent, logged: rows.length };
 }
 
-/** After an award: the winner signs their contract; the others hear it went another way. */
-export async function emailAwardResults(contractId: string, origin?: string) {
-  const [c] = await q<{ id: string; sub_id: string; project_id: string; scope_id: string | null; title: string; amount: number; job: string; sign_required: boolean }>(
-    `select c.id, c.sub_id, c.project_id, c.scope_id, c.title, c.amount, p.name as job, c.sign_required
-       from public.subcontracts c join public.projects p on p.id = c.project_id where c.id = $1`,
+/** The contract is filled in and sent: the sub opens it in their portal and signs. */
+export async function emailContractSent(contractId: string, origin?: string) {
+  const [c] = await q<{ id: string; sub_id: string; project_id: string; scope_id: string | null; title: string; amount: number; job: string; sign_required: boolean; start_date: string | null; finish_date: string | null }>(
+    `select c.id, c.sub_id, c.project_id, c.scope_id, c.title, c.amount, p.name as job, c.sign_required, c.start_date, c.finish_date
+       from public.subcontracts c join public.projects p on p.id = c.project_id where c.id = $1 and c.sent_at is not null`,
     [contractId],
   );
   if (!c) return;
-  const from = await company();
+  const dates = c.start_date ? `Start ${day(c.start_date)}${c.finish_date ? `, finish ${day(c.finish_date)}` : ""}.` : "";
   await emailSub(
     {
       kind: "awarded",
       subId: c.sub_id,
       projectId: c.project_id,
-      subject: `You got it: ${c.title} at ${c.job}`,
+      subject: c.scope_id ? `You got it: ${c.title} at ${c.job}` : `Contract to sign: ${c.title} at ${c.job}`,
       body: [
-        `Your bid of ${money(c.amount)} for ${c.title} at ${c.job} was accepted.`,
+        [
+          c.scope_id
+            ? `Your bid of ${money(c.amount)} for ${c.title} at ${c.job} was accepted.`
+            : `Here is your contract for ${c.title} at ${c.job}: ${money(c.amount)}.`,
+          dates,
+        ].filter(Boolean).join(" "),
         "",
         c.sign_required
           ? "Please open your contract, read it, and sign it at the bottom. You can send invoices once it's signed."
           : "Your contract is in your portal.",
+        "You can see the job schedule in your portal too.",
       ].join("\n"),
       linkPath: `/sub/contracts/${c.id}`,
       dedupeKey: `awarded:${c.id}`,
     },
     origin,
   );
+}
+
+/** After an award: the others hear it went another way. The winner hears when their contract is sent. */
+export async function emailAwardResults(contractId: string, origin?: string) {
+  const [c] = await q<{ sub_id: string; project_id: string; scope_id: string | null; title: string; job: string }>(
+    `select c.sub_id, c.project_id, c.scope_id, c.title, p.name as job
+       from public.subcontracts c join public.projects p on p.id = c.project_id where c.id = $1`,
+    [contractId],
+  );
+  if (!c) return;
+  const from = await company();
+  await emailContractSent(contractId, origin);
   if (!c.scope_id) return;
   const others = await q<{ sub_id: string }>(
     "select sub_id from public.sub_bids where scope_id = $1 and sub_id <> $2 and status = 'not_selected'",

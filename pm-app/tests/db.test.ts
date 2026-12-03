@@ -378,6 +378,10 @@ d("database rules", () => {
       expect(line.committed_cost).toBe("36500.00");
       await expect(as(subUserB, "select submit_bid($1, 30000)", [scopeId])).rejects.toThrow(/no longer taking bids/);
       expect(await as(subUserB, "select id from subcontracts")).toHaveLength(0);
+      // The award is a draft until staff send it: the winner can't see it yet.
+      expect(await as(subUserA, "select id from subcontracts")).toHaveLength(0);
+      await as(crew, "update subcontracts set sent_at = now() where scope_id = $1", [scopeId]);
+      expect(await as(subUserA, "select id from subcontracts")).toHaveLength(1);
     });
 
     it("lets a sub bill their contract, and approval adds it to job costs", async () => {
@@ -782,6 +786,10 @@ d("database rules", () => {
       await admin("update company_settings set subcontract_terms = 'Terms v1'");
       [{ award_bid: contract }] = await as<{ award_bid: string }>(crew, "select award_bid($1)", [bidId]);
       await admin("update company_settings set subcontract_terms = 'Terms v2'");
+      // A draft is hidden from the sub and can't be signed.
+      expect(await as(subUser, "select id from subcontracts where id = $1", [contract])).toHaveLength(0);
+      await expect(as(subUser, "select sign_subcontract($1, 'Pat Framer')", [contract])).rejects.toThrow(/isn't yours/);
+      await as(crew, "update subcontracts set scope_of_work = 'Frame it all', start_date = current_date + 10, finish_date = current_date + 40, special_terms = 'Crane day is the 14th', sent_at = now() where id = $1", [contract]);
       const [c] = await as<{ terms: string; signed_at: string | null; sign_required: boolean }>(subUser, "select terms, signed_at, sign_required from subcontracts where id = $1", [contract]);
       expect(c).toEqual({ terms: "Terms v1", signed_at: null, sign_required: true });
       const bill = "select submit_sub_invoice($1, $2, current_date, $3, 'Walls')";
@@ -792,6 +800,32 @@ d("database rules", () => {
       const [signed] = await admin<{ signed_name: string; signed_how: string }>("select signed_name, signed_how from subcontracts where id = $1", [contract]);
       expect(signed).toEqual({ signed_name: "Pat Framer", signed_how: "portal" });
       await as(subUser, bill, [contract, "F-1", 50000]);
+      // Signed: the wording is locked, but a change order can still move the price.
+      await expect(as(crew, "update subcontracts set scope_of_work = 'Less' where id = $1", [contract])).rejects.toThrow(/wording is locked/);
+      await expect(as(crew, "update subcontracts set finish_date = current_date + 90 where id = $1", [contract])).rejects.toThrow(/wording is locked/);
+      await as(crew, "update subcontracts set amount = amount + 1000 where id = $1", [contract]);
+      await as(crew, "update subcontracts set amount = amount - 1000 where id = $1", [contract]);
+    });
+
+    it("shows a sub the live schedule of their jobs, their own work marked, other trades without names", async () => {
+      const [elec] = await as<{ id: string }>(crew, "insert into subs (name, trade) values ('Sparky Electric', 'Electrical') returning id");
+      await as(crew, "insert into schedule_tasks (project_id, name, start_date, end_date, sub_id, sort) values ($1, 'Framing', current_date, current_date + 20, $2, 1), ($1, 'Rough electrical', current_date + 21, current_date + 30, $3, 2), ($1, 'Inspection', current_date + 31, current_date + 31, null, 3)", [job, sub, elec.id]);
+      const rows = await as<{ name: string; mine: boolean; trade: string | null; project_name: string }>(subUser, "select name, mine, trade, project_name from sub_schedule()");
+      expect(rows).toEqual([
+        { name: "Framing", mine: true, trade: null, project_name: "Follow-up job" },
+        { name: "Rough electrical", mine: false, trade: "Electrical", project_name: "Follow-up job" },
+        { name: "Inspection", mine: false, trade: null, project_name: "Follow-up job" },
+      ]);
+      // A date moved by the office shows up right away.
+      await as(crew, "update schedule_tasks set start_date = current_date + 25, end_date = current_date + 35 where name = 'Rough electrical' and project_id = $1", [job]);
+      const [moved] = await as<{ start_date: Date }>(subUser, "select start_date from sub_schedule() where name = 'Rough electrical'");
+      const [{ d }] = await admin<{ d: Date }>("select current_date + 25 as d");
+      expect(moved.start_date).toEqual(d);
+      // Someone with no contract or task on the job sees nothing from it.
+      expect(await as(otherUser, "select * from sub_schedule()")).toHaveLength(0);
+      expect(await as(crew, "select * from sub_schedule()")).toHaveLength(0);
+      // Still only their own rows in the table itself.
+      expect(await as(subUser, "select name from schedule_tasks where project_id = $1", [job])).toEqual([{ name: "Framing" }]);
     });
 
     it("won't mark a bill paid until the checklist is green, including the last payment's unconditional waiver", async () => {

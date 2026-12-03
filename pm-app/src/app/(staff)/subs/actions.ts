@@ -144,33 +144,14 @@ export async function awardBid(fd: FormData) {
   const scopeId = text(fd, "id")!;
   const supabase = await createClient();
   const { data: contractId, error } = await supabase.rpc("award_bid", { p_bid_id: text(fd, "bid_id") });
-  if (!error && contractId) await emailAwardResults(contractId as string, await requestOrigin());
-  done(`/projects/${projectId}/scopes/${scopeId}`, error?.message, "Awarded. It's now the sub's contract and in the job's budget. They sign it in their portal, then their invoices show up on Bills.");
-}
-
-/** A contract with a sub that didn't go through bidding. */
-export async function addSubcontract(fd: FormData) {
-  await requireStaff();
-  const projectId = text(fd, "project_id")!;
-  const path = `/projects/${projectId}/scopes`;
-  const subId = text(fd, "sub_id");
-  const title = text(fd, "title");
-  const amount = num(fd, "amount");
-  if (!subId || !title || !(amount > 0)) go(path, "Pick a sub, describe the work and enter the amount.");
-  const lineId = text(fd, "budget_line_id");
-  const supabase = await createClient();
-  const { error } = await supabase
-    .from("subcontracts")
-    .insert({ project_id: projectId, sub_id: subId, title, amount, budget_line_id: lineId });
-  if (error) go(path, error.message);
-  if (lineId) {
-    const { data: line } = await supabase.from("budget_lines").select("committed_cost").eq("id", lineId).maybeSingle();
-    await supabase
-      .from("budget_lines")
-      .update({ committed_cost: Number(line?.committed_cost ?? 0) + amount })
-      .eq("id", lineId);
-  }
-  go(path);
+  if (error || !contractId) go(`/projects/${projectId}/scopes/${scopeId}`, error?.message ?? "Couldn't award that bid.");
+  // The other bidders hear now. The winner hears once you send the filled-in contract.
+  await emailAwardResults(contractId as string, await requestOrigin());
+  done(
+    `/projects/${projectId}/contracts/${contractId}`,
+    null,
+    "Awarded and added to the job's budget. Now fill in the scope and dates, then send the contract to the sub to sign.",
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -389,5 +370,7 @@ export async function markContractSigned(fd: FormData) {
     .update({ signed_at: new Date().toISOString(), signed_name: name, signed_how: "paper" })
     .eq("id", text(fd, "contract_id")!)
     .is("signed_at", null);
+  // Signed on paper counts as sent: it shows in their portal.
+  if (!error) await supabase.from("subcontracts").update({ sent_at: new Date().toISOString() }).eq("id", text(fd, "contract_id")!).is("sent_at", null);
   done(back, error?.message, "Marked signed.");
 }

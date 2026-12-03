@@ -11,6 +11,13 @@ export type ContractView = {
   amount: number;
   created_at: string;
   terms: string | null;
+  scope_of_work: string | null;
+  start_date: string | null;
+  finish_date: string | null;
+  special_terms: string | null;
+  sent_at: string | null;
+  budget_line_id: string | null;
+  scope_id: string | null;
   sign_required: boolean;
   signed_at: string | null;
   signed_name: string | null;
@@ -63,6 +70,13 @@ export async function loadContract(supabase: DB, id: string): Promise<ContractVi
     amount: Number(c.amount),
     created_at: c.created_at as string,
     terms: (c.terms as string | null) ?? null,
+    scope_of_work: (c.scope_of_work as string | null) ?? null,
+    start_date: (c.start_date as string | null) ?? null,
+    finish_date: (c.finish_date as string | null) ?? null,
+    special_terms: (c.special_terms as string | null) ?? null,
+    sent_at: (c.sent_at as string | null) ?? null,
+    budget_line_id: (c.budget_line_id as string | null) ?? null,
+    scope_id: scopeId,
     sign_required: c.sign_required !== false,
     signed_at: (c.signed_at as string | null) ?? null,
     signed_name: (c.signed_name as string | null) ?? null,

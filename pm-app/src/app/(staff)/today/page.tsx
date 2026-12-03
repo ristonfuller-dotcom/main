@@ -35,7 +35,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
     supabase.from("client_invoices").select("id, project_id, number, due_date, status").eq("status", "sent"),
     supabase.from("draws").select("id, project_id, number, status, submitted_at").eq("status", "submitted"),
     supabase.from("subs").select("id, name, insurance_expires, workers_comp_expires, workers_comp_exempt, w9_received"),
-    supabase.from("subcontracts").select("sub_id, project_id"),
+    supabase.from("subcontracts").select("id, sub_id, project_id, title, sent_at"),
     supabase.from("budget_lines").select("project_id, budgeted_cost"),
     supabase.from("cost_entries").select("project_id, amount"),
     supabase.from("daily_logs").select("project_id, log_date").order("log_date", { ascending: false }),
@@ -76,6 +76,9 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   for (const s of (scopes.data ?? []) as R[]) {
     const n = bidCount.get(s.id as string) ?? 0;
     if (n && (!s.bid_due || (s.bid_due as string) <= today)) needs.push({ text: `${n} bid${n > 1 ? "s" : ""} in for ${s.title}. Pick one (${jobName.get(s.project_id as string)})`, href: `/projects/${s.project_id}/scopes/${s.id}` });
+  }
+  for (const c of (contracts.data ?? []) as R[]) {
+    if (!c.sent_at) needs.push({ text: `Contract for ${subName.get(c.sub_id as string) ?? "a sub"} (${c.title}) not sent yet. Fill in scope and dates, then send (${jobName.get(c.project_id as string)})`, href: `/projects/${c.project_id}/contracts/${c.id}` });
   }
   const weekAgo = Date.now() - 7 * 86400000;
   for (const c of clientsOn ? ((cos.data ?? []) as R[]) : []) {

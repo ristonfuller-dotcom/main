@@ -5,7 +5,6 @@ import { date, money } from "@/lib/format";
 import { SCOPE_BADGE, SCOPE_STATUS_LABEL, ledger, type SubInvoice, type Subcontract } from "@/lib/subs";
 import { SubInvoiceTable } from "@/components/SubInvoiceTable";
 import { docsForInvoices } from "@/lib/files";
-import { addSubcontract } from "../../../subs/actions";
 import { addPackages, copyPackages, deleteBidDoc, uploadBidDocs } from "../../bid-actions";
 import { TRADES } from "@/lib/trades";
 import { ProjectTabs } from "../ProjectTabs";
@@ -214,7 +213,7 @@ export default async function ScopesPage({ params, searchParams }: { params: Pro
       <h2>Sub contracts on this job</h2>
       <section className="card table-wrap">
         {cs.length === 0 ? (
-          <p className="muted">None yet. Awarding a bid creates one.</p>
+          <p className="muted">None yet. Awarding a bid creates one, or write one below.</p>
         ) : (
           <table>
             <thead>
@@ -226,6 +225,7 @@ export default async function ScopesPage({ params, searchParams }: { params: Pro
                 <th className="right">Billed</th>
                 <th className="right">Paid</th>
                 <th className="right">Left</th>
+                <th>Contract</th>
               </tr>
             </thead>
             <tbody>
@@ -240,33 +240,20 @@ export default async function ScopesPage({ params, searchParams }: { params: Pro
                     <td className="right">{money(l.billed)}</td>
                     <td className="right">{money(l.paid)}</td>
                     <td className="right">{money(l.remaining)}</td>
+                    <td>
+                      <Link href={`/projects/${id}/contracts/${c.id}`}>
+                        {c.signed_at ? "Signed" : !c.sent_at ? "Draft: fill in and send" : c.sign_required === false ? "Open" : "Waiting for signature"}
+                      </Link>
+                    </td>
                   </tr>
                 );
               })}
             </tbody>
           </table>
         )}
-        <details style={{ marginTop: "0.75rem" }}>
-          <summary className="small">Add a contract without bidding</summary>
-          <form action={addSubcontract} className="row" style={{ marginTop: "0.5rem" }}>
-            <input type="hidden" name="project_id" value={id} />
-            <select name="sub_id" aria-label="Sub" required defaultValue="">
-              <option value="" disabled>Sub…</option>
-              {(subs ?? []).map((s) => (
-                <option key={s.id as string} value={s.id as string}>{s.name as string}</option>
-              ))}
-            </select>
-            <input name="title" placeholder="Work" required />
-            <select name="budget_line_id" aria-label="Budget line" defaultValue="">
-              <option value="">No budget line</option>
-              {(lines ?? []).map((l) => (
-                <option key={l.id as string} value={l.id as string}>{lineName.get(l.id as string)}</option>
-              ))}
-            </select>
-            <input name="amount" inputMode="decimal" placeholder="Amount" required style={{ width: 120 }} />
-            <button className="btn">Add contract</button>
-          </form>
-        </details>
+        <div style={{ marginTop: "0.75rem" }}>
+          <Link className="btn" href={`/projects/${id}/contracts/new`}>Write a subcontract (no bidding)</Link>
+        </div>
       </section>
 
       <h2>Sub invoices on this job</h2>

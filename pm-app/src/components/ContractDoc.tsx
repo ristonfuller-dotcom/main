@@ -40,10 +40,22 @@ export function ContractDoc({ c }: { c: ContractView }) {
           <strong>{c.title}: {money(c.amount)}</strong>
         </div>
       </div>
+      {(c.start_date || c.finish_date) && (
+        <div className="grid-2">
+          <div>
+            <div className="small muted">Start</div>
+            <strong>{c.start_date ? date(c.start_date) : "To be set"}</strong>
+          </div>
+          <div>
+            <div className="small muted">Finish</div>
+            <strong>{c.finish_date ? date(c.finish_date) : "To be set"}</strong>
+          </div>
+        </div>
+      )}
 
       <section>
         <h3 style={{ marginBottom: 4 }}>Scope of work</h3>
-        <p style={{ whiteSpace: "pre-wrap", margin: 0 }}>{c.scope?.description || "All work for this trade shown on the plans and specs."}</p>
+        <p style={{ whiteSpace: "pre-wrap", margin: 0 }}>{c.scope_of_work || c.scope?.description || "All work for this trade shown on the plans and specs."}</p>
         {c.bid?.notes ? <p className="small" style={{ whiteSpace: "pre-wrap" }}><strong>Subcontractor&apos;s notes:</strong> {c.bid.notes}</p> : null}
         {included.length > 0 && (
           <p className="small" style={{ marginBottom: 0 }}><strong>Included in the price:</strong> {included.map((i) => i.label).join("; ")}.</p>
@@ -67,7 +79,7 @@ export function ContractDoc({ c }: { c: ContractView }) {
 
       {c.schedule.length > 0 && (
         <section>
-          <h3 style={{ marginBottom: 4 }}>Schedule</h3>
+          <h3 style={{ marginBottom: 4 }}>Your tasks on the job schedule</h3>
           <ul className="small" style={{ margin: 0, paddingLeft: 18 }}>
             {c.schedule.map((t, n) => (
               <li key={n}>{t.name}: {date(t.start_date)} to {date(t.end_date)}</li>
@@ -76,6 +88,13 @@ export function ContractDoc({ c }: { c: ContractView }) {
           <div className="small muted">Dates may move with the job. You&apos;ll see the current dates in your portal.</div>
         </section>
       )}
+
+      {c.special_terms ? (
+        <section>
+          <h3 style={{ marginBottom: 4 }}>Special conditions for this job</h3>
+          <p style={{ whiteSpace: "pre-wrap", margin: 0 }}>{c.special_terms}</p>
+        </section>
+      ) : null}
 
       <section>
         <h3 style={{ marginBottom: 4 }}>Terms</h3>
@@ -106,28 +125,32 @@ export function ContractStatus({
   projectId,
   back,
 }: {
-  contract: { id: string; title: string; amount: number; sign_required: boolean; signed_at: string | null; signed_name: string | null; signed_how: string | null };
+  contract: { id: string; title: string; amount: number; sign_required: boolean; signed_at: string | null; signed_name: string | null; signed_how: string | null; sent_at?: string | null };
   subName: string;
   projectId: string;
   back: string;
 }) {
-  const waiting = contract.sign_required && !contract.signed_at;
+  const draft = contract.sent_at === null && !contract.signed_at;
+  const waiting = !draft && contract.sign_required && !contract.signed_at;
   return (
     <section className={waiting ? "notice" : "card"} style={{ marginBottom: "1rem" }}>
       <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
         <div>
           <strong>Contract: {subName}, {money(contract.amount)}</strong>{" "}
-          {contract.signed_at ? (
+          {draft ? (
+            <span className="badge punch_list">Draft, not sent</span>
+          ) : contract.signed_at ? (
             <span className="badge signed">Signed {date(contract.signed_at)}</span>
           ) : waiting ? (
             <span className="badge punch_list">Waiting for their signature</span>
           ) : (
             <span className="badge done">No signature needed</span>
           )}
+          {draft && <div className="small">Fill in the scope and dates, then send it. The sub can&apos;t see it until you do.</div>}
           {waiting && <div className="small">They sign it in their portal. Their invoices can&apos;t be sent or paid until they do.</div>}
         </div>
         <div className="row">
-          <Link className="btn small" href={`/projects/${projectId}/contracts/${contract.id}`}>Open contract</Link>
+          <Link className={`btn small${draft ? " primary" : ""}`} href={`/projects/${projectId}/contracts/${contract.id}`}>{draft ? "Fill in and send" : "Open contract"}</Link>
           {waiting && (
             <details>
               <summary className="btn small">Signed on paper</summary>

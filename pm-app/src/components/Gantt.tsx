@@ -1,6 +1,6 @@
 import { date } from "@/lib/format";
 
-export type GanttTask = { id: string; name: string; start_date: string; end_date: string; status: string; percent_complete?: number | null; who?: string | null };
+export type GanttTask = { id: string; name: string; start_date: string; end_date: string; status: string; percent_complete?: number | null; who?: string | null; mine?: boolean };
 
 const DAY = 86400000;
 const t = (iso: string) => Date.parse(`${iso}T00:00:00Z`);
@@ -77,8 +77,9 @@ export function Gantt({ tasks }: { tasks: GanttTask[] }) {
           // Dates go inside the bar when it is wide enough, otherwise beside it.
           const place = width >= 0.22 ? "in" : left + width <= 0.72 ? "after" : "before";
           return (
-            <div key={x.id} className="gantt-row">
+            <div key={x.id} className={`gantt-row${x.mine ? " mine" : ""}`}>
               <div className="gantt-label small" title={x.name}>
+                {x.mine ? <span className="badge mine-tag">You</span> : null}
                 {x.name}{x.who ? <span className="muted"> · {x.who}</span> : null}
               </div>
               <div className="gantt-track">
