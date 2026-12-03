@@ -1,0 +1,76 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { PrintButton } from "@/components/PrintButton";
+import { createClient } from "@/lib/supabase/server";
+import { date, money } from "@/lib/format";
+import { clientApproveChangeOrder, clientDeclineChangeOrder } from "../../actions";
+
+export const metadata = { title: "Change order" };
+
+type CO = {
+  id: string; project_id: string; number: number; title: string; description: string | null; price_change: number;
+  days_change: number; status: string; sent_at: string | null; approved_at: string | null; approved_by_name: string | null;
+};
+
+export default async function PortalChangeOrder({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string; approved?: string }> }) {
+  const { id } = await params;
+  const { error, approved } = await searchParams;
+  const supabase = await createClient();
+  const [{ data: list }, { data: company }] = await Promise.all([
+    supabase.rpc("client_change_orders"),
+    supabase.from("company_settings").select("name").single(),
+  ]);
+  const co = ((list as CO[] | null) ?? []).find((c) => c.id === id);
+  if (!co) notFound();
+  const { data: project } = await supabase.from("projects").select("name, address, contract_price").eq("id", co.project_id).maybeSingle();
+
+  return (
+    <>
+      <div className="row no-print" style={{ marginBottom: "0.75rem" }}>
+        <Link href="/portal">← My projects</Link>
+        <span className="spacer" />
+        <PrintButton />
+      </div>
+      {error && <p className="error">{error}</p>}
+      {approved && <p className="success">Thank you. Your approval is recorded.</p>}
+      <section className="card stack">
+        <div className="small muted">{company?.name as string}</div>
+        <h1 style={{ margin: 0 }}>Change order #{co.number}: {co.title}</h1>
+        <div className="small muted">{project?.name as string}{project?.address ? ` · ${project.address}` : ""}</div>
+        {co.description && <p style={{ whiteSpace: "pre-wrap" }}>{co.description}</p>}
+        <table>
+          <tbody>
+            <tr><td>Change to your contract price</td><td className="right"><strong>{money(co.price_change)}</strong></td></tr>
+            {co.days_change ? <tr><td>Change to the schedule</td><td className="right">{co.days_change} days</td></tr> : null}
+            {project?.contract_price != null && co.status === "approved" && (
+              <tr><td>Contract price now</td><td className="right">{money(project.contract_price as number)}</td></tr>
+            )}
+          </tbody>
+        </table>
+        {co.status === "approved" && <p className="success" style={{ margin: 0 }}>Approved by {co.approved_by_name} on {date(co.approved_at)}.</p>}
+        {co.status === "declined" && <p className="notice" style={{ margin: 0 }}>You declined this change order.</p>}
+        {co.status === "void" && <p className="notice" style={{ margin: 0 }}>This change order was cancelled.</p>}
+      </section>
+
+      {co.status === "sent" && (
+        <div className="grid-2 no-print">
+          <form action={clientApproveChangeOrder} className="card stack">
+            <h2 style={{ margin: 0 }}>Approve</h2>
+            <input type="hidden" name="id" value={co.id} />
+            <label>Your full name<input name="signer_name" required autoComplete="name" /></label>
+            <label className="row small" style={{ flexDirection: "row", fontWeight: 400 }}>
+              <input type="checkbox" name="agree" required /> I approve this change and the new contract price.
+            </label>
+            <div><button className="btn primary">Approve change order</button></div>
+          </form>
+          <form action={clientDeclineChangeOrder} className="card stack">
+            <h2 style={{ margin: 0 }}>Decline</h2>
+            <input type="hidden" name="id" value={co.id} />
+            <label>Reason (optional)<textarea name="reason" /></label>
+            <div><button className="btn danger">Decline</button></div>
+          </form>
+        </div>
+      )}
+    </>
+  );
+}

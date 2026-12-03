@@ -1,0 +1,259 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { createClient } from "@/lib/supabase/server";
+import { date, money, todayLocal } from "@/lib/format";
+import { BID_STATUS_LABEL, ledger, type SubInvoice, type Subcontract } from "@/lib/subs";
+import { needsSignature } from "@/lib/subs";
+import { payBlockers } from "@/lib/pay-check";
+import { SubInvoiceTable } from "@/components/SubInvoiceTable";
+import { docsForInvoices } from "@/lib/files";
+import { deleteSub, enterInvoice, makeSubLink, releaseRetainage, savePaperwork, saveSub, setRetainage } from "../actions";
+
+export const metadata = { title: "Sub" };
+
+export default async function SubPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string; ok?: string; link?: string }> }) {
+  const { id } = await params;
+  const { error, ok, link } = await searchParams;
+  const online = process.env.PM_LOCAL === "1" && process.env.PM_ONLINE === "1";
+  const supabase = await createClient();
+  const { data: sub } = await supabase.from("subs").select("*").eq("id", id).maybeSingle();
+  if (!sub) notFound();
+  const [{ data: contracts }, { data: invoices }, { data: bids }, { data: projects }, { data: scopes }] = await Promise.all([
+    supabase.from("subcontracts").select("*").eq("sub_id", id).order("created_at"),
+    supabase.from("sub_invoices").select("*").eq("sub_id", id).order("invoice_date", { ascending: false }),
+    supabase.from("sub_bids").select("id, scope_id, amount, status, submitted_at").eq("sub_id", id).order("submitted_at", { ascending: false }),
+    supabase.from("projects").select("id, name"),
+    supabase.from("scopes").select("id, title, project_id"),
+  ]);
+  const [{ data: settings }, { data: subDocs }] = await Promise.all([
+    supabase.from("company_settings").select("retainage_enabled").maybeSingle(),
+    supabase.from("documents").select("id, file_name, sub_invoice_id, doc_kind, created_at").eq("sub_id", id).order("created_at", { ascending: false }),
+  ]);
+  const retainageOn = !!settings?.retainage_enabled;
+  const today = todayLocal();
+  const ins = (sub.insurance_expires as string | null) ?? null;
+  const wc = (sub.workers_comp_expires as string | null) ?? null;
+  const flag = (d: string | null) => (!d ? "punch_list" : d < today ? "declined" : d <= todayLocal(30) ? "punch_list" : "signed");
+  const coiFiles = ((subDocs ?? []) as { id: string; file_name: string; sub_invoice_id: string | null; doc_kind: string }[]).filter((d) => d.doc_kind === "insurance");
+  const w9Files = ((subDocs ?? []) as { id: string; file_name: string; sub_invoice_id: string | null; doc_kind: string }[]).filter((d) => d.doc_kind === "w9");
+  const cs = (contracts ?? []) as Subcontract[];
+  const inv = (invoices ?? []) as SubInvoice[];
+  const docs = await docsForInvoices(supabase, inv.map((i) => i.id));
+  const blockers = await payBlockers(supabase, inv.filter((i) => i.status === "approved").map((i) => i.id));
+  const jobName = new Map((projects ?? []).map((p) => [p.id as string, p.name as string]));
+  const scope = new Map((scopes ?? []).map((s) => [s.id as string, s as { id: string; title: string; project_id: string }]));
+  const contractTitle = new Map(cs.map((c) => [c.id, c.title]));
+  const total = ledger(cs, inv);
+  const back = `/subs/${id}`;
+
+  return (
+    <>
+      <div className="crumbs">
+        <Link href="/subs">Subs</Link>
+      </div>
+      <div className="page-head">
+        <div>
+          <h1>{sub.name as string}</h1>
+          <div className="muted small">{[sub.trade, sub.contact_name, sub.email, sub.phone].filter(Boolean).join(" · ")}</div>
+        </div>
+        <Link className="btn" href={`/subs/${id}/statement`}>Statement</Link>
+      </div>
+      {error && <p className="error">{error}</p>}
+      {ok && <p className="success">{ok}</p>}
+      {link ? (
+        <div className="notice stack">
+          <strong>Sign-in link for {sub.name as string}</strong>
+          <input readOnly value={link} aria-label="Sign-in link" />
+          <span className="small">Copy it and text or email it to them. It works once and expires in 7 days.</span>
+        </div>
+      ) : online ? (
+        <form action={makeSubLink} style={{ marginBottom: "0.75rem" }}>
+          <input type="hidden" name="id" value={id} />
+          <button className="btn small">Make a sign-in link to send them</button>
+        </form>
+      ) : null}
+
+      <div className="stats" style={{ marginBottom: "1rem" }}>
+        <div className="stat"><div className="label">Contracts</div><div className="value">{money(total.contract)}</div></div>
+        <div className="stat"><div className="label">Billed</div><div className="value">{money(total.billed)}</div></div>
+        <div className="stat"><div className="label">Paid</div><div className="value">{money(total.paid)}</div></div>
+        <div className="stat"><div className="label">Waiting</div><div className="value">{money(total.waiting)}</div></div>
+        <div className="stat"><div className="label">Left to bill</div><div className="value">{money(total.remaining)}</div></div>
+        {total.retainageHeld > 0 && <div className="stat"><div className="label">Retainage held</div><div className="value">{money(total.retainageHeld)}</div></div>}
+      </div>
+
+      <section className="card stack">
+        <h2 style={{ margin: 0 }}>Paperwork</h2>
+        <div className="row">
+          <span className={`badge ${flag(ins)}`}>Insurance {ins ? `${ins < today ? "expired" : "good until"} ${date(ins)}` : "not on file"}</span>
+          {sub.workers_comp_exempt ? <span className="badge signed">Workers comp: no employees</span> : <span className={`badge ${flag(wc)}`}>Workers comp {wc ? `${wc < today ? "expired" : "good until"} ${date(wc)}` : "not on file"}</span>}
+          <span className={`badge ${sub.w9_received ? "signed" : "punch_list"}`}>{sub.w9_received ? "W-9 on file" : "No W-9"}</span>
+        </div>
+        {(coiFiles.length > 0 || w9Files.length > 0) && (
+          <div className="small">
+            {coiFiles.map((d) => <a key={d.id} href={`/files/${d.id}`} target="_blank" rel="noopener noreferrer" style={{ marginRight: 8 }}>📄 Insurance: {d.file_name}</a>)}
+            {w9Files.map((d) => <a key={d.id} href={`/files/${d.id}`} target="_blank" rel="noopener noreferrer" style={{ marginRight: 8 }}>📄 W-9: {d.file_name}</a>)}
+          </div>
+        )}
+        <details>
+          <summary className="small">Update paperwork</summary>
+          <form action={savePaperwork} className="stack" style={{ marginTop: 6 }}>
+            <input type="hidden" name="id" value={id} />
+            <div className="form-grid">
+              <label>Liability insurance good until<input type="date" name="insurance_expires" defaultValue={ins ?? ""} /></label>
+              <label>Insurance certificate (PDF)<input type="file" name="insurance_file" accept="application/pdf,image/jpeg,image/png" /></label>
+              <label>Workers comp good until<input type="date" name="workers_comp_expires" defaultValue={wc ?? ""} /></label>
+              <label className="row" style={{ flexDirection: "row", fontWeight: 400 }}><input type="checkbox" name="workers_comp_exempt" defaultChecked={!!sub.workers_comp_exempt} /> No employees (doesn&apos;t need workers comp)</label>
+              <label>Contractor license #<input name="license_no" defaultValue={(sub.license_no as string) ?? ""} /></label>
+              <label>W-9 (PDF)<input type="file" name="w9_file" accept="application/pdf,image/jpeg,image/png" /></label>
+              <label className="row" style={{ flexDirection: "row", fontWeight: 400 }}><input type="checkbox" name="w9_received" defaultChecked={!!sub.w9_received} /> W-9 received</label>
+            </div>
+            <div><button className="btn primary">Save paperwork</button></div>
+          </form>
+        </details>
+      </section>
+
+      <h2>Contracts</h2>
+      <section className="card table-wrap">
+        {cs.length === 0 ? (
+          <p className="muted">No contracts yet. Award them a bid on a job&apos;s Subs and scopes tab.</p>
+        ) : (
+          <table>
+            <thead>
+              <tr>
+                <th>Job</th>
+                <th>Work</th>
+                <th className="right">Contract</th>
+                <th className="right">Billed</th>
+                <th className="right">Paid</th>
+                <th className="right">Left</th>
+                {retainageOn && <th className="right">Retainage</th>}
+              </tr>
+            </thead>
+            <tbody>
+              {cs.map((c) => {
+                const l = ledger([c], inv.filter((i) => i.subcontract_id === c.id));
+                return (
+                  <tr key={c.id}>
+                    <td><Link href={`/projects/${c.project_id}/scopes`}>{jobName.get(c.project_id)}</Link></td>
+                    <td>
+                      <Link href={`/projects/${c.project_id}/contracts/${c.id}`}>{c.title}</Link>
+                      <div>
+                        {c.signed_at ? (
+                          <span className="small muted">Signed {date(c.signed_at)}</span>
+                        ) : needsSignature(c) ? (
+                          <span className="badge punch_list">Not signed yet</span>
+                        ) : null}
+                      </div>
+                    </td>
+                    <td className="right">{money(l.contract)}</td>
+                    <td className="right">{money(l.billed)}</td>
+                    <td className="right">{money(l.paid)}</td>
+                    <td className="right">{money(l.remaining)}</td>
+                    {retainageOn && (
+                      <td className="right">
+                        <form action={setRetainage} className="row" style={{ justifyContent: "flex-end" }}>
+                          <input type="hidden" name="subcontract_id" value={c.id} /><input type="hidden" name="back" value={back} />
+                          <input name="retainage_pct" type="number" step="0.5" min="0" max="50" defaultValue={Number(c.retainage_pct ?? 0)} style={{ width: 70 }} aria-label="Retainage %" />%
+                          <button className="btn small">Set</button>
+                        </form>
+                        {l.retainageHeld > 0 && (
+                          <form action={releaseRetainage} className="row" style={{ justifyContent: "flex-end", marginTop: 4 }}>
+                            <input type="hidden" name="subcontract_id" value={c.id} /><input type="hidden" name="back" value={back} />
+                            <span className="small">{money(l.retainageHeld)} held</span>
+                            <button className="btn small">Release</button>
+                          </form>
+                        )}
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </section>
+
+      <h2>Invoices</h2>
+      <section className="card stack">
+        <SubInvoiceTable invoices={inv.map((i) => ({ ...i, jobName: jobName.get(i.project_id), contractTitle: contractTitle.get(i.subcontract_id) }))} back={back} docs={docs} showJob bulk blockers={blockers} />
+        {cs.length > 0 && (
+          <details>
+            <summary>Add an invoice they emailed or mailed you</summary>
+            <form action={enterInvoice} className="stack" style={{ marginTop: "0.75rem" }}>
+              <input type="hidden" name="back" value={back} />
+              <div className="form-grid">
+                <label className="wide">
+                  Job and contract
+                  <select name="subcontract_id" required>
+                    {cs.map((c) => (
+                      <option key={c.id} value={c.id}>{jobName.get(c.project_id)}: {c.title}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>Invoice #<input name="invoice_no" /></label>
+                <label>Invoice date<input name="invoice_date" type="date" /></label>
+                <label>Due date<input name="due_date" type="date" /></label>
+                <label>Amount<input name="amount" inputMode="decimal" required /></label>
+                <label>Work from<input name="period_from" type="date" /></label>
+                <label>Work to<input name="period_to" type="date" /></label>
+                <label className="wide">What it covers<input name="description" placeholder="e.g. Rough-in complete" /></label>
+                <label className="wide">Invoice PDF or photo<input name="file" type="file" accept="application/pdf,image/jpeg,image/png" /></label>
+                <label className="wide">Lien waiver (optional)<input name="waiver" type="file" accept="application/pdf,image/jpeg,image/png" /></label>
+              </div>
+              <div><button className="btn primary">Add invoice</button></div>
+            </form>
+          </details>
+        )}
+      </section>
+
+      {(bids ?? []).length > 0 && (
+        <>
+          <h2>Bids</h2>
+          <section className="card table-wrap">
+            <table>
+              <thead><tr><th>Date</th><th>Job</th><th>Scope</th><th className="right">Price</th><th>Status</th></tr></thead>
+              <tbody>
+                {(bids ?? []).map((b) => {
+                  const s = scope.get(b.scope_id as string);
+                  return (
+                    <tr key={b.id as string}>
+                      <td className="nowrap">{date(b.submitted_at as string)}</td>
+                      <td>{s ? jobName.get(s.project_id) : "—"}</td>
+                      <td>{s ? <Link href={`/projects/${s.project_id}/scopes/${s.id}`}>{s.title}</Link> : "—"}</td>
+                      <td className="right">{money(b.amount as number)}</td>
+                      <td>{BID_STATUS_LABEL[b.status as string]}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </section>
+        </>
+      )}
+
+      <details className="card">
+        <summary>Edit sub</summary>
+        <form action={saveSub} className="stack" style={{ marginTop: "0.75rem" }}>
+          <input type="hidden" name="id" value={id} />
+          <div className="form-grid">
+            <label>Company name<input name="name" required defaultValue={sub.name as string} /></label>
+            <label>Trade<input name="trade" defaultValue={(sub.trade as string) ?? ""} /></label>
+            <label>Contact person<input name="contact_name" defaultValue={(sub.contact_name as string) ?? ""} /></label>
+            <label>Email<input name="email" type="email" defaultValue={(sub.email as string) ?? ""} /></label>
+            <label>Phone<input name="phone" defaultValue={(sub.phone as string) ?? ""} /></label>
+            <label className="wide">Notes<textarea name="notes" defaultValue={(sub.notes as string) ?? ""} /></label>
+          </div>
+          <div><button className="btn primary">Save</button></div>
+        </form>
+      </details>
+      <details className="card">
+        <summary>Delete sub</summary>
+        <form action={deleteSub} style={{ marginTop: "0.75rem" }}>
+          <input type="hidden" name="id" value={id} />
+          <button className="btn danger">Delete {sub.name as string}</button>
+        </form>
+      </details>
+    </>
+  );
+}

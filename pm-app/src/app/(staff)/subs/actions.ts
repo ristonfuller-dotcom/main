@@ -1,0 +1,393 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { headers } from "next/headers";
+import { redirect } from "next/navigation";
+import { requireStaff } from "@/lib/auth";
+import { num, text } from "@/lib/form";
+import { todayLocal } from "@/lib/format";
+import { createClient } from "@/lib/supabase/server";
+import { submitInvoiceFromForm } from "@/lib/sub-invoice";
+import { attachToSub, attachToSubInvoice, pickedFile } from "@/lib/files";
+import { emailAwardResults, emailInvites, emailInvoiceStatus } from "@/lib/sub-emails";
+import { requestOrigin } from "@/lib/origin";
+
+const go = (path: string, error?: string): never => {
+  revalidatePath(path);
+  redirect(`${path}${error ? `${path.includes("?") ? "&" : "?"}error=${encodeURIComponent(error)}` : ""}`);
+};
+/** Land with a short "done" message, or the error if there was one. */
+const done = (path: string, error: string | null | undefined, ok: string): never => {
+  if (error) go(path, error);
+  revalidatePath(path);
+  redirect(`${path}${path.includes("?") ? "&" : "?"}ok=${encodeURIComponent(ok)}`);
+};
+/** Where to land after an action: the form's "back" field, or a fallback. */
+const backTo = (fd: FormData, fallback: string) => {
+  const b = text(fd, "back");
+  return b && b.startsWith("/") ? b : fallback;
+};
+
+function subFields(fd: FormData) {
+  return {
+    name: text(fd, "name"),
+    trade: text(fd, "trade"),
+    contact_name: text(fd, "contact_name"),
+    email: text(fd, "email")?.toLowerCase() ?? null,
+    phone: text(fd, "phone"),
+    notes: text(fd, "notes"),
+  };
+}
+
+export async function saveSub(fd: FormData) {
+  await requireStaff();
+  const id = text(fd, "id");
+  const fields = subFields(fd);
+  if (!fields.name) go(id ? `/subs/${id}` : "/subs", "A sub needs a name.");
+  const supabase = await createClient();
+  if (id) {
+    const { error } = await supabase.from("subs").update(fields).eq("id", id);
+    done(`/subs/${id}`, error?.message, "Saved.");
+  }
+  const { data, error } = await supabase.from("subs").insert(fields).select("id").single();
+  if (error || !data) go("/subs", error?.message ?? "Could not add the sub.");
+  done(`/subs/${(data as { id: string }).id}`, null, "Sub added. Add their paperwork below when you have it.");
+}
+
+export async function deleteSub(fd: FormData) {
+  await requireStaff();
+  const id = text(fd, "id")!;
+  const supabase = await createClient();
+  const { error } = await supabase.from("subs").delete().eq("id", id);
+  if (error) go(`/subs/${id}`, error.code === "23503" ? "This sub has contracts, so it can't be deleted." : error.message);
+  go("/subs");
+}
+
+// ---------------------------------------------------------------------------
+// Scopes of work
+// ---------------------------------------------------------------------------
+
+export async function saveScope(fd: FormData) {
+  await requireStaff();
+  const projectId = text(fd, "project_id")!;
+  const id = text(fd, "id");
+  const title = text(fd, "title");
+  const base = `/projects/${projectId}/scopes`;
+  if (!title) go(id ? `${base}/${id}` : base, "Give the package a name.");
+  const supabase = await createClient();
+  const fields = {
+    title,
+    trade: text(fd, "trade"),
+    description: text(fd, "description"),
+    budget_line_id: text(fd, "budget_line_id"),
+    bid_due: text(fd, "bid_due"),
+  };
+  if (id) {
+    const { error } = await supabase.from("scopes").update(fields).eq("id", id);
+    done(`${base}/${id}`, error?.message, "Saved.");
+  }
+  const { data, error } = await supabase
+    .from("scopes")
+    .insert({ ...fields, project_id: projectId })
+    .select("id")
+    .single();
+  if (error || !data) go(base, error?.message ?? "Could not add the scope.");
+  go(`${base}/${(data as { id: string }).id}`);
+}
+
+export async function deleteScope(fd: FormData) {
+  await requireStaff();
+  const projectId = text(fd, "project_id")!;
+  const supabase = await createClient();
+  const { error } = await supabase.from("scopes").delete().eq("id", text(fd, "id")!);
+  go(`/projects/${projectId}/scopes`, error?.message);
+}
+
+export async function setScopeStatus(fd: FormData) {
+  await requireStaff();
+  const projectId = text(fd, "project_id")!;
+  const id = text(fd, "id")!;
+  const to = text(fd, "to");
+  const path = `/projects/${projectId}/scopes/${id}`;
+  if (!to || !["draft", "bidding", "closed"].includes(to)) go(path, "Unknown status.");
+  const supabase = await createClient();
+  const { error } = await supabase.from("scopes").update({ status: to }).eq("id", id);
+  go(path, error?.message);
+}
+
+export async function saveInvites(fd: FormData) {
+  await requireStaff();
+  const projectId = text(fd, "project_id")!;
+  const scopeId = text(fd, "id")!;
+  const path = `/projects/${projectId}/scopes/${scopeId}`;
+  const wanted = new Set(fd.getAll("sub_ids").map(String));
+  const supabase = await createClient();
+  const { data: current } = await supabase.from("scope_invites").select("sub_id").eq("scope_id", scopeId);
+  const have = new Set((current ?? []).map((r) => r.sub_id as string));
+  const add = [...wanted].filter((s) => !have.has(s));
+  const remove = [...have].filter((s) => !wanted.has(s));
+  if (add.length) {
+    const { error } = await supabase.from("scope_invites").insert(add.map((sub_id) => ({ scope_id: scopeId, sub_id })));
+    if (error) go(path, error.message);
+    await emailInvites([scopeId], { subIds: add, origin: await requestOrigin() });
+  }
+  if (remove.length) {
+    const { error } = await supabase.from("scope_invites").delete().eq("scope_id", scopeId).in("sub_id", remove);
+    if (error) go(path, error.message);
+  }
+  go(path);
+}
+
+export async function awardBid(fd: FormData) {
+  await requireStaff();
+  const projectId = text(fd, "project_id")!;
+  const scopeId = text(fd, "id")!;
+  const supabase = await createClient();
+  const { data: contractId, error } = await supabase.rpc("award_bid", { p_bid_id: text(fd, "bid_id") });
+  if (!error && contractId) await emailAwardResults(contractId as string, await requestOrigin());
+  done(`/projects/${projectId}/scopes/${scopeId}`, error?.message, "Awarded. It's now the sub's contract and in the job's budget. They sign it in their portal, then their invoices show up on Bills.");
+}
+
+/** A contract with a sub that didn't go through bidding. */
+export async function addSubcontract(fd: FormData) {
+  await requireStaff();
+  const projectId = text(fd, "project_id")!;
+  const path = `/projects/${projectId}/scopes`;
+  const subId = text(fd, "sub_id");
+  const title = text(fd, "title");
+  const amount = num(fd, "amount");
+  if (!subId || !title || !(amount > 0)) go(path, "Pick a sub, describe the work and enter the amount.");
+  const lineId = text(fd, "budget_line_id");
+  const supabase = await createClient();
+  const { error } = await supabase
+    .from("subcontracts")
+    .insert({ project_id: projectId, sub_id: subId, title, amount, budget_line_id: lineId });
+  if (error) go(path, error.message);
+  if (lineId) {
+    const { data: line } = await supabase.from("budget_lines").select("committed_cost").eq("id", lineId).maybeSingle();
+    await supabase
+      .from("budget_lines")
+      .update({ committed_cost: Number(line?.committed_cost ?? 0) + amount })
+      .eq("id", lineId);
+  }
+  go(path);
+}
+
+// ---------------------------------------------------------------------------
+// Sub invoices
+// ---------------------------------------------------------------------------
+
+export async function approveInvoice(fd: FormData) {
+  await requireStaff();
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("approve_sub_invoice", { p_invoice_id: text(fd, "invoice_id") });
+  if (!error) await emailInvoiceStatus(text(fd, "invoice_id")!, await requestOrigin());
+  done(backTo(fd, "/subs"), error?.message, "Approved. It's in the job's costs. Pay it, then press Mark paid.");
+}
+
+export async function rejectInvoice(fd: FormData) {
+  await requireStaff();
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("reject_sub_invoice", {
+    p_invoice_id: text(fd, "invoice_id"),
+    p_reason: text(fd, "reason") ?? "",
+  });
+  if (!error) await emailInvoiceStatus(text(fd, "invoice_id")!, await requestOrigin());
+  done(backTo(fd, "/subs"), error?.message, "Sent back to the sub with your reason.");
+}
+
+export async function markInvoicePaid(fd: FormData) {
+  await requireStaff();
+  const supabase = await createClient();
+  const { error } = await supabase
+    .from("sub_invoices")
+    .update({ status: "paid", paid_date: text(fd, "paid_date") ?? todayLocal(), paid_ref: text(fd, "paid_ref") })
+    .eq("id", text(fd, "invoice_id")!)
+    .eq("status", "approved");
+  if (!error) await emailInvoiceStatus(text(fd, "invoice_id")!, await requestOrigin());
+  done(backTo(fd, "/subs"), error?.message, "Marked paid.");
+}
+
+/** Fix or fill in an invoice's details, and keep a note on it (staff only). */
+export async function saveInvoiceDetails(fd: FormData) {
+  await requireStaff();
+  const from = text(fd, "period_from");
+  const to = text(fd, "period_to");
+  const back = backTo(fd, "/bills");
+  if (from && to && to < from) go(back, "The work period ends before it starts.");
+  const supabase = await createClient();
+  const { error } = await supabase
+    .from("sub_invoices")
+    .update({
+      invoice_no: text(fd, "invoice_no"),
+      invoice_date: text(fd, "invoice_date") ?? todayLocal(),
+      due_date: text(fd, "due_date"),
+      period_from: from,
+      period_to: to,
+      description: text(fd, "description"),
+      notes: text(fd, "notes"),
+    })
+    .eq("id", text(fd, "invoice_id")!);
+  done(back, error?.message, "Invoice details saved.");
+}
+
+/** Staff drop in an invoice (and its PDF) that a sub emailed or mailed. */
+export async function enterInvoice(fd: FormData) {
+  await requireStaff();
+  const supabase = await createClient();
+  const error = await submitInvoiceFromForm(supabase, fd);
+  done(backTo(fd, "/subs"), error, "Invoice added. Check it and approve it under 1. To approve.");
+}
+
+/** Month-end: approve every ticked invoice in one click. */
+export async function approveInvoices(fd: FormData) {
+  await requireStaff();
+  const ids = fd.getAll("invoice_ids").map(String).filter(Boolean);
+  if (!ids.length) go(backTo(fd, "/subs"), "Tick the invoices to approve.");
+  const supabase = await createClient();
+  const failed: string[] = [];
+  for (const id of ids) {
+    const { error } = await supabase.rpc("approve_sub_invoice", { p_invoice_id: id });
+    if (error) failed.push(error.message);
+    else await emailInvoiceStatus(id, await requestOrigin());
+  }
+  const back = backTo(fd, "/subs");
+  if (failed.length) go(back, `${ids.length - failed.length} approved, ${failed.length} not: ${failed[0]}`);
+  revalidatePath(back);
+  redirect(`${back}${back.includes("?") ? "&" : "?"}approved=${ids.length}`);
+}
+
+/** Mark every ticked approved invoice as paid. Ones that aren't ready (pay checklist) are skipped and named. */
+export async function payInvoices(fd: FormData) {
+  await requireStaff();
+  const ids = fd.getAll("invoice_ids").map(String).filter(Boolean);
+  const back = backTo(fd, "/subs");
+  if (!ids.length) go(back, "Tick the invoices you paid.");
+  const supabase = await createClient();
+  const failed: string[] = [];
+  let paid = 0;
+  for (const id of ids) {
+    const { data, error } = await supabase
+      .from("sub_invoices")
+      .update({ status: "paid", paid_date: text(fd, "paid_date") ?? todayLocal(), paid_ref: text(fd, "paid_ref") })
+      .eq("id", id)
+      .eq("status", "approved")
+      .select("id");
+    if (error) failed.push(error.message);
+    else if (data?.length) {
+      paid++;
+      await emailInvoiceStatus(id, await requestOrigin());
+    }
+  }
+  if (failed.length) go(back, `${paid} marked paid, ${failed.length} not. ${failed.join(" ")}`);
+  done(back, null, `Marked ${paid} invoice${paid === 1 ? "" : "s"} paid.`);
+}
+
+// ---------------------------------------------------------------------------
+// Paperwork: insurance, W-9, lien waivers. Retainage release.
+// ---------------------------------------------------------------------------
+
+export async function savePaperwork(fd: FormData) {
+  await requireStaff();
+  const id = text(fd, "id")!;
+  const back = `/subs/${id}`;
+  let coi: File | null = null;
+  let w9: File | null = null;
+  try {
+    coi = pickedFile(fd, "insurance_file");
+    w9 = pickedFile(fd, "w9_file");
+  } catch (e) {
+    go(back, (e as Error).message);
+  }
+  const supabase = await createClient();
+  const { error } = await supabase
+    .from("subs")
+    .update({
+      insurance_expires: text(fd, "insurance_expires"),
+      workers_comp_expires: text(fd, "workers_comp_expires"),
+      workers_comp_exempt: fd.get("workers_comp_exempt") === "on",
+      w9_received: fd.get("w9_received") === "on" || !!w9,
+      license_no: text(fd, "license_no"),
+    })
+    .eq("id", id);
+  if (error) go(back, error.message);
+  try {
+    if (coi) await attachToSub(supabase, coi, id, "insurance");
+    if (w9) await attachToSub(supabase, w9, id, "w9");
+  } catch (e) {
+    go(back, `Saved, but a file didn't upload: ${(e as Error).message}`);
+  }
+  go(back);
+}
+
+/** Record a lien waiver on an invoice: paper (pick the type) or a file. */
+export async function saveWaiver(fd: FormData) {
+  await requireStaff();
+  const back = backTo(fd, "/subs");
+  const invoiceId = text(fd, "invoice_id")!;
+  let file: File | null = null;
+  try {
+    file = pickedFile(fd, "waiver_file");
+  } catch (e) {
+    go(back, (e as Error).message);
+  }
+  const status = text(fd, "waiver_status") ?? (file ? "conditional" : "none");
+  const supabase = await createClient();
+  const { data: inv, error } = await supabase.from("sub_invoices").update({ waiver_status: status }).eq("id", invoiceId).select("id, project_id").single();
+  if (error) go(back, error.message);
+  if (file) {
+    try {
+      await attachToSubInvoice(supabase, file, inv as { id: string; project_id: string }, "waiver");
+    } catch (e) {
+      go(back, (e as Error).message);
+    }
+  }
+  go(back);
+}
+
+export async function releaseRetainage(fd: FormData) {
+  await requireStaff();
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("release_retainage", { p_subcontract_id: text(fd, "subcontract_id") });
+  go(backTo(fd, "/subs"), error?.message);
+}
+
+export async function setRetainage(fd: FormData) {
+  await requireStaff();
+  const supabase = await createClient();
+  const pct = Math.max(0, Math.min(50, num(fd, "retainage_pct")));
+  const { error } = await supabase.from("subcontracts").update({ retainage_pct: pct }).eq("id", text(fd, "subcontract_id")!);
+  go(backTo(fd, "/subs"), error?.message);
+}
+
+/** Online only: a 7-day sign-in link for this sub, for the owner to text or email them. */
+export async function makeSubLink(fd: FormData) {
+  await requireStaff();
+  const id = text(fd, "id")!;
+  const { isOnline, makeLoginLink } = await import("@/lib/local/online");
+  if (!isOnline()) go(`/subs/${id}`, "Sign-in links only work once the app is online.");
+  const supabase = await createClient();
+  const { data: sub } = await supabase.from("subs").select("email").eq("id", id).maybeSingle();
+  const email = (sub?.email as string | null)?.trim().toLowerCase();
+  if (!email) go(`/subs/${id}`, "Add the sub's email first. The link signs them in as that email.");
+  const h = await headers();
+  const origin = `${h.get("x-forwarded-proto") ?? "https"}://${h.get("host")}`;
+  const link = await makeLoginLink(email!, "/sub", origin, 24 * 7);
+  revalidatePath(`/subs/${id}`);
+  redirect(`/subs/${id}?link=${encodeURIComponent(link)}`);
+}
+
+/** A contract the sub signed on paper (or in person). */
+export async function markContractSigned(fd: FormData) {
+  await requireStaff();
+  const back = backTo(fd, "/subs");
+  const name = text(fd, "signed_name");
+  if (!name) go(back, "Type the name of the person who signed.");
+  const supabase = await createClient();
+  const { error } = await supabase
+    .from("subcontracts")
+    .update({ signed_at: new Date().toISOString(), signed_name: name, signed_how: "paper" })
+    .eq("id", text(fd, "contract_id")!)
+    .is("signed_at", null);
+  done(back, error?.message, "Marked signed.");
+}

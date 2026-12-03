@@ -1,0 +1,214 @@
+import Link from "next/link";
+import { createClient } from "@/lib/supabase/server";
+import { money, todayLocal } from "@/lib/format";
+import { ledger, type SubInvoice, type Subcontract } from "@/lib/subs";
+import { SubInvoiceTable } from "@/components/SubInvoiceTable";
+import { docsForInvoices } from "@/lib/files";
+import { payBlockers } from "@/lib/pay-check";
+import { getProfile } from "@/lib/auth";
+import { gatherBills } from "@/lib/qbo-sync";
+import { enterInvoice } from "../subs/actions";
+import { markExportedAsSent, sendToQuickBooks } from "../settings/qbo-actions";
+
+export const metadata = { title: "Bills" };
+
+/** Every sub invoice in one place: 1. approve, 2. pay, 3. done. */
+export default async function BillsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ job?: string; error?: string; ok?: string; approved?: string; qbo_sent?: string; qbo_error?: string; qbo_marked?: string; show?: string }>;
+}) {
+  const { job, error, ok, approved, qbo_sent, qbo_error, qbo_marked, show } = await searchParams;
+  const supabase = await createClient();
+  const me = await getProfile();
+  const isOwner = me?.role === "owner";
+  let invQuery = supabase.from("sub_invoices").select("*").order("invoice_date", { ascending: false });
+  if (job) invQuery = invQuery.eq("project_id", job);
+  const [{ data: invoices }, { data: subs }, { data: contracts }, { data: projects }, toQbo, { data: qboStatus }] = await Promise.all([
+    invQuery,
+    supabase.from("subs").select("id, name"),
+    supabase.from("subcontracts").select("id, sub_id, project_id, title, amount"),
+    supabase.from("projects").select("id, name"),
+    gatherBills(supabase, true),
+    supabase.rpc("qbo_status"),
+  ]);
+  const qboConnected = !!(qboStatus as { connected?: boolean } | null)?.connected;
+  const inv = (invoices ?? []) as SubInvoice[];
+  const cs = (contracts ?? []) as Subcontract[];
+  const subName = new Map((subs ?? []).map((s) => [s.id as string, s.name as string]));
+  const jobName = new Map((projects ?? []).map((p) => [p.id as string, p.name as string]));
+  const contractTitle = new Map(cs.map((c) => [c.id, c.title]));
+  const rows = inv.map((i) => ({ ...i, subName: subName.get(i.sub_id), jobName: jobName.get(i.project_id), contractTitle: contractTitle.get(i.subcontract_id) }));
+  const byOldest = (a: SubInvoice, b: SubInvoice) => a.invoice_date.localeCompare(b.invoice_date);
+  const toApprove = rows.filter((i) => i.status === "submitted").sort(byOldest);
+  const toPay = rows.filter((i) => i.status === "approved").sort(byOldest);
+  const monthStart = todayLocal().slice(0, 8) + "01";
+  const paidAll = rows.filter((i) => i.status === "paid");
+  const paid = show === "all" ? paidAll : paidAll.slice(0, 15);
+  const paidThisMonth = paidAll.filter((i) => (i.paid_date ?? "") >= monthStart);
+  const rejected = rows.filter((i) => i.status === "rejected").slice(0, 10);
+  const [docs, blockers] = await Promise.all([
+    docsForInvoices(supabase, [...toApprove, ...toPay, ...paid].map((i) => i.id)),
+    payBlockers(supabase, toPay.map((i) => i.id)),
+  ]);
+  const notReady = toPay.filter((i) => (blockers.get(i.id)?.length ?? 0) > 0).length;
+  const sum = (l: SubInvoice[]) => l.reduce((t, i) => t + Number(i.amount) - Number(i.retainage_held ?? 0), 0);
+  const back = job ? `/bills?job=${job}` : "/bills";
+  const sentCounts = qbo_sent?.split(",");
+  const billable = cs.filter((c) => (!job || c.project_id === job) && ledger([c], inv.filter((i) => i.subcontract_id === c.id)).remaining > 0);
+
+  return (
+    <>
+      <div className="page-head">
+        <div>
+          <h1>Bills{job ? <span className="muted"> · {jobName.get(job)}</span> : null}</h1>
+          <div className="small muted">Every sub invoice lands here. Approve it, pay it, done.</div>
+        </div>
+        {job ? <Link className="btn" href="/bills">All jobs</Link> : null}
+      </div>
+      {error && <p className="error">{error}</p>}
+      {ok && <p className="success">{ok}</p>}
+      {approved && <p className="success">Approved {approved} invoice{approved === "1" ? "" : "s"}. They&apos;re in each job&apos;s costs now. Pay them, then mark them paid below.</p>}
+      {sentCounts && <p className="success">Sent {sentCounts[0]} bill(s) to QuickBooks.{sentCounts[2] && sentCounts[2] !== "0" ? ` ${sentCounts[2]} paid in QuickBooks, now marked paid here.` : ""}</p>}
+      {qbo_marked && <p className="success">Marked {qbo_marked} item(s) as entered in QuickBooks.</p>}
+      {qbo_error && <p className="error">{qbo_error}</p>}
+
+      <div className="steps">
+        <a className={`step${toApprove.length ? " hot" : ""}`} href="#approve">
+          <div className="n">1. To approve</div>
+          <div className="v">{toApprove.length}</div>
+          <div className="small muted">{money(sum(toApprove))}</div>
+        </a>
+        <a className={`step${toPay.length ? " hot" : ""}`} href="#pay">
+          <div className="n">2. To pay</div>
+          <div className="v">{toPay.length}</div>
+          <div className="small muted">{money(sum(toPay))}{notReady ? ` · ${notReady} not ready` : ""}</div>
+        </a>
+        <a className="step" href="#paid">
+          <div className="n">3. Paid this month</div>
+          <div className="v">{paidThisMonth.length}</div>
+          <div className="small muted">{money(sum(paidThisMonth))}</div>
+        </a>
+      </div>
+
+      <h2 id="approve">1. To approve</h2>
+      <p className="small muted" style={{ marginTop: 0 }}>Open the PDF and check it. Approve what&apos;s right, or Reject with a reason the sub will see.</p>
+      <section className="card">
+        {toApprove.length === 0 ? (
+          <p className="muted" style={{ margin: 0 }}>Nothing to approve. When a sub sends an invoice, it shows up here and on Today.</p>
+        ) : (
+          <SubInvoiceTable invoices={toApprove} back={back} docs={docs} showSub showJob={!job} bulk formKey="approve" />
+        )}
+      </section>
+
+      <h2 id="pay">2. Approved: pay these</h2>
+      <p className="small muted" style={{ marginTop: 0 }}>
+        Pay the sub the way you always do (check or QuickBooks), then press Mark paid so the job and the sub&apos;s statement show it.
+      </p>
+      {isOwner && (toQbo.length > 0 || qboConnected) && (
+        <details className="card">
+          <summary>Pay through QuickBooks ({toQbo.length} waiting to go over)</summary>
+          <div className="stack" style={{ marginTop: "0.75rem" }}>
+            <div className="row">
+              {qboConnected ? (
+                <form action={sendToQuickBooks}>
+                  <input type="hidden" name="back" value="/bills" />
+                  <button className="btn primary">Send to QuickBooks and check payments</button>
+                </form>
+              ) : (
+                <>
+                  <a className="btn primary" href="/exports/qbo-bills">Download bills for QuickBooks (CSV)</a>
+                  {toQbo.length > 0 && (
+                    <form action={markExportedAsSent}>
+                      <input type="hidden" name="back" value="/bills" />
+                      <button className="btn small">I imported these, don&apos;t list them again</button>
+                    </form>
+                  )}
+                </>
+              )}
+            </div>
+            {!qboConnected && (
+              <p className="small muted" style={{ margin: 0 }}>
+                In QuickBooks: Settings → Import data → Bills, then pick this file. Once QuickBooks is connected, payments made there get marked paid here by themselves.
+              </p>
+            )}
+          </div>
+        </details>
+      )}
+      <section className="card">
+        {toPay.length === 0 ? (
+          <p className="muted" style={{ margin: 0 }}>Nothing waiting to be paid.</p>
+        ) : (
+          <>
+            {notReady > 0 && (
+              <p className="notice small" style={{ marginTop: 0 }}>
+                <strong>{notReady} of {toPay.length} not ready to pay.</strong> Each bill shows what&apos;s missing: a signed contract, current paperwork, the
+                waiver for this invoice, or the unconditional waiver for the sub&apos;s last payment. Subs are asked for these in their portal. Got one on
+                paper? Add it under Lien waiver.
+              </p>
+            )}
+            <SubInvoiceTable invoices={toPay} back={back} docs={docs} showSub showJob={!job} bulk formKey="pay" blockers={blockers} />
+          </>
+        )}
+      </section>
+
+      <h2 id="paid">3. Paid</h2>
+      <section className="card">
+        {paid.length === 0 ? (
+          <p className="muted" style={{ margin: 0 }}>Nothing paid yet.</p>
+        ) : (
+          <>
+            <SubInvoiceTable invoices={paid} back={back} docs={docs} showSub showJob={!job} />
+            {paidAll.length > paid.length && (
+              <p className="small" style={{ marginBottom: 0 }}>
+                <Link href={`${back}${back.includes("?") ? "&" : "?"}show=all#paid`}>Show all {paidAll.length} paid</Link>
+              </p>
+            )}
+          </>
+        )}
+      </section>
+
+      {rejected.length > 0 && (
+        <details className="card">
+          <summary>Sent back to the sub ({rejected.length})</summary>
+          <div style={{ marginTop: "0.75rem" }}>
+            <SubInvoiceTable invoices={rejected} back={back} showSub showJob={!job} />
+          </div>
+        </details>
+      )}
+
+      <details className="card">
+        <summary>Add an invoice a sub emailed or handed you</summary>
+        {billable.length === 0 ? (
+          <p className="muted small">No sub contracts with money left to bill. Award a bid on a job&apos;s Bids tab first.</p>
+        ) : (
+          <form action={enterInvoice} className="stack" style={{ marginTop: "0.75rem" }}>
+            <input type="hidden" name="back" value={back} />
+            <div className="form-grid">
+              <label className="wide">
+                Sub, job and contract
+                <select name="subcontract_id" required defaultValue="">
+                  <option value="" disabled>Pick one…</option>
+                  {billable.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {subName.get(c.sub_id)} · {jobName.get(c.project_id)}: {c.title}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>Invoice #<input name="invoice_no" /></label>
+              <label>Invoice date<input name="invoice_date" type="date" /></label>
+              <label>Due date<input name="due_date" type="date" /></label>
+              <label>Amount<input name="amount" inputMode="decimal" required /></label>
+              <label>Work from<input name="period_from" type="date" /></label>
+              <label>Work to<input name="period_to" type="date" /></label>
+              <label className="wide">What it covers<input name="description" placeholder="e.g. Rough-in complete" /></label>
+              <label className="wide">PDF or photo<input name="file" type="file" accept="application/pdf,image/jpeg,image/png" /></label>
+            </div>
+            <div><button className="btn primary">Add invoice</button></div>
+          </form>
+        )}
+      </details>
+    </>
+  );
+}

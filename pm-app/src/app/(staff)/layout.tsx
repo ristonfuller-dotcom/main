@@ -1,0 +1,39 @@
+import { runDailyChecksSoon } from "@/lib/sub-emails";
+import { SideNav } from "@/components/SideNav";
+import { requireStaff } from "@/lib/auth";
+import { ROLE_LABEL } from "@/lib/format";
+import { createClient } from "@/lib/supabase/server";
+import { clientFeaturesOn } from "@/lib/settings";
+
+export default async function StaffLayout({ children }: { children: React.ReactNode }) {
+  const profile = await requireStaff();
+  runDailyChecksSoon(); // bid-due and paperwork reminders, at most once an hour
+  const supabase = await createClient();
+  const [clients, { count }] = await Promise.all([
+    clientFeaturesOn(),
+    supabase.from("sub_invoices").select("id", { count: "exact", head: true }).eq("status", "submitted"),
+  ]);
+  const waiting = count ?? 0;
+  const who = `${profile.full_name || profile.email} · ${ROLE_LABEL[profile.role]}`;
+  const main = [
+    { href: "/today", label: "Today" },
+    { href: "/projects", label: "Jobs" },
+    { href: "/bills", label: "Bills", count: waiting },
+    { href: "/schedule", label: "Schedule" },
+    { href: "/subs", label: "Subs" },
+    { href: "/equipment", label: "Equipment" },
+  ];
+  const more = [
+    ...(clients ? [{ href: "/clients", label: "Clients" }, { href: "/catalog", label: "Price list" }] : []),
+    { href: "/bid-helper", label: "Bid helper ($/sf)" },
+    { href: "/subs/paperwork", label: "Sub paperwork report" },
+    { href: "/import", label: "Import from Yardi" },
+    { href: "/settings", label: "Settings" },
+  ];
+  return (
+    <div className="shell">
+      <SideNav main={main} more={more} who={who} />
+      <main className="page">{children}</main>
+    </div>
+  );
+}

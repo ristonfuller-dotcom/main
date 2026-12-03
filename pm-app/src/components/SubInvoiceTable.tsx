@@ -1,0 +1,224 @@
+import { approveInvoice, approveInvoices, markInvoicePaid, payInvoices, rejectInvoice, saveInvoiceDetails, saveWaiver } from "@/app/(staff)/subs/actions";
+import { date, money, todayLocal } from "@/lib/format";
+import type { DocLink } from "@/lib/files";
+import { DocLinks } from "./DocLinks";
+import { INVOICE_BADGE, INVOICE_STATUS_LABEL, WAIVER_LABEL, type SubInvoice } from "@/lib/subs";
+import { PAY_STEPS } from "@/lib/pay-check";
+
+type Row = SubInvoice & { subName?: string; jobName?: string; contractTitle?: string };
+
+/**
+ * Sub invoices for staff: open the PDF, approve or reject one at a time, or
+ * tick several and approve (or pay) them all at once.
+ */
+export function SubInvoiceTable({
+  invoices,
+  back,
+  docs,
+  showSub,
+  showJob,
+  bulk,
+  formKey,
+  blockers,
+}: {
+  invoices: Row[];
+  back: string;
+  docs?: Map<string, DocLink[]>;
+  showSub?: boolean;
+  showJob?: boolean;
+  bulk?: boolean;
+  /** Tells two tables on one page apart. */
+  formKey?: string;
+  /** The pay checklist: what's still missing per approved invoice. */
+  blockers?: Map<string, string[]>;
+}) {
+  if (!invoices.length) return <p className="muted">No invoices here.</p>;
+  const formId = `bulk-${back.replace(/\W/g, "")}${formKey ?? ""}`;
+  const today = todayLocal();
+  const toApprove = invoices.filter((i) => i.status === "submitted");
+  const toPay = invoices.filter((i) => i.status === "approved");
+  const blocked = (i: SubInvoice) => i.status === "approved" && (blockers?.get(i.id)?.length ?? 0) > 0;
+  const hidden = (id: string) => (
+    <>
+      <input type="hidden" name="invoice_id" value={id} />
+      <input type="hidden" name="back" value={back} />
+    </>
+  );
+  return (
+    <>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              {bulk && <th aria-label="Select"></th>}
+              <th>Date</th>
+              {showSub && <th>Sub</th>}
+              {showJob && <th>Job</th>}
+              <th>Invoice</th>
+              <th>For</th>
+              <th className="right">Amount</th>
+              <th>Lien waiver</th>
+              <th>Status</th>
+              <th className="no-print"></th>
+            </tr>
+          </thead>
+          <tbody>
+            {invoices.map((i) => (
+              <tr key={i.id}>
+                {bulk && (
+                  <td>
+                    {(i.status === "submitted" || i.status === "approved") && (
+                      <input type="checkbox" name="invoice_ids" value={i.id} form={formId} defaultChecked={!blocked(i)} disabled={blocked(i)} aria-label="Select invoice" />
+                    )}
+                  </td>
+                )}
+                <td className="nowrap">
+                  {date(i.invoice_date)}
+                  {i.due_date ? (
+                    <div className={`small${i.status !== "paid" && i.status !== "rejected" && i.due_date < today ? " error" : " muted"}`}>
+                      Due {date(i.due_date)}
+                    </div>
+                  ) : null}
+                </td>
+                {showSub && <td>{i.subName}</td>}
+                {showJob && <td>{i.jobName}</td>}
+                <td>
+                  {i.invoice_no ?? "—"}
+                  <DocLinks docs={docs?.get(i.id)?.filter((d) => d.doc_kind !== "waiver")} />
+                  {!docs?.get(i.id)?.filter((d) => d.doc_kind !== "waiver").length && docs && !i.is_retainage_release ? <div className="small muted">No PDF</div> : null}
+                </td>
+                <td>
+                  {i.contractTitle}
+                  {i.description ? <div className="small muted">{i.description}</div> : null}
+                  {i.period_from || i.period_to ? (
+                    <div className="small muted">
+                      Work {i.period_from ? date(i.period_from) : "…"} to {i.period_to ? date(i.period_to) : "…"}
+                    </div>
+                  ) : null}
+                  {i.notes ? <div className="small">📝 {i.notes}</div> : null}
+                  <details className="no-print">
+                    <summary className="small">Details and notes</summary>
+                    <form action={saveInvoiceDetails} className="stack" style={{ marginTop: 4, minWidth: 240 }}>
+                      {hidden(i.id)}
+                      <label className="small">Invoice #<input name="invoice_no" defaultValue={i.invoice_no ?? ""} /></label>
+                      <label className="small">Invoice date<input name="invoice_date" type="date" defaultValue={i.invoice_date} /></label>
+                      <label className="small">Due date<input name="due_date" type="date" defaultValue={i.due_date ?? ""} /></label>
+                      <label className="small">Work from<input name="period_from" type="date" defaultValue={i.period_from ?? ""} /></label>
+                      <label className="small">Work to<input name="period_to" type="date" defaultValue={i.period_to ?? ""} /></label>
+                      <label className="small">What it covers<input name="description" defaultValue={i.description ?? ""} /></label>
+                      <label className="small">Your notes (not shown to the sub)<textarea name="notes" rows={2} defaultValue={i.notes ?? ""} /></label>
+                      <button className="btn small">Save</button>
+                    </form>
+                  </details>
+                  {i.status === "rejected" && i.reject_reason ? <div className="small muted">Rejected: {i.reject_reason}</div> : null}
+                </td>
+                <td className="right">
+                  {money(i.amount)}
+                  {Number(i.retainage_held ?? 0) > 0 && <div className="small muted">{money(i.retainage_held)} held</div>}
+                  {i.is_retainage_release && <div className="small muted">Retainage release</div>}
+                </td>
+                <td>
+                  {(() => {
+                    const files = docs?.get(i.id)?.filter((d) => d.doc_kind === "waiver") ?? [];
+                    const has = files.length > 0 || (i.waiver_status && i.waiver_status !== "none");
+                    return (
+                      <>
+                        <span className={`badge ${has ? "signed" : i.status === "rejected" ? "draft" : "punch_list"}`}>
+                          {i.waiver_status && i.waiver_status !== "none" ? WAIVER_LABEL[i.waiver_status] : files.length ? "Waiver on file" : "No waiver"}
+                        </span>
+                        <DocLinks docs={files} />
+                        {i.status !== "rejected" && (
+                          <details className="no-print">
+                            <summary className="small">{has ? "Change" : "Add"}</summary>
+                            <form action={saveWaiver} className="stack" style={{ marginTop: 4, minWidth: 200 }}>
+                              {hidden(i.id)}
+                              <select name="waiver_status" defaultValue={i.waiver_status && i.waiver_status !== "none" ? i.waiver_status : "conditional"} aria-label="Waiver type">
+                                <option value="conditional">Conditional (before payment)</option>
+                                <option value="unconditional">Unconditional (after payment)</option>
+                                <option value="none">None</option>
+                              </select>
+                              <input type="file" name="waiver_file" accept="application/pdf,image/jpeg,image/png" aria-label="Waiver file" />
+                              <button className="btn small">Save waiver</button>
+                            </form>
+                          </details>
+                        )}
+                      </>
+                    );
+                  })()}
+                </td>
+                <td>
+                  <span className={`badge ${INVOICE_BADGE[i.status]}`}>{INVOICE_STATUS_LABEL[i.status]}</span>
+                  {i.status === "approved" && blockers?.has(i.id) && (
+                    <div className="small" style={{ marginTop: 4, minWidth: 190 }}>
+                      {blocked(i) ? <strong style={{ color: "var(--bad)" }}>Not ready to pay</strong> : <strong style={{ color: "var(--good)" }}>Ready to pay</strong>}
+                      {PAY_STEPS.map((step) => {
+                        const miss = blockers.get(i.id)!.find((b) => step.match.test(b));
+                        return (
+                          <div key={step.label} style={{ color: miss ? "var(--bad)" : undefined }}>
+                            {miss ? "✗" : "✓"} {miss && step.label === "Paperwork current" ? miss : step.label}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {i.status === "paid" && i.paid_date ? <div className="small muted">{date(i.paid_date)}{i.paid_ref ? ` · ${i.paid_ref}` : ""}</div> : null}
+                </td>
+                <td className="no-print">
+                  <div className="row">
+                    {i.status === "submitted" && (
+                      <form action={approveInvoice}>
+                        {hidden(i.id)}
+                        <button className="btn small primary">Approve</button>
+                      </form>
+                    )}
+                    {i.status === "approved" && !blocked(i) && (
+                      <details>
+                        <summary className="btn small">Mark paid</summary>
+                        <form action={markInvoicePaid} className="stack" style={{ marginTop: 4, minWidth: 180 }}>
+                          {hidden(i.id)}
+                          <input name="paid_date" type="date" aria-label="Date paid" />
+                          <input name="paid_ref" placeholder="Check # (optional)" aria-label="Check number" />
+                          <button className="btn small primary">Paid</button>
+                        </form>
+                      </details>
+                    )}
+                    {(i.status === "submitted" || i.status === "approved") && (
+                      <details>
+                        <summary className="small">Reject</summary>
+                        <form action={rejectInvoice} className="row" style={{ marginTop: 4 }}>
+                          {hidden(i.id)}
+                          <input name="reason" placeholder="Reason the sub will see" aria-label="Reason for rejecting" style={{ width: 160 }} />
+                          <button className="btn small danger">Reject</button>
+                        </form>
+                      </details>
+                    )}
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {bulk && (toApprove.length > 0 || toPay.length > 0) && (
+        <form id={formId} className="row no-print" style={{ marginTop: "0.75rem" }}>
+          <input type="hidden" name="back" value={back} />
+          {toApprove.length > 0 && (
+            <button className="btn primary" formAction={approveInvoices}>
+              Approve ticked invoices
+            </button>
+          )}
+          {toPay.length > 0 && (
+            <>
+              <button className={`btn${toApprove.length ? "" : " primary"}`} formAction={payInvoices}>
+                Mark ticked invoices paid
+              </button>
+              <input name="paid_date" type="date" aria-label="Date paid" />
+              <input name="paid_ref" placeholder="Check # (optional)" aria-label="Check number" style={{ width: 150 }} />
+            </>
+          )}
+          {toApprove.length > 0 && <span className="small muted">Approving adds each invoice to its job&apos;s costs.</span>}
+        </form>
+      )}
+    </>
+  );
+}

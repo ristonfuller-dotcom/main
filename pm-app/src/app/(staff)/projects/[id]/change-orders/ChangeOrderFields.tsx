@@ -1,0 +1,46 @@
+import type { ChangeOrder } from "@/lib/change-orders";
+
+type Opt = { id: string; label: string };
+
+/** The inputs shared by the new and edit change order forms. */
+export function ChangeOrderFields({ co, lines, contracts, hasClient }: { co?: ChangeOrder; lines: Opt[]; contracts: Opt[]; hasClient: boolean }) {
+  return (
+    <div className="form-grid">
+      <label className="wide">Title<input name="title" required defaultValue={co?.title ?? ""} placeholder="e.g. Add covered deck at Unit B" /></label>
+      <label className="wide">
+        Description {hasClient ? "(the client sees this)" : ""}
+        <textarea name="description" defaultValue={co?.description ?? ""} />
+      </label>
+      <label>
+        Budget line
+        <select name="budget_line_id" defaultValue={co?.budget_line_id ?? ""}>
+          <option value="">New line (name below)</option>
+          {lines.map((l) => (
+            <option key={l.id} value={l.id}>{l.label}</option>
+          ))}
+        </select>
+      </label>
+      <label>New line name<input name="new_category" defaultValue={co?.new_category ?? ""} placeholder="Uses the title if blank" /></label>
+      <label>Our cost change ($)<input name="cost_change" type="number" step="0.01" defaultValue={co?.cost_change ?? ""} placeholder="e.g. 4000 or -1500" /></label>
+      <label>
+        Client price change ($)
+        <input name="price_change" type="number" step="0.01" defaultValue={co?.price_change ?? ""} placeholder={hasClient ? "What the client pays" : "0 for in-house jobs"} />
+      </label>
+      <label>Schedule change (days)<input name="days_change" type="number" step="1" defaultValue={co?.days_change ?? ""} /></label>
+      {contracts.length > 0 && (
+        <>
+          <label>
+            Changes a sub&apos;s contract
+            <select name="subcontract_id" defaultValue={co?.subcontract_id ?? ""}>
+              <option value="">No</option>
+              {contracts.map((c) => (
+                <option key={c.id} value={c.id}>{c.label}</option>
+              ))}
+            </select>
+          </label>
+          <label>Sub contract change ($)<input name="sub_change" type="number" step="0.01" defaultValue={co?.sub_change ?? ""} /></label>
+        </>
+      )}
+    </div>
+  );
+}

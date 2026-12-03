@@ -1,0 +1,130 @@
+// Stores uploaded files (sub invoice PDFs). Local mode keeps them in
+// .local-data/files; otherwise the private Supabase Storage bucket "documents".
+import "server-only";
+import { randomUUID } from "crypto";
+import { createClient, isLocalMode } from "./supabase/server";
+
+type DB = Awaited<ReturnType<typeof createClient>>;
+
+export const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
+/** Plan sets are big. */
+export const MAX_PLAN_BYTES = 95 * 1024 * 1024;
+const ALLOWED = new Set(["application/pdf", "image/jpeg", "image/png", "image/heic"]);
+
+/** Every file picked in a multi-file input. */
+export function pickedFiles(fd: FormData, key = "photos", max = MAX_UPLOAD_BYTES): File[] {
+  return fd
+    .getAll(key)
+    .filter((f): f is File => f instanceof File && f.size > 0)
+    .map((f) => checkFile(f, max));
+}
+
+function checkFile(f: File, max = MAX_UPLOAD_BYTES): File {
+  if (f.size > max) throw new Error(`${f.name} is over ${Math.round(max / 1024 / 1024)} MB. Save a smaller copy and try again.`);
+  if (!ALLOWED.has(f.type)) throw new Error("Attach a PDF or a photo (JPG, PNG or HEIC).");
+  return f;
+}
+
+/** A file from a form, or null if none was picked. Throws a friendly message if it can't be stored. */
+export function pickedFile(fd: FormData, key = "file"): File | null {
+  const f = fd.get(key);
+  if (!(f instanceof File) || f.size === 0) return null;
+  return checkFile(f);
+}
+
+async function localPath(storagePath: string) {
+  const path = await import("path");
+  const { localDataDir } = await import("./local/db");
+  const base = path.join(localDataDir(), "files");
+  const full = path.join(base, storagePath);
+  if (!full.startsWith(base + path.sep)) throw new Error("Bad file path");
+  return full;
+}
+
+/** Saves the file and records it against a sub invoice. Row-level security decides who may. */
+export async function attachToSubInvoice(supabase: DB, file: File, invoice: { id: string; project_id: string }, kind: "invoice" | "waiver" = "invoice") {
+  return attachDocument(supabase, file, { project_id: invoice.project_id, sub_invoice_id: invoice.id, doc_kind: kind });
+}
+
+/** A sub's insurance certificate or W-9 (not tied to a job). */
+export async function attachToSub(supabase: DB, file: File, subId: string, kind: "insurance" | "w9") {
+  return attachDocument(supabase, file, { project_id: null, sub_id: subId, doc_kind: kind });
+}
+
+/** Plans, specs or a scope sheet for bidding: on the whole job (scopeId null) or one package. Staff only. */
+export async function attachBidDoc(supabase: DB, file: File, projectId: string, scopeId: string | null) {
+  return attachDocument(supabase, file, { project_id: projectId, scope_id: scopeId ?? undefined, doc_kind: "bid_doc" });
+}
+
+/** A sub's own bid PDF (or one staff got by email). */
+export async function attachToBid(supabase: DB, file: File, projectId: string, bidId: string) {
+  return attachDocument(supabase, file, { project_id: projectId, sub_bid_id: bidId, doc_kind: "bid" });
+}
+
+/** A photo of a piece of company equipment (staff only). */
+export async function attachToEquipment(supabase: DB, file: File, equipmentId: string) {
+  return attachDocument(supabase, file, { project_id: null, equipment_id: equipmentId, doc_kind: "photo" });
+}
+
+/** Saves a photo or file against a daily log (staff only). */
+export async function attachToDailyLog(supabase: DB, file: File, log: { id: string; project_id: string }) {
+  return attachDocument(supabase, file, { project_id: log.project_id, daily_log_id: log.id, doc_kind: "photo" });
+}
+
+async function attachDocument(
+  supabase: DB,
+  file: File,
+  link: { project_id: string | null; sub_invoice_id?: string; daily_log_id?: string; sub_id?: string; scope_id?: string; sub_bid_id?: string; equipment_id?: string; doc_kind: string },
+) {
+  const safe = file.name.replace(/[^\w.\- ]+/g, "_").slice(-80) || "invoice.pdf";
+  const folder = link.project_id ?? (link.equipment_id ? `equipment/${link.equipment_id}` : `subs/${link.sub_id}`);
+  const storagePath = `${folder}/${randomUUID()}-${safe}`;
+  const bytes = Buffer.from(await file.arrayBuffer());
+
+  if (isLocalMode()) {
+    const fs = await import("fs/promises");
+    const path = await import("path");
+    const full = await localPath(storagePath);
+    await fs.mkdir(path.dirname(full), { recursive: true });
+    await fs.writeFile(full, bytes);
+  } else {
+    const { error } = await supabase.storage.from("documents").upload(storagePath, bytes, { contentType: file.type });
+    if (error) throw new Error(error.message);
+  }
+
+  const { data: me } = await supabase.auth.getUser();
+  const { error } = await supabase.from("documents").insert({
+    ...link,
+    file_name: file.name || safe,
+    content_type: file.type,
+    size_bytes: file.size,
+    storage_path: storagePath,
+    uploaded_by: me.user?.id ?? null,
+  });
+  if (error) throw new Error(error.message);
+}
+
+export async function readStoredFile(supabase: DB, storagePath: string): Promise<Buffer> {
+  if (isLocalMode()) {
+    const fs = await import("fs/promises");
+    return fs.readFile(await localPath(storagePath));
+  }
+  const { data, error } = await supabase.storage.from("documents").download(storagePath);
+  if (error || !data) throw new Error(error?.message ?? "File not found");
+  return Buffer.from(await data.arrayBuffer());
+}
+
+export type DocLink = { id: string; file_name: string; sub_invoice_id: string | null; doc_kind?: string };
+
+/** File links for a set of sub invoices, grouped by invoice. */
+export async function docsForInvoices(supabase: DB, invoiceIds: string[]): Promise<Map<string, DocLink[]>> {
+  const out = new Map<string, DocLink[]>();
+  if (!invoiceIds.length) return out;
+  const { data } = await supabase.from("documents").select("id, file_name, sub_invoice_id, doc_kind").in("sub_invoice_id", invoiceIds);
+  for (const d of (data ?? []) as DocLink[]) {
+    const list = out.get(d.sub_invoice_id!) ?? [];
+    list.push(d);
+    out.set(d.sub_invoice_id!, list);
+  }
+  return out;
+}

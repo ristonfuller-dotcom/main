@@ -1,0 +1,233 @@
+// QuickBooks Online link: OAuth connect, token refresh, and sending approved
+// sub invoices as Bills and client invoices as Invoices. Turned on by setting
+// QBO_CLIENT_ID, QBO_CLIENT_SECRET and QBO_REDIRECT_URI (from an Intuit
+// developer app). QBO_ENV=sandbox for testing; production otherwise.
+import "server-only";
+import type { createClient } from "./supabase/server";
+
+type DB = Awaited<ReturnType<typeof createClient>>;
+
+export const QBO_AUTH_URL = "https://appcenter.intuit.com/connect/oauth2";
+export const QBO_TOKEN_URL = "https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer";
+const MINOR_VERSION = "75";
+
+export function qboConfig() {
+  const clientId = process.env.QBO_CLIENT_ID;
+  const clientSecret = process.env.QBO_CLIENT_SECRET;
+  const redirectUri = process.env.QBO_REDIRECT_URI;
+  if (!clientId || !clientSecret || !redirectUri) return null;
+  const sandbox = process.env.QBO_ENV === "sandbox";
+  return {
+    clientId,
+    clientSecret,
+    redirectUri,
+    apiBase: sandbox ? "https://sandbox-quickbooks.api.intuit.com" : "https://quickbooks.api.intuit.com",
+  };
+}
+
+export function authorizeUrl(state: string): string {
+  const c = qboConfig();
+  if (!c) throw new Error("QuickBooks is not set up yet.");
+  const q = new URLSearchParams({
+    client_id: c.clientId,
+    response_type: "code",
+    scope: "com.intuit.quickbooks.accounting",
+    redirect_uri: c.redirectUri,
+    state,
+  });
+  return `${QBO_AUTH_URL}?${q}`;
+}
+
+type TokenResponse = { access_token: string; refresh_token: string; expires_in: number; x_refresh_token_expires_in?: number };
+
+async function tokenRequest(body: Record<string, string>): Promise<TokenResponse> {
+  const c = qboConfig();
+  if (!c) throw new Error("QuickBooks is not set up yet.");
+  const res = await fetch(QBO_TOKEN_URL, {
+    method: "POST",
+    headers: {
+      Authorization: `Basic ${Buffer.from(`${c.clientId}:${c.clientSecret}`).toString("base64")}`,
+      "Content-Type": "application/x-www-form-urlencoded",
+      Accept: "application/json",
+    },
+    body: new URLSearchParams(body),
+  });
+  if (!res.ok) throw new Error(`QuickBooks sign-in failed (${res.status}): ${(await res.text()).slice(0, 200)}`);
+  return (await res.json()) as TokenResponse;
+}
+
+function tokenRow(t: TokenResponse) {
+  const now = Date.now();
+  return {
+    access_token: t.access_token,
+    refresh_token: t.refresh_token,
+    access_expires_at: new Date(now + (t.expires_in - 60) * 1000).toISOString(),
+    refresh_expires_at: t.x_refresh_token_expires_in ? new Date(now + t.x_refresh_token_expires_in * 1000).toISOString() : null,
+  };
+}
+
+/** Finish connecting: swap the code from Intuit for tokens and save them (owner only, by row-level security). */
+export async function saveConnection(supabase: DB, code: string, realmId: string) {
+  const c = qboConfig();
+  if (!c) throw new Error("QuickBooks is not set up yet.");
+  const t = await tokenRequest({ grant_type: "authorization_code", code, redirect_uri: c.redirectUri });
+  const { error } = await supabase
+    .from("qbo_connection")
+    .upsert({ id: true, realm_id: realmId, ...tokenRow(t), connected_at: new Date().toISOString() }, { onConflict: "id" });
+  if (error) throw new Error(error.message);
+}
+
+type Conn = { realm_id: string; access_token: string; refresh_token: string; access_expires_at: string; expense_account: string; income_item: string };
+
+async function connection(supabase: DB): Promise<Conn> {
+  const { data } = await supabase.from("qbo_connection").select("*").maybeSingle();
+  if (!data) throw new Error("QuickBooks isn't connected. The owner can connect it in Settings.");
+  const conn = data as Conn;
+  if (new Date(conn.access_expires_at).getTime() > Date.now()) return conn;
+  const t = await tokenRequest({ grant_type: "refresh_token", refresh_token: conn.refresh_token });
+  const row = tokenRow(t);
+  await supabase.from("qbo_connection").update(row).eq("id", true);
+  return { ...conn, ...row };
+}
+
+/** A small QuickBooks API client for one request cycle. */
+export async function qboClient(supabase: DB) {
+  const c = qboConfig();
+  if (!c) throw new Error("QuickBooks is not set up yet.");
+  const conn = await connection(supabase);
+  const base = `${c.apiBase}/v3/company/${conn.realm_id}`;
+  const call = async <T,>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> => {
+    const sep = path.includes("?") ? "&" : "?";
+    const res = await fetch(`${base}${path}${sep}minorversion=${MINOR_VERSION}`, {
+      method,
+      headers: { Authorization: `Bearer ${conn.access_token}`, Accept: "application/json", "Content-Type": "application/json" },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const json = (await res.json().catch(() => ({}))) as { Fault?: { Error?: { Message?: string; Detail?: string }[] } } & T;
+    if (!res.ok || json.Fault) {
+      const e = json.Fault?.Error?.[0];
+      throw new Error(`QuickBooks: ${e?.Message ?? res.status}${e?.Detail ? ` (${e.Detail})` : ""}`);
+    }
+    return json;
+  };
+  const query = async <T,>(entity: string, where: string): Promise<T[]> => {
+    const r = await call<{ QueryResponse: Record<string, T[]> }>("GET", `/query?query=${encodeURIComponent(`select * from ${entity} where ${where}`)}`);
+    return r.QueryResponse?.[entity] ?? [];
+  };
+  const esc = (s: string) => s.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+
+  /** Find a vendor or customer by name, or create it. */
+  const findOrCreate = async (entity: "Vendor" | "Customer", name: string): Promise<string> => {
+    const clean = name.trim().slice(0, 100);
+    const found = await query<{ Id: string }>(entity, `DisplayName = '${esc(clean)}'`);
+    if (found[0]) return found[0].Id;
+    const made = await call<Record<string, { Id: string }>>("POST", `/${entity.toLowerCase()}`, { DisplayName: clean });
+    return made[entity].Id;
+  };
+  /**
+   * The job as a QuickBooks customer, under its client when there is one
+   * (Client:Job), so bills (costs) and invoices (income) land on the same job.
+   */
+  const findOrCreateJob = async (job: string, client: string | null): Promise<string> => {
+    const name = job.trim().slice(0, 100);
+    const found = await query<{ Id: string }>("Customer", `DisplayName = '${esc(name)}'`);
+    if (found[0]) return found[0].Id;
+    const parent = client && client.trim().toLowerCase() !== name.toLowerCase() ? await findOrCreate("Customer", client) : null;
+    const made = await call<{ Customer: { Id: string } }>("POST", "/customer", {
+      DisplayName: name,
+      ...(parent ? { ParentRef: { value: parent }, Job: true, BillWithParent: true } : {}),
+    });
+    return made.Customer.Id;
+  };
+  /** Open balance of bills or invoices already sent, by QuickBooks id. */
+  const balances = async (entity: "Bill" | "Invoice", ids: string[]): Promise<Map<string, { balance: number; total: number }>> => {
+    const out = new Map<string, { balance: number; total: number }>();
+    for (let i = 0; i < ids.length; i += 100) {
+      const chunk = ids.slice(i, i + 100).map((x) => `'${esc(x)}'`).join(", ");
+      for (const r of await query<{ Id: string; Balance: number; TotalAmt: number }>(entity, `Id IN (${chunk})`)) {
+        out.set(r.Id, { balance: Number(r.Balance), total: Number(r.TotalAmt) });
+      }
+    }
+    return out;
+  };
+  const byName = async (entity: "Account" | "Item", name: string): Promise<string> => {
+    const found = await query<{ Id: string }>(entity, `Name = '${esc(name)}'`);
+    if (!found[0]) throw new Error(`QuickBooks has no ${entity.toLowerCase()} named "${name}". Change it in Settings or add it in QuickBooks.`);
+    return found[0].Id;
+  };
+
+  return { conn, call, query, findOrCreate, findOrCreateJob, balances, byName };
+}
+
+export type BillInput = { vendor: string; job: string; client?: string | null; date: string; docNumber: string | null; amount: number; description: string };
+export type InvoiceInput = { customer: string; client?: string | null; date: string; dueDate: string | null; docNumber: string; lines: { description: string; amount: number }[] };
+
+/** The Bill as QuickBooks wants it: one expense line, tagged to the job (customer) for job costing. */
+export function billPayload(b: BillInput, ids: { vendorId: string; accountId: string; jobCustomerId: string }) {
+  return {
+    VendorRef: { value: ids.vendorId },
+    TxnDate: b.date,
+    ...(b.docNumber ? { DocNumber: b.docNumber.slice(0, 21) } : {}),
+    Line: [
+      {
+        Amount: b.amount,
+        Description: b.description.slice(0, 4000),
+        DetailType: "AccountBasedExpenseLineDetail",
+        AccountBasedExpenseLineDetail: {
+          AccountRef: { value: ids.accountId },
+          CustomerRef: { value: ids.jobCustomerId },
+          BillableStatus: "NotBillable",
+        },
+      },
+    ],
+  };
+}
+
+export function invoicePayload(i: InvoiceInput, ids: { customerId: string; itemId: string }) {
+  return {
+    CustomerRef: { value: ids.customerId },
+    TxnDate: i.date,
+    ...(i.dueDate ? { DueDate: i.dueDate } : {}),
+    DocNumber: i.docNumber.slice(0, 21),
+    Line: i.lines.map((l) => ({
+      Amount: l.amount,
+      Description: l.description.slice(0, 4000),
+      DetailType: "SalesItemLineDetail",
+      SalesItemLineDetail: { ItemRef: { value: ids.itemId }, Qty: 1, UnitPrice: l.amount },
+    })),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// CSV exports for QuickBooks' own import screens (works with no connection).
+// ---------------------------------------------------------------------------
+
+const csvCell = (v: unknown) => {
+  const s = v === null || v === undefined ? "" : String(v);
+  const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s; // keep spreadsheet formulas from running
+  return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+};
+export const toCsv = (rows: unknown[][]) => rows.map((r) => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
+
+const mdY = (iso: string) => {
+  const [y, m, d] = iso.slice(0, 10).split("-");
+  return `${m}/${d}/${y}`;
+};
+
+/** QuickBooks Online "Import bills" layout. */
+export function billsCsv(bills: (BillInput & { account: string })[]): string {
+  return toCsv([
+    ["Bill No", "Supplier", "Bill Date", "Due Date", "Terms", "Location", "Memo", "Account", "Line Description", "Line Amount", "Customer/Project"],
+    ...bills.map((b) => [b.docNumber ?? "", b.vendor, mdY(b.date), mdY(b.date), "", "", b.job, b.account, b.description, b.amount.toFixed(2), b.job]),
+  ]);
+}
+
+/** QuickBooks Online "Import invoices" layout. */
+export function invoicesCsv(invoices: (InvoiceInput & { item: string })[]): string {
+  return toCsv([
+    ["InvoiceNo", "Customer", "InvoiceDate", "DueDate", "Item(Product/Service)", "ItemDescription", "ItemQuantity", "ItemRate", "ItemAmount"],
+    ...invoices.flatMap((i) =>
+      i.lines.map((l) => [i.docNumber, i.customer, mdY(i.date), i.dueDate ? mdY(i.dueDate) : "", i.item, l.description, 1, l.amount.toFixed(2), l.amount.toFixed(2)]),
+    ),
+  ]);
+}
