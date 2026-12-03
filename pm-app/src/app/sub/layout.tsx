@@ -22,6 +22,7 @@ export default async function SubLayout({ children }: { children: React.ReactNod
         </Link>
         <nav>
           <Link href="/sub">My work</Link>
+          <Link href="/sub/schedule">Schedule</Link>
         </nav>
         <form action="/auth/signout" method="post" className="who">
           <span className="hide-sm">{(sub?.name as string) ?? profile.email}</span>

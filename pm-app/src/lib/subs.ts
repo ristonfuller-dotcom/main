@@ -38,6 +38,11 @@ export type Subcontract = {
   signed_name?: string | null;
   signed_how?: "portal" | "paper" | null;
   terms?: string | null;
+  sent_at?: string | null;
+  scope_of_work?: string | null;
+  start_date?: string | null;
+  finish_date?: string | null;
+  special_terms?: string | null;
 };
 
 /** Does this contract still need the sub's signature? */

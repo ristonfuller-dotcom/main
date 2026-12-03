@@ -146,9 +146,15 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
         <div className="stat"><div className="label">Left to bill</div><div className="value">{money(total.remaining)}</div></div>
       </div>
 
-      {myTasks.length > 0 && (
+      {(myTasks.length > 0 || cs.length > 0) && (
         <>
-          <h2>My schedule</h2>
+          <div className="row" style={{ justifyContent: "space-between", alignItems: "baseline" }}>
+            <h2>My schedule</h2>
+            <Link className="btn small" href="/sub/schedule">See the whole job schedule</Link>
+          </div>
+          {myTasks.length === 0 ? (
+            <section className="card"><p className="muted" style={{ margin: 0 }}>No dates set for you yet. Check the whole job schedule to see where things stand.</p></section>
+          ) : (
           <section className="card table-wrap">
             <table>
               <thead><tr><th>Job</th><th>Work</th><th>Start</th><th>End</th></tr></thead>
@@ -164,6 +170,7 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
               </tbody>
             </table>
           </section>
+          )}
         </>
       )}
 

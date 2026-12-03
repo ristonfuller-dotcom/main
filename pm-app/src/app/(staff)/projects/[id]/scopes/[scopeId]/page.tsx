@@ -48,7 +48,7 @@ export default async function ScopePage({
       ? supabase.from("bid_item_answers").select("bid_id, item_id, answer, amount, note").in("bid_id", bids.map((b) => b.id))
       : Promise.resolve({ data: [] as ChecklistAnswer[] }),
     supabase.from("email_log").select("sub_id, created_at, status, dedupe_key").eq("project_id", id).order("created_at"),
-    supabase.from("subcontracts").select("id, sub_id, title, amount, sign_required, signed_at, signed_name, signed_how").eq("scope_id", scopeId),
+    supabase.from("subcontracts").select("id, sub_id, title, amount, sign_required, signed_at, signed_name, signed_how, sent_at").eq("scope_id", scopeId),
   ]);
   const items = (itemRows ?? []) as ChecklistItem[];
   const answers = (answerRows ?? []) as ChecklistAnswer[];
