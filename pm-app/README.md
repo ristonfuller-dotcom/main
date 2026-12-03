@@ -72,7 +72,7 @@ Railway volume so it survives restarts and redeploys.
    - `SESSION_SECRET`: a long random string (signs the sign-in cookie)
    - `APP_URL`: the public address, e.g. `https://….up.railway.app`
    - `RESEND_API_KEY` and `MAIL_FROM`: sends the sign-in emails (resend.com)
-   - `STAFF_EMAILS` (optional): extra people allowed to ask for a link
+   - `STAFF_EMAILS` (optional): extra people allowed to ask for a link. Easier: Settings > Team > Add person (Owner or Crew), which also makes a 7-day link to text them
 3. Sign-in is by one-time email link. Subs, clients and people who already
    have a login can ask for one; strangers can't. Owners can also make a
    7-day link on a sub's page to text them.

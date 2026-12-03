@@ -3,7 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { getProfile } from "@/lib/auth";
 import { ROLE_LABEL } from "@/lib/format";
 import type { CompanySettings, Profile } from "@/lib/types";
-import { saveCompany, saveMyName, saveSubRules, setRole } from "./actions";
+import { addPerson, makePersonLink, saveCompany, saveMyName, saveSubRules, setRole } from "./actions";
 import { emailReady } from "@/lib/notify";
 import { date } from "@/lib/format";
 
@@ -28,6 +28,7 @@ export default async function SettingsPage({
   const c = company as CompanySettings;
   const team = ((people ?? []) as Profile[]).filter((p) => p.role !== "client");
   const ro = !isOwner;
+  const isOnlineApp = process.env.PM_LOCAL === "1" && process.env.PM_ONLINE === "1";
   const mail = emailReady();
   const subName = new Map((subNames ?? []).map((x) => [x.id as string, x.name as string]));
   const MAIL_STATUS: Record<string, string> = { sent: "Sent", not_sent: "Not sent", failed: "Failed" };
@@ -37,6 +38,16 @@ export default async function SettingsPage({
       <h1>Settings</h1>
       {saved ? <p className="success">Saved.</p> : null}
       {error ? <p className="error">{error}</p> : null}
+      {sp.link ? (
+        <div className="notice stack" style={{ marginBottom: "1rem" }}>
+          <strong>Added. Sign-in link for {sp.for}</strong>
+          <input readOnly value={sp.link} aria-label="Sign-in link" />
+          <span className="small">
+            Copy it and text or email it to them. It works once and expires in 7 days. After that they can ask for a
+            new one on the sign-in page, or you can make another under Team.
+          </span>
+        </div>
+      ) : null}
 
       <form action={saveMyName} className="card row">
         <label style={{ flex: 1 }}>
@@ -180,12 +191,37 @@ export default async function SettingsPage({
         )}
       </section>
 
-      <section className="card">
+      <section className="card" id="team">
         <h2>Team</h2>
         <p className="small muted">
-          Anyone who signs in with an email that isn&apos;t a client waits here until you give them a role. Crew can do
-          everything except change these settings.
+          Owners can do everything. Crew can do everything except change these settings. Subs are added on the Subs
+          page, not here.
         </p>
+        {isOwner && process.env.PM_LOCAL === "1" ? (
+          <details style={{ marginBottom: "0.75rem" }}>
+            <summary className="btn small">Add person</summary>
+            <form action={addPerson} className="stack" style={{ marginTop: "0.75rem", maxWidth: "28rem" }}>
+              <label>
+                Name
+                <input name="full_name" />
+              </label>
+              <label>
+                Email
+                <input name="email" type="email" required />
+              </label>
+              <label>
+                Role
+                <select name="role" defaultValue="crew">
+                  <option value="crew">Crew (everything except Settings)</option>
+                  <option value="owner">Owner (everything)</option>
+                </select>
+              </label>
+              <div>
+                <button className="btn primary">{isOnlineApp ? "Add and make a sign-in link" : "Add"}</button>
+              </div>
+            </form>
+          </details>
+        ) : null}
         <div className="table-wrap">
           <table>
             <thead>
@@ -215,9 +251,14 @@ export default async function SettingsPage({
                           </select>
                           <button className="btn small">Set</button>
                         </form>
-                      ) : (
-                        <span className="small muted">You</span>
-                      )}
+                      ) : null}
+                      {p.id !== me.id && isOnlineApp && (p.role === "owner" || p.role === "crew") ? (
+                        <form action={makePersonLink} style={{ marginTop: "0.25rem" }}>
+                          <input type="hidden" name="email" value={p.email ?? ""} />
+                          <button className="btn small">Make a sign-in link</button>
+                        </form>
+                      ) : null}
+                      {p.id === me.id ? <span className="small muted">You</span> : null}
                     </td>
                   ) : null}
                 </tr>

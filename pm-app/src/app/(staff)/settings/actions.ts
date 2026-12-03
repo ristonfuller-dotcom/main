@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { requireOwner, requireStaff } from "@/lib/auth";
 import { num, percentAsFraction, text } from "@/lib/form";
@@ -65,4 +66,43 @@ export async function saveSubRules(fd: FormData) {
     .eq("id", true);
   revalidatePath("/settings");
   redirect(error ? `/settings?error=${encodeURIComponent(error.message)}` : "/settings?saved=1#subs");
+}
+
+/** Owner adds a partner or manager: name, email, Owner or Crew. Online it also makes a 7-day sign-in link to text them. */
+export async function addPerson(fd: FormData) {
+  await requireOwner();
+  const email = (text(fd, "email") ?? "").toLowerCase();
+  const name = text(fd, "full_name");
+  const role = text(fd, "role");
+  const back = (msg: string) => redirect(`/settings?error=${encodeURIComponent(msg)}#team`);
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) back("Enter their email.");
+  if (role !== "owner" && role !== "crew") back("Pick Owner or Crew.");
+  if (process.env.PM_LOCAL !== "1") back("Adding people here works in the Job Manager copy on your PC or online.");
+
+  const { asAdmin } = await import("@/lib/local/db");
+  await asAdmin(async (db) => {
+    const found = await db.query<{ id: string }>("select id from auth.users where lower(email) = $1", [email]);
+    const id = found.rows[0]?.id ?? (await db.query<{ id: string }>("insert into auth.users (email) values ($1) returning id", [email])).rows[0].id;
+    await db.query(
+      "update public.profiles set role = $2::public.user_role, client_id = null, full_name = coalesce($3, full_name) where id = $1",
+      [id, role, name],
+    );
+  });
+  revalidatePath("/settings");
+  await sendPersonLink(email);
+}
+
+/** A 7-day sign-in link for someone on the team, shown on Settings to copy and text. */
+export async function makePersonLink(fd: FormData) {
+  await requireOwner();
+  await sendPersonLink((text(fd, "email") ?? "").toLowerCase());
+}
+
+async function sendPersonLink(email: string): Promise<never> {
+  const { isOnline, makeLoginLink } = await import("@/lib/local/online");
+  if (!isOnline()) redirect(`/settings?saved=1#team`);
+  const h = await headers();
+  const origin = `${h.get("x-forwarded-proto") ?? "https"}://${h.get("host")}`;
+  const link = await makeLoginLink(email, "/", origin, 24 * 7);
+  redirect(`/settings?link=${encodeURIComponent(link)}&for=${encodeURIComponent(email)}#team`);
 }
