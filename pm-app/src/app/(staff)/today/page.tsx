@@ -4,7 +4,9 @@ import { requireStaff } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { clientFeaturesOn } from "@/lib/settings";
 import { date, money, PROJECT_STATUS_LABEL, todayLocal, type ProjectStatus } from "@/lib/format";
-import { carryAll, deleteItem, moveItem, quickAdd, setDone } from "./actions";
+import { JobPicker } from "@/components/JobPicker";
+import { guessJob } from "@/lib/guess-job";
+import { carryAll, deleteItem, moveItem, quickAdd, setDone, setJob } from "./actions";
 
 export const metadata = { title: "Today" };
 
@@ -117,6 +119,9 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   for (const t of (everyTask ?? []) as (ProgressTask & { project_id: string })[]) tasksByJob.set(t.project_id, [...(tasksByJob.get(t.project_id) ?? []), t]);
   const activeJobs = jobs.filter((j) => ACTIVE.includes(j.status));
 
+  // Jobs you can put an item on (plus whatever job an item is already on).
+  const pickJobs = jobs.filter((j) => j.status !== "done" && j.status !== "lost");
+
   const row = (t: Todo) => (
     <li key={t.id} className="today-item">
       <form action={setDone}>
@@ -126,7 +131,17 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
       <div className="grow">
         <div>{t.kind === "punch" && <span className="small muted">Punch: </span>}{t.title}</div>
         <div className="small muted">
-          {t.project_id ? <Link href={`/projects/${t.project_id}/todos`}>{jobName.get(t.project_id)}</Link> : "General"}
+          <JobPicker action={setJob} id={t.id} value={t.project_id} jobs={pickJobs} />
+          {!t.project_id && (() => {
+            const g = guessJob(t.title, pickJobs);
+            return g && (
+              <form action={setJob} className="job-guess">
+                <input type="hidden" name="id" value={t.id} /><input type="hidden" name="project_id" value={g.id} />
+                <button className="btn small">Put on {g.name}?</button>
+              </form>
+            );
+          })()}
+          {t.project_id && <Link href={`/projects/${t.project_id}/todos`} className="job-open" title="Open this job's list">↗</Link>}
           {t.location ? ` · ${t.location}` : ""}
           {dueBy(t)! < today && <span className="late"> · from {dayName(dueBy(t)!)} {date(dueBy(t)!)}</span>}
         </div>
