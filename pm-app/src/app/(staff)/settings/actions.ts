@@ -62,6 +62,8 @@ export async function saveSubRules(fd: FormData) {
       require_signed_contract: fd.get("require_signed_contract") === "on",
       require_pay_waivers: fd.get("require_pay_waivers") === "on",
       subcontract_terms: text(fd, "subcontract_terms") ?? "",
+      ...(text(fd, "waiver_conditional_text") ? { waiver_conditional_text: text(fd, "waiver_conditional_text") } : {}),
+      ...(text(fd, "waiver_unconditional_text") ? { waiver_unconditional_text: text(fd, "waiver_unconditional_text") } : {}),
     })
     .eq("id", true);
   revalidatePath("/settings");

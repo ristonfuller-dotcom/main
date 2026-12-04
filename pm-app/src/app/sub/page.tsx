@@ -2,7 +2,7 @@ import Link from "next/link";
 import { requireSub } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { date, money, todayLocal } from "@/lib/format";
-import { sendInvoice, sendPaperwork, sendWaiver, setMyTodoDone } from "./actions";
+import { sendInvoice, sendPaperwork, sendWaiver, signWaiver, setMyTodoDone } from "./actions";
 import { WaiversNeeded } from "@/components/WaiversNeeded";
 import { PaperworkRule } from "@/components/PaperworkBanner";
 import { docsForInvoices } from "@/lib/files";
@@ -86,7 +86,7 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
     <>
       <h1>My work</h1>
       {error && <p className="error">{error}</p>}
-      {sent && <p className="success">Invoice sent. You&apos;ll see it change to Approved, then Paid.</p>}
+      {sent && <p className="success">Invoice sent. Sign the lien waiver we filled in from it (below) so it can be paid. You&apos;ll see it change to Approved, then Paid.</p>}
       {paperwork && <p className="success">Thanks, your paperwork is saved.</p>}
       {waiver && <p className="success">Thanks, your lien waiver is in.</p>}
       {toSign.length > 0 && (
@@ -102,7 +102,7 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
           </div>
         </section>
       )}
-      <WaiversNeeded invoices={inv} back="/sub" action={sendWaiver} titles={new Map(cs.map((c) => [c.id, `${jobName.get(c.project_id) ?? ""}: ${c.title}`]))} />
+      <WaiversNeeded invoices={inv} back="/sub" action={sendWaiver} signAction={signWaiver} titles={new Map(cs.map((c) => [c.id, `${jobName.get(c.project_id) ?? ""}: ${c.title}`]))} />
       {(missing.length > 0 || paperwork || expiringSoon) && paperworkCard}
       {open.length > 0 && blocked && (
         <div className="banner-bad">

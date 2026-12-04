@@ -72,6 +72,10 @@ export function ProjectFields({
         Job address
         <input name="address" defaultValue={project?.address ?? ""} />
       </label>
+      <label className="wide">
+        Property owner on lien waivers (leave blank to use our company name)
+        <input name="property_owner" defaultValue={project?.property_owner ?? ""} placeholder="e.g. Harbor View LLC" />
+      </label>
       {showClient ? (
       <>
       <label>

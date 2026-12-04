@@ -35,6 +35,7 @@ export type Project = {
   name: string;
   client_id: string | null;
   address: string | null;
+  property_owner?: string | null;
   status: ProjectStatus;
   contract_type: "fixed_price" | "cost_plus";
   tax_rate: number;
@@ -166,6 +167,8 @@ export type CompanySettings = {
   require_signed_contract?: boolean;
   require_pay_waivers?: boolean;
   subcontract_terms?: string;
+  waiver_conditional_text?: string;
+  waiver_unconditional_text?: string;
   retainage_enabled?: boolean;
   client_features?: boolean;
 };

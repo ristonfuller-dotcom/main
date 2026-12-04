@@ -874,6 +874,72 @@ d("database rules", () => {
       await expect(as(otherUser, "select sub_set_waiver($1, 'unconditional')", [i2.id])).rejects.toThrow(/Invoice not found/);
     });
 
+    it("fills in lien waivers from the invoice and lets the sub sign them in the portal", async () => {
+      await admin("update company_settings set name = 'MARS Investments LLC'");
+      await as(crew, "update projects set address = '123 Spur Rd, Wasilla AK' where id = $1", [job]);
+      await as(subUser, "select submit_sub_invoice($1, 'F-3', current_date, 12500, 'Decks', null, current_date - 10, current_date + 5)", [contract]);
+      const [i3] = await admin<{ id: string }>("select id from sub_invoices where subcontract_id = $1 and invoice_no = 'F-3'", [contract]);
+      const [{ lien_waiver_text: cond }] = await as<{ lien_waiver_text: string }>(subUser, "select lien_waiver_text($1, 'conditional')", [i3.id]);
+      expect(cond).toMatch(/^CONDITIONAL WAIVER AND RELEASE ON PROGRESS PAYMENT/);
+      expect(cond).toContain("Claimant: Mat-Su Framing");
+      expect(cond).toContain("Owner: MARS Investments LLC");
+      expect(cond).toContain("Property: 123 Spur Rd, Wasilla AK");
+      expect(cond).toContain("Invoice: #F-3");
+      expect(cond).toContain("payment of $12,500.00");
+      // Alaska: never past the signing day, even if the invoice runs ahead.
+      const [{ today }] = await admin<{ today: string }>("select to_char(current_date, 'FMMonth FMDD, YYYY') as today");
+      expect(cond).toContain(`Work through: ${today}`);
+      // A job owned by its own LLC shows that owner instead.
+      await as(crew, "update projects set property_owner = 'Spur Holdings LLC' where id = $1", [job]);
+      const [{ lien_waiver_text: cond2 }] = await as<{ lien_waiver_text: string }>(crew, "select lien_waiver_text($1, 'conditional')", [i3.id]);
+      expect(cond2).toContain("Owner: Spur Holdings LLC");
+      await expect(as(otherUser, "select lien_waiver_text($1, 'conditional')", [i3.id])).rejects.toThrow(/Invoice not found/);
+
+      await expect(as(subUser, "select sign_lien_waiver($1, 'unconditional', 'Pat Framer')", [i3.id])).rejects.toThrow(/only after you've been paid/);
+      await expect(as(subUser, "select sign_lien_waiver($1, 'conditional', ' ')", [i3.id])).rejects.toThrow(/Type your full name/);
+      await expect(as(otherUser, "select sign_lien_waiver($1, 'conditional', 'Kenai Guy')", [i3.id])).rejects.toThrow(/Invoice not found/);
+      await as(subUser, "select sign_lien_waiver($1, 'conditional', 'Pat Framer', 'Owner')", [i3.id]);
+      await expect(as(subUser, "select sign_lien_waiver($1, 'conditional', 'Pat Framer')", [i3.id])).rejects.toThrow(/already signed/);
+      const [w] = await as<{ body: string; signed_name: string; amount: string }>(crew, "select body, signed_name, amount from lien_waivers where sub_invoice_id = $1", [i3.id]);
+      expect(w).toMatchObject({ signed_name: "Pat Framer", amount: "12500.00" });
+      expect(w.body).toContain("Owner: Spur Holdings LLC");
+      expect(await as(otherUser, "select id from lien_waivers")).toHaveLength(0);
+      await expect(as(subUser, "update lien_waivers set amount = 1")).resolves.toEqual([]); // no rows writable
+      // The signed wording stays as signed even if the settings change.
+      await admin("update company_settings set waiver_conditional_text = 'Changed {amount}'");
+      const [again] = await as<{ body: string }>(subUser, "select body from lien_waivers where sub_invoice_id = $1", [i3.id]);
+      expect(again.body).toBe(w.body);
+
+      // F-2 was paid without its unconditional waiver: the sub signs it in the portal, with the check #.
+      const [i2] = await admin<{ id: string }>("select id from sub_invoices where subcontract_id = $1 and invoice_no = 'F-2'", [contract]);
+      await as(crew, "update sub_invoices set paid_ref = '1043' where id = $1", [i2.id]);
+      await as(crew, "select approve_sub_invoice($1)", [i3.id]);
+      const pay = "update sub_invoices set status = 'paid', paid_date = current_date, paid_ref = 'Check #1050' where id = $1";
+      await expect(as(crew, pay, [i3.id])).rejects.toThrow(/Unconditional waiver for the last payment \(#F-2\)/);
+      const [{ lien_waiver_text: uncond }] = await as<{ lien_waiver_text: string }>(subUser, "select lien_waiver_text($1, 'unconditional')", [i2.id]);
+      expect(uncond).toMatch(/^UNCONDITIONAL WAIVER/);
+      expect(uncond).toContain("has been paid $40,000.00 (check #1043, paid");
+      await as(subUser, "select sign_lien_waiver($1, 'unconditional', 'Pat Framer')", [i2.id]);
+      await as(crew, pay, [i3.id]);
+      const [{ lien_waiver_text: u3 }] = await as<{ lien_waiver_text: string }>(subUser, "select lien_waiver_text($1, 'unconditional')", [i3.id]);
+      expect(u3).toContain("(Check #1050, paid");
+      await as(subUser, "select sign_lien_waiver($1, 'unconditional', 'Pat Framer')", [i3.id]);
+      const [st] = await admin<{ waiver_status: string }>("select waiver_status from sub_invoices where id = $1", [i3.id]);
+      expect(st.waiver_status).toBe("unconditional");
+      await admin("update company_settings set waiver_conditional_text = default");
+    });
+
+    it("asks for a new waiver when the office changes an invoice amount", async () => {
+      await as(subUser, "select submit_sub_invoice($1, 'F-4', current_date, 5000, 'Stairs')", [contract]);
+      const [i4] = await admin<{ id: string }>("select id from sub_invoices where subcontract_id = $1 and invoice_no = 'F-4'", [contract]);
+      await as(subUser, "select sign_lien_waiver($1, 'conditional', 'Pat Framer')", [i4.id]);
+      await as(crew, "update sub_invoices set amount = 4500 where id = $1", [i4.id]);
+      const [st] = await admin<{ waiver_status: string }>("select waiver_status from sub_invoices where id = $1", [i4.id]);
+      expect(st.waiver_status).toBe("none");
+      expect(await admin("select id from lien_waivers where sub_invoice_id = $1", [i4.id])).toHaveLength(0);
+      await as(subUser, "select sign_lien_waiver($1, 'conditional', 'Pat Framer')", [i4.id]);
+    });
+
     it("keeps the email log for staff only", async () => {
       await admin("insert into email_log (kind, to_email, subject, body, status) values ('test', 'f@frame.com', 'Hi', 'Body', 'not_sent')");
       expect(await as(crew, "select id from email_log")).toHaveLength(1);

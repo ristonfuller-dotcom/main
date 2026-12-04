@@ -114,14 +114,26 @@ export async function readStoredFile(supabase: DB, storagePath: string): Promise
   return Buffer.from(await data.arrayBuffer());
 }
 
-export type DocLink = { id: string; file_name: string; sub_invoice_id: string | null; doc_kind?: string };
+/** href is set for things that aren't uploaded files, like a waiver signed in the portal. */
+export type DocLink = { id: string; file_name: string; sub_invoice_id: string | null; doc_kind?: string; href?: string };
 
 /** File links for a set of sub invoices, grouped by invoice. */
 export async function docsForInvoices(supabase: DB, invoiceIds: string[]): Promise<Map<string, DocLink[]>> {
   const out = new Map<string, DocLink[]>();
   if (!invoiceIds.length) return out;
-  const { data } = await supabase.from("documents").select("id, file_name, sub_invoice_id, doc_kind").in("sub_invoice_id", invoiceIds);
-  for (const d of (data ?? []) as DocLink[]) {
+  const [{ data }, { data: signed }] = await Promise.all([
+    supabase.from("documents").select("id, file_name, sub_invoice_id, doc_kind").in("sub_invoice_id", invoiceIds),
+    supabase.from("lien_waivers").select("id, kind, sub_invoice_id").in("sub_invoice_id", invoiceIds).order("signed_at"),
+  ]);
+  // Waivers signed in the portal show up next to uploaded ones.
+  const waivers: DocLink[] = (signed ?? []).map((w) => ({
+    id: w.id as string,
+    file_name: `Signed ${w.kind as string} waiver`,
+    sub_invoice_id: w.sub_invoice_id as string,
+    doc_kind: "waiver",
+    href: `/waivers/${w.id as string}`,
+  }));
+  for (const d of [...((data ?? []) as DocLink[]), ...waivers]) {
     const list = out.get(d.sub_invoice_id!) ?? [];
     list.push(d);
     out.set(d.sub_invoice_id!, list);

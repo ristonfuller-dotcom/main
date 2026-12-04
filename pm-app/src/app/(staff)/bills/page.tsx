@@ -143,7 +143,7 @@ export default async function BillsPage({
             {notReady > 0 && (
               <p className="notice small" style={{ marginTop: 0 }}>
                 <strong>{notReady} of {toPay.length} not ready to pay.</strong> Each bill shows what&apos;s missing: a signed contract, current paperwork, the
-                waiver for this invoice, or the unconditional waiver for the sub&apos;s last payment. Subs are asked for these in their portal. Got one on
+                waiver for this invoice, or the unconditional waiver for the sub&apos;s last payment. The app fills in each waiver from the sub&apos;s invoice and the sub signs it in their portal. Got one on
                 paper? Add it under Lien waiver.
               </p>
             )}

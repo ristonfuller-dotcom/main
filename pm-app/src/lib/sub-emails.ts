@@ -159,11 +159,11 @@ export async function emailInvoiceStatus(invoiceId: string, origin?: string) {
   const label = `invoice ${i.invoice_no ? `#${i.invoice_no} ` : ""}(${money(i.amount)}) for ${i.title} at ${i.job}`;
   const msg =
     i.status === "approved"
-      ? { subject: `Approved: ${label}`, body: `Your ${label} was approved and is lined up for payment.${i.waiver_status === "none" ? "\n\nWe still need a lien waiver for this invoice before it can be paid. You can upload it in your portal." : ""}` }
+      ? { subject: `Approved: ${label}`, body: `Your ${label} was approved and is lined up for payment.${i.waiver_status === "none" ? "\n\nWe still need the lien waiver for this invoice before it can be paid. It's already filled in from your invoice: open your portal and sign it (takes a minute)." : ""}` }
       : i.status === "paid"
         ? {
             subject: `Paid: ${label}`,
-            body: `Your ${label} was paid${i.paid_date ? ` on ${day(i.paid_date)}` : ""}${i.paid_ref ? ` (${i.paid_ref})` : ""}.\n\nPlease upload an unconditional lien waiver for this payment in your portal. Your next payment waits until it's in.`,
+            body: `Your ${label} was paid${i.paid_date ? ` on ${day(i.paid_date)}` : ""}${i.paid_ref ? ` (${i.paid_ref})` : ""}.\n\nPlease sign the unconditional lien waiver for this payment in your portal. It's already filled in with the amount and check #. Your next payment waits until it's signed.`,
           }
         : i.status === "rejected"
           ? { subject: `Sent back: ${label}`, body: `Your ${label} was sent back${i.reject_reason ? ` with this note: ${i.reject_reason}` : ""}.\n\nPlease fix it and send it again from your portal.` }

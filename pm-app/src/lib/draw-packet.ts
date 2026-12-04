@@ -89,15 +89,29 @@ export async function drawBackup(supabase: DB, projectId: string, from: string |
   const invByCost = new Map((invs ?? []).map((i) => [i.cost_entry_id as string, i as { id: string; waiver_status: string | null; sub_id: string }]));
   const invIds = (invs ?? []).map((i) => i.id as string);
   // Waivers aren't linked to the cost, so pick them up through the invoice.
-  const { data: waivers } = invIds.length
-    ? await supabase.from("documents").select("id, file_name, sub_invoice_id, doc_kind").in("sub_invoice_id", invIds).eq("doc_kind", "waiver")
-    : { data: [] };
+  const [{ data: uploaded }, { data: signed }] = invIds.length
+    ? await Promise.all([
+        supabase.from("documents").select("id, file_name, sub_invoice_id, doc_kind").in("sub_invoice_id", invIds).eq("doc_kind", "waiver"),
+        supabase.from("lien_waivers").select("id, kind, sub_invoice_id").in("sub_invoice_id", invIds).order("signed_at"),
+      ])
+    : [{ data: [] }, { data: [] }];
+  // Waivers signed in the portal count too (href set: they aren't uploaded files).
+  const waivers: DocLink[] = [
+    ...((uploaded ?? []) as DocLink[]),
+    ...(signed ?? []).map((w) => ({
+      id: w.id as string,
+      file_name: `Signed ${w.kind as string} waiver`,
+      sub_invoice_id: w.sub_invoice_id as string,
+      doc_kind: "waiver",
+      href: `/waivers/${w.id as string}`,
+    })),
+  ];
 
   const items: BackupItem[] = (costs ?? []).map((c) => {
     const inv = invByCost.get(c.id as string);
     const docs = [
       ...((costDocs ?? []) as (DocLink & { cost_entry_id: string })[]).filter((d) => d.cost_entry_id === c.id),
-      ...(inv ? ((waivers ?? []) as DocLink[]).filter((d) => d.sub_invoice_id === inv.id) : []),
+      ...(inv ? waivers.filter((d) => d.sub_invoice_id === inv.id) : []),
     ];
     return {
       id: c.id as string,
