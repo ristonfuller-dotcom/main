@@ -35,7 +35,7 @@ export function InviteForm() {
         </div>
       ) : null}
       {state?.link ? (
-        <p className="small muted" style={{ margin: 0 }}>This link signs in {state.email} once and expires in 7 days. Only send it to them.</p>
+        <p className="small muted" style={{ margin: 0 }}>This link lets {state.email} pick a password and sign in. It works once and expires in 7 days. Only send it to them.</p>
       ) : null}
     </form>
   );

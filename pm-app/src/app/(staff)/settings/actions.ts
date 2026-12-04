@@ -113,8 +113,8 @@ export async function inviteUser(_prev: InviteState, fd: FormData): Promise<Invi
   const subject = `You're invited to ${from}'s Job Manager`;
   const body =
     `${me.full_name ?? me.email} added you to ${from}'s Job Manager as ${roleName}.\n\n` +
-    `Open this link to sign in (good for 7 days, works once):\n${link}\n\n` +
-    `After that, sign in any time at ${base}/login with this email. We'll email you a fresh link each time.\n`;
+    `Open this link to pick your password and sign in (good for 7 days, works once):\n${link}\n\n` +
+    `After that, sign in any time at ${base}/login with this email and your password.\n`;
   let status: "sent" | "failed" = "sent";
   let detail: string | null = null;
   try {
@@ -148,4 +148,56 @@ export async function cancelInvite(fd: FormData) {
   await supabase.from("staff_invites").delete().eq("email", email.toLowerCase());
   revalidatePath("/settings");
   redirect("/settings?saved=1#team");
+}
+
+const isOnlineMode = () => process.env.PM_LOCAL === "1" && process.env.PM_ONLINE === "1";
+
+/** Change your own password (online only). */
+export async function changeMyPassword(fd: FormData) {
+  const me = await requireStaff();
+  const back = (q: string) => redirect(`/settings?${q}#password`);
+  if (!isOnlineMode()) back("error=" + encodeURIComponent("Passwords are only used in the online version."));
+  const online = await import("@/lib/local/online");
+  const current = String(fd.get("current") ?? "");
+  const pw = String(fd.get("password") ?? "");
+  const problem = online.passwordProblem(pw, String(fd.get("again") ?? ""));
+  if (problem) back("error=" + encodeURIComponent(problem));
+  if (await online.hasPassword(me.email)) {
+    const ok = await online.checkPassword(me.email, current);
+    if (ok === "locked") back("error=" + encodeURIComponent("Too many wrong tries. Wait 15 minutes."));
+    if (ok !== "ok") back("error=" + encodeURIComponent("Your current password isn't right."));
+  }
+  await online.setPassword(me.email, pw);
+  back("saved=1");
+}
+
+export type PasswordLinkState = { ok?: string; error?: string; link?: string; email?: string } | null;
+
+/**
+ * Owner: give someone a link to set a new password (they forgot it, or never
+ * picked one). It's emailed to them and shown here to copy and text.
+ */
+export async function makePasswordLink(_prev: PasswordLinkState, fd: FormData): Promise<PasswordLinkState> {
+  await requireOwner();
+  if (!isOnlineMode()) return { error: "Passwords are only used in the online version." };
+  const id = text(fd, "id");
+  const supabase = await createClient();
+  const { data: person } = await supabase.from("profiles").select("email").eq("id", id ?? "").maybeSingle();
+  const email = (person?.email as string | undefined)?.trim().toLowerCase();
+  if (!email) return { error: "Couldn't find that person." };
+
+  const { makeLoginLink, sendEmail } = await import("@/lib/local/online");
+  const { requestOrigin } = await import("@/lib/origin");
+  const base = publicUrl(await requestOrigin());
+  const link = await makeLoginLink(email, "/", base, 24 * 7, "password");
+  const subject = "Set your Job Manager password";
+  const body =
+    `Open this link to pick a new Job Manager password (good for 7 days, works once):\n${link}\n\n` +
+    `After that, sign in at ${base}/login with this email and your new password.\n`;
+  try {
+    await sendEmail(email, subject, body);
+    return { ok: `Emailed ${email} a link to set a new password. You can also copy it and text it.`, link, email };
+  } catch (e) {
+    return { error: `The email didn't go out. Copy the link and text it to them. (${(e as Error).message})`, link, email };
+  }
 }
