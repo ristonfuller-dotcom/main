@@ -246,6 +246,7 @@ export default async function SubPage({ params, searchParams }: { params: Promis
             <label>Contact person<input name="contact_name" defaultValue={(sub.contact_name as string) ?? ""} /></label>
             <label>Email<input name="email" type="email" defaultValue={(sub.email as string) ?? ""} /></label>
             <label>Phone<input name="phone" defaultValue={(sub.phone as string) ?? ""} /></label>
+            <label className="wide">Mailing address<textarea name="address" rows={2} defaultValue={(sub.address as string) ?? ""} /></label>
             <label className="wide">Notes<textarea name="notes" defaultValue={(sub.notes as string) ?? ""} /></label>
           </div>
           <div><button className="btn primary">Save</button></div>

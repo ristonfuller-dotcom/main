@@ -19,13 +19,13 @@ export default async function VendorLedgerPage({
   const { job } = await searchParams;
   const supabase = await createClient();
   const [{ data: costs }, { data: subs }, { data: projects }] = await Promise.all([
-    supabase.from("cost_entries").select("id, project_id, vendor, invoice_no, entry_date, account, category, description, amount, source, payment_no, unpaid"),
-    supabase.from("subs").select("id, name, contact_name, email, phone, trade"),
+    supabase.from("cost_entries").select("id, project_id, vendor, invoice_no, entry_date, account, category, description, amount, source, payment_no, payment_date, unpaid"),
+    supabase.from("subs").select("id, name, contact_name, email, phone, trade, address"),
     supabase.from("projects").select("id, name, address"),
   ]);
   const mine = ((costs ?? []) as CostRow[]).filter((c) => c.vendor && vendorKey(c.vendor) === key);
   const sub = (subs ?? []).find((s) => vendorKey(s.name as string) === key) as
-    | { id: string; name: string; contact_name: string | null; email: string | null; phone: string | null; trade: string | null }
+    | { id: string; name: string; contact_name: string | null; email: string | null; phone: string | null; trade: string | null; address: string | null }
     | undefined;
   const { data: invoices } = sub
     ? await supabase
@@ -54,8 +54,20 @@ export default async function VendorLedgerPage({
         <div>
           <h1>{name}</h1>
           {sub ? (
-            <div className="muted small">{[sub.trade, sub.contact_name, sub.email, sub.phone].filter(Boolean).join(" · ")}</div>
-          ) : null}
+            <div className="small stack" style={{ gap: 2, marginTop: 4 }}>
+              {sub.address ? <div style={{ whiteSpace: "pre-line" }}>📍 {sub.address}</div> : null}
+              {sub.phone ? <div>📞 <a href={`tel:${sub.phone}`}>{sub.phone}</a></div> : null}
+              {sub.email ? <div>✉️ <a href={`mailto:${sub.email}`}>{sub.email}</a></div> : null}
+              <div className="muted">{[sub.trade, sub.contact_name].filter(Boolean).join(" · ")}</div>
+              {!sub.address || !sub.phone ? (
+                <div className="muted">
+                  <Link href={`/subs/${sub.id}`}>Add {[!sub.address && "address", !sub.phone && "phone"].filter(Boolean).join(" and ")}</Link>
+                </div>
+              ) : null}
+            </div>
+          ) : (
+            <div className="muted small">From your Yardi imports. Add them under Subs to keep their address and phone here.</div>
+          )}
         </div>
         {sub ? <Link className="btn" href={`/subs/${sub.id}`}>Sub page</Link> : null}
       </div>
@@ -115,8 +127,8 @@ export default async function VendorLedgerPage({
       </section>
       {unknown ? (
         <p className="small muted">
-          &quot;—&quot; under Unpaid or Check # means the Yardi import didn&apos;t bring that in. Import the Payee Ledger again (with the
-          Unpaid Amount and Payment No columns) to fill it in.
+          &quot;—&quot; under Unpaid, Check # or Check date means the Yardi import didn&apos;t bring that in. Import the Payee Ledger
+          again to fill it in.
         </p>
       ) : null}
     </>

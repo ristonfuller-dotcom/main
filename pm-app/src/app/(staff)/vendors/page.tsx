@@ -9,7 +9,7 @@ export default async function VendorsPage({ searchParams }: { searchParams: Prom
   const { q } = await searchParams;
   const supabase = await createClient();
   const [{ data: costs }, { data: subs }, { data: invoices }] = await Promise.all([
-    supabase.from("cost_entries").select("id, project_id, vendor, invoice_no, entry_date, account, category, description, amount, source, payment_no, unpaid"),
+    supabase.from("cost_entries").select("id, project_id, vendor, invoice_no, entry_date, account, category, description, amount, source, payment_no, payment_date, unpaid"),
     supabase.from("subs").select("id, name"),
     supabase.from("sub_invoices").select("id, sub_id, project_id, invoice_no, invoice_date, amount, description, status, paid_date, paid_ref"),
   ]);

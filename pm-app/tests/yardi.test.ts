@@ -98,7 +98,7 @@ describe("bills entered twice", () => {
   it("drops unpaid copies of paid bills and card double entries, keeps building splits", async () => {
     const { findDuplicates } = await import("@/lib/importers/yardi");
     const e = (vendor: string, invoiceNo: string, date: string, amount: number, unpaid: number, paymentNo: string, description = "x") => ({
-      vendor, invoiceNo, date, amount, unpaid, paymentNo, description, account: "15200000 – Buildings",
+      vendor, invoiceNo, date, amount, unpaid, paymentNo, description, account: "15200000 – Buildings", paymentDate: null,
     });
     const rows = [
       e("Lowes", "1", "2026-02-17", 468.2, 0, "N/A"),

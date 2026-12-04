@@ -35,6 +35,7 @@ function subFields(fd: FormData) {
     contact_name: text(fd, "contact_name"),
     email: text(fd, "email")?.toLowerCase() ?? null,
     phone: text(fd, "phone"),
+    address: text(fd, "address"),
     notes: text(fd, "notes"),
   };
 }

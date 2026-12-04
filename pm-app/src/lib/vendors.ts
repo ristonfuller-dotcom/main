@@ -18,6 +18,7 @@ export type CostRow = {
   amount: number | string;
   source: string;
   payment_no?: string | null;
+  payment_date?: string | null;
   unpaid?: number | string | null;
 };
 
@@ -64,7 +65,7 @@ export function ledgerRows(costs: CostRow[], subInvoices: SubInvoiceRow[]): Ledg
       amount: Number(c.amount),
       unpaid: c.unpaid === null || c.unpaid === undefined ? null : Number(c.unpaid),
       checkNo: c.payment_no ?? "",
-      checkDate: null,
+      checkDate: c.payment_date ?? null,
       description: c.description ?? "",
       status: null,
       from: imported ? "import" : "manual",
