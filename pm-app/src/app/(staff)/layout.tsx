@@ -9,10 +9,13 @@ export default async function StaffLayout({ children }: { children: React.ReactN
   const profile = await requireStaff();
   runDailyChecksSoon(); // bid-due and paperwork reminders, at most once an hour
   const supabase = await createClient();
-  const [clients, { count }] = await Promise.all([
+  const [clients, { count }, { data: company }] = await Promise.all([
     clientFeaturesOn(),
     supabase.from("sub_invoices").select("id", { count: "exact", head: true }).eq("status", "submitted"),
+    supabase.from("company_settings").select("name").maybeSingle(),
   ]);
+  const cname = (company?.name as string | undefined)?.trim();
+  const brand = cname && cname !== "Your Company" ? cname : "Job Manager";
   const waiting = count ?? 0;
   const who = `${profile.full_name || profile.email} · ${ROLE_LABEL[profile.role]}`;
   const main = [
@@ -33,7 +36,7 @@ export default async function StaffLayout({ children }: { children: React.ReactN
   ];
   return (
     <div className="shell">
-      <SideNav main={main} more={more} who={who} />
+      <SideNav brand={brand} main={main} more={more} who={who} />
       <main className="page">{children}</main>
     </div>
   );

@@ -9,8 +9,7 @@ export default async function SubLayout({ children }: { children: React.ReactNod
   const profile = await requireSub();
   runDailyChecksSoon(); // bid-due and paperwork reminders, at most once an hour
   const supabase = await createClient();
-  const [{ data: company }, { data: sub }, status] = await Promise.all([
-    supabase.from("company_settings").select("name").single(),
+  const [{ data: sub }, status] = await Promise.all([
     supabase.from("subs").select("name").eq("id", profile.sub_id).maybeSingle(),
     paperworkStatus(supabase, profile.sub_id),
   ]);
@@ -18,14 +17,15 @@ export default async function SubLayout({ children }: { children: React.ReactNod
     <>
       <header className="topbar no-print">
         <Link href="/sub" className="brand">
-          {company?.name ?? "Sub portal"}
+          {/* The signed-in sub's own company name, not ours */}
+          {(sub?.name as string) || "Sub portal"}
         </Link>
         <nav>
           <Link href="/sub">My work</Link>
           <Link href="/sub/schedule">Schedule</Link>
         </nav>
         <form action="/auth/signout" method="post" className="who">
-          <span className="hide-sm">{(sub?.name as string) ?? profile.email}</span>
+          <span className="hide-sm">{profile.email}</span>
           <button type="submit">Sign out</button>
         </form>
       </header>
