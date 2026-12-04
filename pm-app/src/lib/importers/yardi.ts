@@ -116,6 +116,8 @@ export type LedgerEntry = {
   unpaid: number | null;
   /** Payment No column ("" when blank). */
   paymentNo: string;
+  /** Payment Date column, when the report has it. */
+  paymentDate: string | null;
 };
 export type PayeeLedger = { property: string | null; entries: LedgerEntry[]; accounts: { account: string; total: number; count: number }[] };
 
@@ -145,6 +147,7 @@ export function parsePayeeLedger(rows: Rows): PayeeLedger {
     amount: at("amount"),
     unpaid: at("unpaid amount"),
     paymentNo: at("payment no"),
+    paymentDate: at("payment date"),
     description: at("description"),
   };
 
@@ -164,6 +167,7 @@ export function parsePayeeLedger(rows: Rows): PayeeLedger {
       description: c.description >= 0 ? str(r[c.description]) : "",
       unpaid: unpaid === null || unpaid === undefined || unpaid === "" ? null : cents(num(unpaid)),
       paymentNo: c.paymentNo >= 0 ? str(r[c.paymentNo]) : "",
+      paymentDate: c.paymentDate >= 0 ? isoDate(r[c.paymentDate]) : null,
     });
   }
 

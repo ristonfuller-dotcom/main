@@ -7,6 +7,7 @@ import { needsSignature } from "@/lib/subs";
 import { payBlockers } from "@/lib/pay-check";
 import { SubInvoiceTable } from "@/components/SubInvoiceTable";
 import { docsForInvoices } from "@/lib/files";
+import { vendorKey } from "@/lib/vendors";
 import { deleteSub, enterInvoice, makeSubLink, releaseRetainage, savePaperwork, saveSub, setRetainage } from "../actions";
 
 export const metadata = { title: "Sub" };
@@ -56,7 +57,10 @@ export default async function SubPage({ params, searchParams }: { params: Promis
           <h1>{sub.name as string}</h1>
           <div className="muted small">{[sub.trade, sub.contact_name, sub.email, sub.phone].filter(Boolean).join(" · ")}</div>
         </div>
-        <Link className="btn" href={`/subs/${id}/statement`}>Statement</Link>
+        <div className="row">
+          <Link className="btn" href={`/vendors/${encodeURIComponent(vendorKey(sub.name as string))}`}>Ledger</Link>
+          <Link className="btn" href={`/subs/${id}/statement`}>Statement</Link>
+        </div>
       </div>
       {error && <p className="error">{error}</p>}
       {ok && <p className="success">{ok}</p>}
@@ -242,6 +246,7 @@ export default async function SubPage({ params, searchParams }: { params: Promis
             <label>Contact person<input name="contact_name" defaultValue={(sub.contact_name as string) ?? ""} /></label>
             <label>Email<input name="email" type="email" defaultValue={(sub.email as string) ?? ""} /></label>
             <label>Phone<input name="phone" defaultValue={(sub.phone as string) ?? ""} /></label>
+            <label className="wide">Mailing address<textarea name="address" rows={2} defaultValue={(sub.address as string) ?? ""} /></label>
             <label className="wide">Notes<textarea name="notes" defaultValue={(sub.notes as string) ?? ""} /></label>
           </div>
           <div><button className="btn primary">Save</button></div>

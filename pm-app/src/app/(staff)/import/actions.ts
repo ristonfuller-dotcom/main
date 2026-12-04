@@ -161,6 +161,9 @@ export async function importLedger(fd: FormData) {
     account: e.account || null,
     category: ledgerCategory(e, knownMap),
     amount: e.amount,
+    payment_no: e.paymentNo || null,
+    payment_date: e.paymentDate,
+    unpaid: e.unpaid,
     source: "yardi_payee_ledger",
     import_batch: batch,
   }));
