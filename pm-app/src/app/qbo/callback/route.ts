@@ -1,5 +1,5 @@
+import { redirectTo } from "@/lib/redirect";
 import { cookies } from "next/headers";
-import { NextResponse } from "next/server";
 import { getProfile } from "@/lib/auth";
 import { saveConnection } from "@/lib/qbo";
 import { createClient } from "@/lib/supabase/server";
@@ -14,12 +14,12 @@ export async function GET(req: Request) {
   const code = url.searchParams.get("code");
   const realm = url.searchParams.get("realmId");
   if (profile?.role !== "owner" || !expected || url.searchParams.get("state") !== expected || !code || !realm) {
-    return NextResponse.redirect(new URL("/settings?qbo=failed", req.url));
+    return await redirectTo("/settings?qbo=failed", 307);
   }
   try {
     await saveConnection(await createClient(), code, realm);
   } catch (e) {
-    return NextResponse.redirect(new URL(`/settings?qbo=failed&why=${encodeURIComponent((e as Error).message)}`, req.url));
+    return await redirectTo(`/settings?qbo=failed&why=${encodeURIComponent((e as Error).message)}`, 307);
   }
-  return NextResponse.redirect(new URL("/settings?qbo=connected", req.url));
+  return await redirectTo("/settings?qbo=connected", 307);
 }
