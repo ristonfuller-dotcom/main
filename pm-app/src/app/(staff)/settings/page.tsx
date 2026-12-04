@@ -3,7 +3,8 @@ import { createClient } from "@/lib/supabase/server";
 import { getProfile } from "@/lib/auth";
 import { ROLE_LABEL } from "@/lib/format";
 import type { CompanySettings, Profile } from "@/lib/types";
-import { cancelInvite, saveCompany, saveMyName, saveSubRules, setRole } from "./actions";
+import { cancelInvite, changeMyPassword, saveCompany, saveMyName, saveSubRules, setRole } from "./actions";
+import { PasswordLinkButton } from "./PasswordLinkButton";
 import { InviteForm } from "./InviteForm";
 import { emailReady } from "@/lib/notify";
 import { date } from "@/lib/format";
@@ -34,6 +35,8 @@ export default async function SettingsPage({
   const ro = !isOwner;
   const mail = emailReady();
   const subName = new Map((subNames ?? []).map((x) => [x.id as string, x.name as string]));
+  const online = process.env.PM_LOCAL === "1" && process.env.PM_ONLINE === "1";
+  const hasPw = online ? await (await import("@/lib/local/online")).hasPassword(me.email) : false;
   const MAIL_STATUS: Record<string, string> = { sent: "Sent", not_sent: "Not sent", failed: "Failed" };
 
   return (
@@ -51,6 +54,32 @@ export default async function SettingsPage({
           Save
         </button>
       </form>
+
+      {online ? (
+        <form action={changeMyPassword} className="card stack" id="password">
+          <h2 style={{ margin: 0 }}>{hasPw ? "Change my password" : "Pick a password"}</h2>
+          <input type="email" name="username" value={me.email} autoComplete="username" readOnly hidden />
+          <div className="form-grid">
+            {hasPw ? (
+              <label>
+                Current password
+                <input type="password" name="current" required autoComplete="current-password" />
+              </label>
+            ) : null}
+            <label>
+              New password (at least 8 characters)
+              <input type="password" name="password" required minLength={8} autoComplete="new-password" />
+            </label>
+            <label>
+              Type it again
+              <input type="password" name="again" required minLength={8} autoComplete="new-password" />
+            </label>
+          </div>
+          <div>
+            <button className="btn">Save password</button>
+          </div>
+        </form>
+      ) : null}
 
       <form action={saveCompany} className="card stack">
         <h2>Company (shows on proposals)</h2>
@@ -187,7 +216,8 @@ export default async function SettingsPage({
       <section className="card" id="team">
         <h2>Team</h2>
         <p className="small muted">
-          Invite a partner or crew member below and they&apos;re in as soon as they sign in. Crew can do everything
+          Invite a partner or crew member below. Their invite email has a link to pick a password, then they&apos;re
+          in. If someone forgets their password, press Reset password next to their name. Crew can do everything
           except change these settings. Anyone who signs in without an invite waits here as &quot;No access&quot; until you
           give them a role.
         </p>
@@ -211,6 +241,7 @@ export default async function SettingsPage({
                   {isOwner ? (
                     <td>
                       {p.id !== me.id ? (
+                        <div className="stack" style={{ gap: 6 }}>
                         <form action={setRole} className="row">
                           <input type="hidden" name="id" value={p.id} />
                           <select name="role" defaultValue={p.role}>
@@ -220,6 +251,8 @@ export default async function SettingsPage({
                           </select>
                           <button className="btn small">Set</button>
                         </form>
+                        {online ? <PasswordLinkButton id={p.id} /> : null}
+                        </div>
                       ) : (
                         <span className="small muted">You</span>
                       )}

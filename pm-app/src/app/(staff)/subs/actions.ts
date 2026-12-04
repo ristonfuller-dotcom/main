@@ -342,7 +342,7 @@ export async function setRetainage(fd: FormData) {
   go(backTo(fd, "/subs"), error?.message);
 }
 
-/** Online only: a 7-day sign-in link for this sub, for the owner to text or email them. */
+/** Online only: a 7-day link for this sub to pick a password and sign in, for the owner to text or email them. */
 export async function makeSubLink(fd: FormData) {
   await requireStaff();
   const id = text(fd, "id")!;
@@ -354,7 +354,7 @@ export async function makeSubLink(fd: FormData) {
   if (!email) go(`/subs/${id}`, "Add the sub's email first. The link signs them in as that email.");
   const h = await headers();
   const origin = `${h.get("x-forwarded-proto") ?? "https"}://${h.get("host")}`;
-  const link = await makeLoginLink(email!, "/sub", origin, 24 * 7);
+  const link = await makeLoginLink(email!, "/sub", origin, 24 * 7, "password");
   revalidatePath(`/subs/${id}`);
   redirect(`/subs/${id}?link=${encodeURIComponent(link)}`);
 }
