@@ -1,11 +1,12 @@
 import type { EmailOtpType } from "@supabase/supabase-js";
-import { NextResponse, type NextRequest } from "next/server";
+import type { NextRequest } from "next/server";
+import { redirectTo } from "@/lib/redirect";
 import { createClient } from "@/lib/supabase/server";
 
 // The sign-in email links here. Works with both the token-hash link (any
 // device) and the default code link (same browser that asked for it).
 export async function GET(request: NextRequest) {
-  const { searchParams, origin } = request.nextUrl;
+  const { searchParams } = request.nextUrl;
   const tokenHash = searchParams.get("token_hash");
   const type = (searchParams.get("type") ?? "email") as EmailOtpType;
   const code = searchParams.get("code");
@@ -23,9 +24,10 @@ export async function GET(request: NextRequest) {
   }
 
   if (error) {
-    return NextResponse.redirect(
-      `${origin}/login?error=${encodeURIComponent("That sign-in link has expired or was already used. Ask for a new one.")}`,
+    return await redirectTo(
+      `/login?error=${encodeURIComponent("That sign-in link has expired or was already used. Ask for a new one.")}`,
+      307,
     );
   }
-  return NextResponse.redirect(`${origin}${next}`);
+  return await redirectTo(next, 307);
 }
