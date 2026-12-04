@@ -6,6 +6,7 @@ import { requireStaff } from "@/lib/auth";
 import { text } from "@/lib/form";
 import { todayLocal } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
+import { guessJob } from "@/lib/guess-job";
 
 const back = (error?: string): never => {
   revalidatePath("/today");
@@ -30,10 +31,14 @@ export async function quickAdd(fd: FormData) {
   const lines = (text(fd, "items") ?? "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
   if (!lines.length) back("Type something to add.");
   const supabase = await createClient();
+  const picked = text(fd, "project_id");
+  // No job picked: if the text names one job ("Bills for hyer"), put it on that job.
+  const { data: jobs } = picked ? { data: [] } : await supabase.from("projects").select("id, name, status");
+  const open = ((jobs ?? []) as { id: string; name: string; status: string }[]).filter((j) => j.status !== "done" && j.status !== "lost");
   const { error } = await supabase.from("todos").insert(
     lines.map((title) => ({
       title: title.slice(0, 500),
-      project_id: text(fd, "project_id"),
+      project_id: picked ?? guessJob(title, open)?.id ?? null,
       kind: "todo",
       planned_for: whenToDate(text(fd, "when")),
     })),
@@ -49,6 +54,14 @@ export async function setDone(fd: FormData) {
     .from("todos")
     .update({ done_at: done ? new Date().toISOString() : null, done_by_name: done ? me.full_name || me.email : null })
     .eq("id", text(fd, "id")!);
+  back(error?.message);
+}
+
+/** Put an item on a job (or back to General). */
+export async function setJob(fd: FormData) {
+  await requireStaff();
+  const supabase = await createClient();
+  const { error } = await supabase.from("todos").update({ project_id: text(fd, "project_id") }).eq("id", text(fd, "id")!);
   back(error?.message);
 }
 

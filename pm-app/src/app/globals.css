@@ -428,3 +428,11 @@ input, select, textarea { border: 1.5px solid #9a9993; border-radius: 3px; }
 .sched-legend { display: flex; gap: 1rem; flex-wrap: wrap; align-items: center; }
 .sched-legend .swatch { display: inline-block; width: 14px; height: 10px; border: 1px solid #111; border-radius: 2px; vertical-align: middle; margin-right: 4px; }
 .gantt-row.mine .gantt-fill { background: #7a5c0c !important; }
+
+/* Today list: tap the job name to change it */
+.job-pick { display: inline; }
+.job-pick select { border: 0; border-bottom: 1px dashed currentColor; background: transparent; color: inherit; font: inherit; padding: 0 0.1rem; cursor: pointer; max-width: 14rem; width: auto; min-height: 0; }
+.job-pick select:hover, .job-pick select:focus { color: #111; border-bottom-style: solid; }
+.job-guess { display: inline; margin-left: 0.4rem; }
+.job-guess .btn.small { padding: 0.05rem 0.45rem; font-size: 0.75rem; border-color: var(--gold, #d9a520); }
+.job-open { margin-left: 0.3rem; text-decoration: none; }
