@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { date, money } from "@/lib/format";
 import { INVOICE_BADGE, INVOICE_STATUS_LABEL, ledger, type SubInvoice, type Subcontract } from "@/lib/subs";
-import { sendInvoice, sendWaiver, signContract } from "../../actions";
+import { sendInvoice, sendWaiver, signWaiver, signContract } from "../../actions";
 import { loadContract } from "@/lib/contract";
 import { ContractDoc } from "@/components/ContractDoc";
 import { needsSignature } from "@/lib/subs";
@@ -50,7 +50,7 @@ export default async function SubContractPage({
       <p className="muted" style={{ marginTop: 0 }}>{job?.name}{job?.address ? ` · ${job.address}` : ""}</p>
       {error && <p className="error">{error}</p>}
       <PaperworkRule />
-      {sent && <p className="success">Invoice sent. You&apos;ll see it change to Approved, then Paid.</p>}
+      {sent && <p className="success">Invoice sent. Sign the lien waiver we filled in from it (below) so it can be paid. You&apos;ll see it change to Approved, then Paid.</p>}
       {signed && <p className="success">Thanks, your contract is signed. You can send invoices now.</p>}
       {waiver && <p className="success">Thanks, your lien waiver is in.</p>}
       {unsigned && (
@@ -59,7 +59,7 @@ export default async function SubContractPage({
           <div>Read it below and sign at the bottom. You can send invoices once it&apos;s signed.</div>
         </div>
       )}
-      <WaiversNeeded invoices={inv} back={`/sub/contracts/${id}`} action={sendWaiver} titles={new Map([[contract.id, contract.title]])} />
+      <WaiversNeeded invoices={inv} back={`/sub/contracts/${id}`} action={sendWaiver} signAction={signWaiver} titles={new Map([[contract.id, contract.title]])} />
 
       <div className="stats" style={{ marginBottom: "1rem" }}>
         <div className="stat"><div className="label">Contract</div><div className="value">{money(l.contract)}</div></div>

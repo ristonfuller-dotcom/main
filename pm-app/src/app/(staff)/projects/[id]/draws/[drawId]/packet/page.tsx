@@ -159,7 +159,7 @@ export default async function DrawPacketPage({ params }: { params: Promise<{ id:
                     </td>
                     <td className="small">
                       {i.sub_invoice_id ? WAIVER_TEXT[i.waiver_status ?? "none"] : <span className="muted">—</span>}
-                      {waivers.map((d) => <div key={d.id}><a href={`/files/${d.id}`} target="_blank" rel="noopener noreferrer">{d.file_name}</a></div>)}
+                      {waivers.map((d) => <div key={d.id}><a href={d.href ?? `/files/${d.id}`} target="_blank" rel="noopener noreferrer">{d.file_name}</a></div>)}
                     </td>
                   </tr>
                 );

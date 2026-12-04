@@ -6,7 +6,7 @@ export function DocLinks({ docs }: { docs?: DocLink[] }) {
   return (
     <div className="small">
       {docs.map((d) => (
-        <a key={d.id} href={`/files/${d.id}`} target="_blank" rel="noopener noreferrer" style={{ marginRight: 8 }}>
+        <a key={d.id} href={d.href ?? `/files/${d.id}`} target="_blank" rel="noopener noreferrer" style={{ marginRight: 8 }}>
           📄 {d.file_name}
         </a>
       ))}

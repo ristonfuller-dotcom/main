@@ -67,7 +67,7 @@ export async function sendInvoice(fd: FormData) {
   const back = text(fd, "back") === "home" ? "/sub" : `/sub/contracts/${contractId}`;
   const supabase = await createClient();
   const error = await submitInvoiceFromForm(supabase, fd);
-  go(back, error ? `error=${encodeURIComponent(error)}` : "sent=1");
+  go(back, error ? `error=${encodeURIComponent(error)}` : "sent=1#waivers");
 }
 
 /** Mark one of my to-do / punch items done (or not). */
@@ -144,5 +144,21 @@ export async function sendWaiver(fd: FormData) {
     go(back, `error=${encodeURIComponent((e as Error).message)}`);
   }
   const { error } = await supabase.rpc("sub_set_waiver", { p_invoice_id: invoiceId, p_kind: kind });
+  go(back, error ? `error=${encodeURIComponent(error.message)}` : "waiver=1");
+}
+
+/** Sign the lien waiver the app filled in from my invoice. */
+export async function signWaiver(fd: FormData) {
+  await requireSub();
+  const back = text(fd, "back")?.startsWith("/sub") ? text(fd, "back")! : "/sub";
+  const kind = text(fd, "kind") === "unconditional" ? "unconditional" : "conditional";
+  if (fd.get("agree") !== "on") go(back, `error=${encodeURIComponent("Tick the box to agree, then sign the waiver.")}`);
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("sign_lien_waiver", {
+    p_invoice_id: text(fd, "invoice_id"),
+    p_kind: kind,
+    p_name: text(fd, "signed_name") ?? "",
+    p_title: text(fd, "signed_title"),
+  });
   go(back, error ? `error=${encodeURIComponent(error.message)}` : "waiver=1");
 }
