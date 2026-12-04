@@ -18,26 +18,8 @@ export async function sendLoginLink(formData: FormData) {
 
   if (isLocalMode()) {
     const online = await import("@/lib/local/online");
-    if (online.isOnline()) {
-      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) redirect("/login?error=" + encodeURIComponent("That email doesn't look right."));
-      if (!(await online.mayGetLink(email))) {
-        redirect(
-          "/login?error=" +
-            encodeURIComponent("That email isn't set up in Job Manager. Ask the owner to add you, then try again."),
-        );
-      }
-      try {
-        const link = await online.makeLoginLink(email, next, origin);
-        await online.sendEmail(
-          email,
-          "Your Job Manager sign-in link",
-          `Open this link to sign in to Job Manager:\n\n${link}\n\nIt works once and expires in 1 hour. If you didn't ask for it, ignore this email.`,
-        );
-      } catch (e) {
-        redirect("/login?error=" + encodeURIComponent((e as Error).message));
-      }
-      redirect("/login?sent=" + encodeURIComponent(email));
-    }
+    // Online, people sign in with a password. A link only goes out to set one.
+    if (online.isOnline()) redirect("/login?forgot=1&email=" + encodeURIComponent(email));
     const { localSignIn } = await import("@/lib/local/client");
     await localSignIn(email);
     redirect(next);
@@ -50,4 +32,61 @@ export async function sendLoginLink(formData: FormData) {
   });
   if (error) redirect("/login?error=" + encodeURIComponent(error.message));
   redirect("/login?sent=" + encodeURIComponent(email));
+}
+
+const back = (q: Record<string, string>) => "/login?" + new URLSearchParams(q).toString();
+
+/** Online: sign in with email and password. */
+export async function signInWithPassword(formData: FormData) {
+  const email = String(formData.get("email") ?? "").trim().toLowerCase();
+  const password = String(formData.get("password") ?? "");
+  const next = safeNext(formData.get("next"));
+  const online = await import("@/lib/local/online");
+  if (!isLocalMode() || !online.isOnline()) redirect("/login");
+  if (!email || !password) redirect(back({ error: "Enter your email and password.", email, next }));
+  const result = await online.checkPassword(email, password);
+  if (result === "locked") {
+    redirect(back({ error: "Too many wrong tries. Wait 15 minutes, or use \"First time here or forgot your password?\" to set a new one.", email, next }));
+  }
+  if (result === "no_password") {
+    redirect(
+      back({
+        forgot: "1",
+        email,
+        next,
+        error: "You haven't picked a password yet. Press the button below and we'll email you a link to set one.",
+      }),
+    );
+  }
+  if (result !== "ok") redirect(back({ error: "That email and password don't match.", email, next }));
+  const { localSignIn } = await import("@/lib/local/client");
+  await localSignIn(email);
+  redirect(next);
+}
+
+/** Online: email a link to set (or reset) your password. */
+export async function sendPasswordLink(formData: FormData) {
+  const email = String(formData.get("email") ?? "").trim().toLowerCase();
+  const next = safeNext(formData.get("next"));
+  const online = await import("@/lib/local/online");
+  if (!isLocalMode() || !online.isOnline()) redirect("/login");
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) redirect(back({ forgot: "1", email, error: "That email doesn't look right." }));
+  if (!(await online.mayGetLink(email))) {
+    redirect(
+      back({ forgot: "1", email, error: "That email isn't set up in Job Manager. Ask the owner to add you, then try again." }),
+    );
+  }
+  const h = await headers();
+  const origin = h.get("origin") ?? `${h.get("x-forwarded-proto") ?? "https"}://${h.get("host")}`;
+  try {
+    const link = await online.makeLoginLink(email, next, origin, 1, "password");
+    await online.sendEmail(
+      email,
+      "Set your Job Manager password",
+      `Open this link to set your Job Manager password:\n\n${link}\n\nIt works once and expires in 1 hour. After that, sign in with your email and the new password.\n\nIf you didn't ask for this, ignore this email. Your password hasn't changed.`,
+    );
+  } catch (e) {
+    redirect(back({ forgot: "1", email, error: (e as Error).message }));
+  }
+  redirect(back({ sent: email }));
 }

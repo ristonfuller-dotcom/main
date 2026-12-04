@@ -84,9 +84,9 @@ export async function emailSub(msg: SubEmail, origin?: string): Promise<Result> 
         try {
           const { makeLoginLink } = await import("./local/online");
           const link = await makeLoginLink(to, msg.linkPath, base, 24 * 7);
-          body += `\nOpen it here (this link signs you in, good for 7 days, use it once):\n${link}\n\nIf the link has been used, go to ${base}/login and ask for a new one with this email.\n`;
+          body += `\nOpen it here (good for 7 days, use it once; the first time, it asks you to pick a password):\n${link}\n\nIf the link has been used, sign in at ${base}/login with this email and your password.\n`;
         } catch {
-          body += `\nSign in at ${base}/login with this email.\n`;
+          body += `\nSign in at ${base}/login with this email and your password.\n`;
         }
       }
       body += "\nThanks.";
