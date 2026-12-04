@@ -18,7 +18,8 @@ export function appUrl(fallbackOrigin: string): string {
 /**
  * Whether this email may get a sign-in link. Before anyone has signed in,
  * only OWNER_EMAIL can, so a stranger can't claim the owner login. After
- * that: people who already have a login, subs and clients on file, and
+ * that: people who already have a login, people the owner invited, subs
+ * and clients on file, and
  * anyone listed in STAFF_EMAILS (e.g. a partner). Nobody else gets email.
  */
 export async function mayGetLink(email: string): Promise<boolean> {
@@ -30,7 +31,8 @@ export async function mayGetLink(email: string): Promise<boolean> {
       `select (select count(*)::int from public.profiles where role = 'owner') as owners,
               exists (select 1 from public.profiles where lower(email) = $1)
               or exists (select 1 from public.subs where lower(email) = $1)
-              or exists (select 1 from public.clients where lower(email) = $1) as known`,
+              or exists (select 1 from public.clients where lower(email) = $1)
+              or exists (select 1 from public.staff_invites where email = $1) as known`,
       [email],
     ),
   );

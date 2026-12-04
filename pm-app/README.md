@@ -71,8 +71,8 @@ Railway volume so it survives restarts and redeploys.
    - `OWNER_EMAIL`: the only email that can sign in before anyone else has
    - `SESSION_SECRET`: a long random string (signs the sign-in cookie)
    - `APP_URL`: the public address, e.g. `https://….up.railway.app`
-   - `RESEND_API_KEY` and `MAIL_FROM`: sends the sign-in emails (resend.com)
-   - `STAFF_EMAILS` (optional): extra people allowed to ask for a link
+   - `RESEND_API_KEY` and `MAIL_FROM`: sends the sign-in emails (resend.com). Until a domain is verified in Resend and `MAIL_FROM` uses it (e.g. `Job Manager <jobs@yourdomain.com>`), Resend only delivers to the account owner's own address
+   - `STAFF_EMAILS` (optional, old way): extra people allowed to ask for a link. Easier: Settings > Team > Invite someone
 3. Sign-in is by one-time email link. Subs, clients and people who already
    have a login can ask for one; strangers can't. Owners can also make a
    7-day link on a sub's page to text them.

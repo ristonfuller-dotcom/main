@@ -68,6 +68,26 @@ d("database rules", () => {
     await as(stranger, "update profiles set full_name = 'Stan' where id = $1", [stranger]);
   });
 
+  it("gives an invited person their role on first sign-in, and only the owner can invite", async () => {
+    await as(owner, "insert into staff_invites (email, role, invited_by) values ('partner@example.com', 'owner', $1)", [owner]);
+    await as(owner, "insert into staff_invites (email, role) values ('helper@example.com', 'crew')");
+    await expect(as(crew, "insert into staff_invites (email, role) values ('x@example.com', 'owner')")).rejects.toThrow();
+    await expect(as(owner, "insert into staff_invites (email, role) values ('c@example.com', 'client')")).rejects.toThrow();
+    expect(await as(crew, "select * from staff_invites")).toEqual([]);
+
+    const partner = await signUp("Partner@Example.com");
+    const helper = await signUp("helper@example.com");
+    const [p] = await admin<{ role: string }>("select role from profiles where id = $1", [partner]);
+    const [h] = await admin<{ role: string }>("select role from profiles where id = $1", [helper]);
+    expect(p.role).toBe("owner");
+    expect(h.role).toBe("crew");
+    const left = await admin("select email from staff_invites where accepted_at is null");
+    expect(left).toEqual([]);
+    // Back to the way the rest of the tests expect.
+    await admin("delete from profiles where id = any($1)", [[partner, helper]]);
+    await admin("delete from auth.users where id = any($1)", [[partner, helper]]);
+  });
+
   it("links a client login by email, whether the client record or the login comes first", async () => {
     const [c1] = await as<{ id: string }>(
       crew,
