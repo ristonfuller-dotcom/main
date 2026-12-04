@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation";
 type Item = { href: string; label: string; count?: number };
 
 /** Left menu on a PC, bottom tabs on a phone. Same links as before, only placed differently. */
-export function SideNav({ main, more, who }: { main: Item[]; more: Item[]; who: string }) {
+export function SideNav({ brand, main, more, who }: { brand: string; main: Item[]; more: Item[]; who: string }) {
   const path = usePathname();
   const hit = (href: string) => path === href || path.startsWith(`${href}/`);
   // The longest matching link wins, so /subs/paperwork lights up its own link and not Subs.
@@ -25,7 +25,7 @@ export function SideNav({ main, more, who }: { main: Item[]; more: Item[]; who: 
     <>
       <aside className="sidenav no-print">
         <Link href="/today" className="brand">
-          Job Manager
+          {brand}
         </Link>
         <nav className="side-main">{main.map(link)}</nav>
         <div className="side-label">More</div>
