@@ -3,7 +3,8 @@ import { createClient } from "@/lib/supabase/server";
 import { getProfile } from "@/lib/auth";
 import { ROLE_LABEL } from "@/lib/format";
 import type { CompanySettings, Profile } from "@/lib/types";
-import { saveCompany, saveMyName, saveSubRules, setRole } from "./actions";
+import { cancelInvite, saveCompany, saveMyName, saveSubRules, setRole } from "./actions";
+import { InviteForm } from "./InviteForm";
 import { emailReady } from "@/lib/notify";
 import { date } from "@/lib/format";
 
@@ -19,11 +20,14 @@ export default async function SettingsPage({
   const me = (await getProfile())!;
   const isOwner = me.role === "owner";
   const supabase = await createClient();
-  const [{ data: company }, { data: mails }, { data: subNames }, { data: people }] = await Promise.all([
+  const [{ data: company }, { data: mails }, { data: subNames }, { data: people }, { data: invites }] = await Promise.all([
     supabase.from("company_settings").select("*").single(),
     supabase.from("email_log").select("id, created_at, kind, to_email, subject, body, status, detail, sub_id").order("created_at", { ascending: false }).limit(60),
     supabase.from("subs").select("id, name"),
     supabase.from("profiles").select("id, email, full_name, role, client_id").order("created_at"),
+    isOwner
+      ? supabase.from("staff_invites").select("email, role, invited_at").is("accepted_at", null).order("invited_at")
+      : Promise.resolve({ data: [] as { email: string; role: string; invited_at: string }[] }),
   ]);
   const c = company as CompanySettings;
   const team = ((people ?? []) as Profile[]).filter((p) => p.role !== "client");
@@ -180,11 +184,12 @@ export default async function SettingsPage({
         )}
       </section>
 
-      <section className="card">
+      <section className="card" id="team">
         <h2>Team</h2>
         <p className="small muted">
-          Anyone who signs in with an email that isn&apos;t a client waits here until you give them a role. Crew can do
-          everything except change these settings.
+          Invite a partner or crew member below and they&apos;re in as soon as they sign in. Crew can do everything
+          except change these settings. Anyone who signs in without an invite waits here as &quot;No access&quot; until you
+          give them a role.
         </p>
         <div className="table-wrap">
           <table>
@@ -222,9 +227,25 @@ export default async function SettingsPage({
                   ) : null}
                 </tr>
               ))}
+              {(invites ?? []).map((i) => (
+                <tr key={`invite-${i.email}`}>
+                  <td>
+                    {i.email as string}
+                    <div className="small muted">Invited {date(i.invited_at as string)}, hasn&apos;t signed in yet</div>
+                  </td>
+                  <td>{ROLE_LABEL[i.role as Profile["role"]]} (invited)</td>
+                  <td>
+                    <form action={cancelInvite}>
+                      <input type="hidden" name="email" value={i.email as string} />
+                      <button className="btn small">Cancel invite</button>
+                    </form>
+                  </td>
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>
+        {isOwner ? <InviteForm /> : null}
       </section>
       <QuickBooksSection isOwner={isOwner} params={sp} />
       {isOwner && process.env.PM_LOCAL === "1" ? (
