@@ -21,3 +21,11 @@ export function bool(fd: FormData, key: string): boolean {
 export function percentAsFraction(fd: FormData, key: string): number {
   return Math.max(0, toNumber(fd.get(key), 0)) / 100;
 }
+
+/**
+ * A path on this site to send someone to, or the fallback. Blocks addresses
+ * that would leave the site ("//evil.com", "/\evil.com", "https://...").
+ */
+export function safePath(v: unknown, fallback = "/"): string {
+  return typeof v === "string" && /^\/(?![/\\])[^\\\s]*$/.test(v) ? v : fallback;
+}

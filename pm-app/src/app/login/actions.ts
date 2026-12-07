@@ -3,10 +3,9 @@
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { createClient, isLocalMode } from "@/lib/supabase/server";
+import { safePath } from "@/lib/form";
 
-function safeNext(next: FormDataEntryValue | null): string {
-  return typeof next === "string" && next.startsWith("/") && !next.startsWith("//") ? next : "/";
-}
+const safeNext = (next: FormDataEntryValue | null) => safePath(next);
 
 export async function sendLoginLink(formData: FormData) {
   const email = String(formData.get("email") ?? "").trim().toLowerCase();

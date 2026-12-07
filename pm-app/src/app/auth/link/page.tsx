@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { safePath } from "@/lib/form";
 import { isOnline, passwordProblem, peekLink, redeemLoginLink, setPassword } from "@/lib/local/online";
 
 export const metadata = { title: "Sign in" };
@@ -25,7 +26,7 @@ async function signIn(fd: FormData) {
   if (newPassword) await setPassword(got.email, newPassword);
   const { localSignIn } = await import("@/lib/local/client");
   await localSignIn(got.email);
-  redirect(got.next.startsWith("/") && !got.next.startsWith("//") ? got.next : "/");
+  redirect(safePath(got.next));
 }
 
 export default async function LinkPage({

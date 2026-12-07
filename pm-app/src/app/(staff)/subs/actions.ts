@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { requireStaff } from "@/lib/auth";
-import { num, text } from "@/lib/form";
+import { num, safePath, text } from "@/lib/form";
 import { todayLocal } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
 import { submitInvoiceFromForm } from "@/lib/sub-invoice";
@@ -24,8 +24,7 @@ const done = (path: string, error: string | null | undefined, ok: string): never
 };
 /** Where to land after an action: the form's "back" field, or a fallback. */
 const backTo = (fd: FormData, fallback: string) => {
-  const b = text(fd, "back");
-  return b && b.startsWith("/") ? b : fallback;
+  return safePath(text(fd, "back"), fallback);
 };
 
 function subFields(fd: FormData) {

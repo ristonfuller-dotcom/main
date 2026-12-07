@@ -1,9 +1,10 @@
+import { cache } from "react";
 import { redirect } from "next/navigation";
 import { createClient } from "./supabase/server";
 import type { Profile } from "./types";
 
-/** The signed-in person's profile, or null when signed out. */
-export async function getProfile(): Promise<Profile | null> {
+/** The signed-in person's profile, or null when signed out. Looked up once per page view. */
+export const getProfile = cache(async (): Promise<Profile | null> => {
   const supabase = await createClient();
   const {
     data: { user },
@@ -15,7 +16,7 @@ export async function getProfile(): Promise<Profile | null> {
     .eq("id", user.id)
     .single();
   return (data as Profile | null) ?? null;
-}
+});
 
 export function homeFor(profile: Profile | null): string {
   if (!profile) return "/login";

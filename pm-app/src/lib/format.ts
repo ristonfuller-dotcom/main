@@ -1,3 +1,9 @@
+/**
+ * The business's time zone. The server runs on UTC, which is 8 or 9 hours
+ * ahead of Alaska, so "today" has to be worked out here, not from the clock.
+ */
+export const APP_TIME_ZONE = process.env.APP_TIME_ZONE || "America/Anchorage";
+
 const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 
 export function money(n: number | string | null | undefined): string {
@@ -12,7 +18,7 @@ export function date(d: string | null | undefined): string {
     const [y, m, day] = d.split("-").map(Number);
     return new Date(y, m - 1, day).toLocaleDateString("en-US", { dateStyle: "medium" });
   }
-  return new Date(d).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
+  return new Date(d).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short", timeZone: APP_TIME_ZONE });
 }
 
 export const PROJECT_STATUSES = [
@@ -63,9 +69,14 @@ export function pct(rate: number | string | null | undefined): string {
   return `${Number(n.toFixed(3))}%`;
 }
 
-/** Today's date (YYYY-MM-DD) where the app runs, not in UTC. */
+/** The calendar date (YYYY-MM-DD) of a moment, in the business's time zone. */
+export function localDate(when: Date | string | number = new Date()): string {
+  return new Date(when).toLocaleDateString("en-CA", { timeZone: APP_TIME_ZONE });
+}
+
+/** Today's date (YYYY-MM-DD) in the business's time zone, plus or minus some days. */
 export function todayLocal(offsetDays = 0): string {
-  const d = new Date();
-  d.setDate(d.getDate() + offsetDays);
-  return d.toLocaleDateString("en-CA");
+  const d = new Date(`${localDate()}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + offsetDays);
+  return d.toISOString().slice(0, 10);
 }

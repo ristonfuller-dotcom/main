@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { date } from "@/lib/format";
+import { date, todayLocal } from "@/lib/format";
 import { ProjectHeader } from "@/components/ProjectHeader";
 import { addTodo, deleteTodo, toggleTodo } from "../../field-actions";
 
@@ -20,7 +20,7 @@ export default async function TodosPage({ params, searchParams }: { params: Prom
   ]);
   const all = (rows ?? []) as Todo[];
   const subName = new Map((subs ?? []).map((s) => [s.id as string, s.name as string]));
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayLocal();
   const showDone = show === "all";
 
   const list = (kind: "todo" | "punch", heading: string) => {

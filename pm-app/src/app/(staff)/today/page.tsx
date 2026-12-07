@@ -3,7 +3,7 @@ import { jobProgress, type ProgressTask } from "@/lib/schedule";
 import { requireStaff } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { clientFeaturesOn } from "@/lib/settings";
-import { date, money, PROJECT_STATUS_LABEL, todayLocal, type ProjectStatus } from "@/lib/format";
+import { date, localDate, money, PROJECT_STATUS_LABEL, todayLocal, type ProjectStatus } from "@/lib/format";
 import { JobPicker } from "@/components/JobPicker";
 import { guessJob } from "@/lib/guess-job";
 import { carryAll, deleteItem, moveItem, quickAdd, setDone, setJob } from "./actions";
@@ -25,10 +25,13 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   const in3 = todayLocal(3);
   const in30 = todayLocal(30);
 
-  const [projects, todos, tasks, subInv, sels, scopes, bids, cos, cinv, draws, subs, contracts, budget, costs, logs] = await Promise.all([
+  // Open items, plus ones finished since yesterday (for "Done today").
+  const since = new Date(Date.now() - 2 * 86400000).toISOString();
+  const [projects, openTodos, doneTodos, tasks, subInv, sels, scopes, bids, cos, cinv, draws, subs, contracts, totals] = await Promise.all([
     supabase.from("projects").select("id, name, status").order("name"),
-    supabase.from("todos").select("*").order("created_at"),
-    supabase.from("schedule_tasks").select("id, project_id, name, start_date, end_date, status, sub_id").neq("status", "done").order("start_date"),
+    supabase.from("todos").select("*").is("done_at", null).order("created_at"),
+    supabase.from("todos").select("*").gte("done_at", since).order("created_at"),
+    supabase.from("schedule_tasks").select("id, project_id, name, start_date, end_date, status, sub_id, percent_complete").order("start_date"),
     supabase.from("sub_invoices").select("id, amount, status").in("status", ["submitted", "approved"]),
     supabase.from("selections").select("id, project_id, item, status, due_date").neq("status", "approved"),
     supabase.from("scopes").select("id, project_id, title, bid_due, status").eq("status", "bidding"),
@@ -38,25 +41,24 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
     supabase.from("draws").select("id, project_id, number, status, submitted_at").eq("status", "submitted"),
     supabase.from("subs").select("id, name, insurance_expires, workers_comp_expires, workers_comp_exempt, w9_received"),
     supabase.from("subcontracts").select("id, sub_id, project_id, title, sent_at"),
-    supabase.from("budget_lines").select("project_id, budgeted_cost"),
-    supabase.from("cost_entries").select("project_id, amount"),
-    supabase.from("daily_logs").select("project_id, log_date").order("log_date", { ascending: false }),
+    // Budget, spent and last daily log per job, added up by the database.
+    supabase.from("project_totals").select("project_id, budgeted, spent, last_log"),
   ]);
   const jobs = (projects.data ?? []) as { id: string; name: string; status: ProjectStatus }[];
   const jobName = new Map(jobs.map((j) => [j.id, j.name]));
   const subName = new Map(((subs.data ?? []) as R[]).map((s) => [s.id as string, s.name as string]));
-  const all = (todos.data ?? []) as Todo[];
-  const open = all.filter((t) => !t.done_at);
+  const open = (openTodos.data ?? []) as Todo[];
   const mine = open.filter((t) => !t.assigned_sub_id);
   const dueBy = (t: Todo) => t.planned_for ?? t.due_date;
   const list = mine.filter((t) => dueBy(t) && dueBy(t)! <= today).sort((a, b) => dueBy(a)!.localeCompare(dueBy(b)!));
   const carried = list.filter((t) => dueBy(t)! < today);
   const upcoming = mine.filter((t) => dueBy(t) && dueBy(t)! > today).sort((a, b) => dueBy(a)!.localeCompare(dueBy(b)!));
   const someday = mine.filter((t) => !dueBy(t));
-  const doneToday = all.filter((t) => t.done_at && new Date(t.done_at).toLocaleDateString("en-CA") === today);
+  const doneToday = ((doneTodos.data ?? []) as Todo[]).filter((t) => t.done_at && localDate(t.done_at) === today);
   const subsLate = open.filter((t) => t.assigned_sub_id && t.due_date && t.due_date < today);
 
-  const allTasks = (tasks.data ?? []) as Task[];
+  const everyTask = (tasks.data ?? []) as (Task & ProgressTask)[];
+  const allTasks = everyTask.filter((t) => t.status !== "done");
   const onNow = allTasks.filter((t) => t.start_date <= today && t.end_date >= today);
   const starting = allTasks.filter((t) => t.start_date > today && t.start_date <= in3);
   const late = allTasks.filter((t) => t.end_date < today);
@@ -105,18 +107,12 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   if (subsLate.length) needs.push({ text: `${subsLate.length} punch item${subsLate.length > 1 ? "s" : ""} past due with subs`, href: `/projects/${subsLate[0].project_id}/todos` });
 
   // Every job at a glance.
-  const sumBy = (rows: R[], key: string) => {
-    const m = new Map<string, number>();
-    for (const r of rows) m.set(r.project_id as string, (m.get(r.project_id as string) ?? 0) + Number(r[key]));
-    return m;
-  };
-  const budgetBy = sumBy((budget.data ?? []) as R[], "budgeted_cost");
-  const spentBy = sumBy((costs.data ?? []) as R[], "amount");
-  const lastLog = new Map<string, string>();
-  for (const l of (logs.data ?? []) as R[]) if (!lastLog.has(l.project_id as string)) lastLog.set(l.project_id as string, l.log_date as string);
-  const { data: everyTask } = await supabase.from("schedule_tasks").select("project_id, start_date, end_date, status, percent_complete");
+  const totalRows = (totals.data ?? []) as R[];
+  const budgetBy = new Map(totalRows.map((r) => [r.project_id as string, Number(r.budgeted)]));
+  const spentBy = new Map(totalRows.map((r) => [r.project_id as string, Number(r.spent)]));
+  const lastLog = new Map(totalRows.filter((r) => r.last_log).map((r) => [r.project_id as string, r.last_log as string]));
   const tasksByJob = new Map<string, ProgressTask[]>();
-  for (const t of (everyTask ?? []) as (ProgressTask & { project_id: string })[]) tasksByJob.set(t.project_id, [...(tasksByJob.get(t.project_id) ?? []), t]);
+  for (const t of everyTask) tasksByJob.set(t.project_id, [...(tasksByJob.get(t.project_id) ?? []), t]);
   const activeJobs = jobs.filter((j) => ACTIVE.includes(j.status));
 
   // Jobs you can put an item on (plus whatever job an item is already on).

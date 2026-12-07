@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getProfile } from "@/lib/auth";
 import { toCsv } from "@/lib/qbo";
 import { createClient } from "@/lib/supabase/server";
+import { todayLocal } from "@/lib/format";
 
 type Task = { project_id: string; name: string; start_date: string; end_date: string; sub_id: string | null; status: string; percent_complete: number; after_task_id: string | null; notes: string | null; id: string };
 
@@ -47,7 +48,7 @@ export async function GET(req: Request) {
   return new NextResponse("﻿" + csv, {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",
-      "Content-Disposition": `attachment; filename="schedule-${slug}-${new Date().toISOString().slice(0, 10)}.csv"`,
+      "Content-Disposition": `attachment; filename="schedule-${slug}-${todayLocal()}.csv"`,
     },
   });
 }

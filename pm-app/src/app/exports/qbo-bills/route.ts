@@ -3,6 +3,7 @@ import { getProfile } from "@/lib/auth";
 import { billsCsv } from "@/lib/qbo";
 import { gatherBills } from "@/lib/qbo-sync";
 import { createClient } from "@/lib/supabase/server";
+import { todayLocal } from "@/lib/format";
 
 /** CSV for QuickBooks Online's import screen. ?all=1 includes ones already sent. */
 export async function GET(req: Request) {
@@ -17,7 +18,7 @@ export async function GET(req: Request) {
   return new NextResponse(csv, {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",
-      "Content-Disposition": `attachment; filename="quickbooks-bills-${new Date().toISOString().slice(0, 10)}.csv"`,
+      "Content-Disposition": `attachment; filename="quickbooks-bills-${todayLocal()}.csv"`,
     },
   });
 }

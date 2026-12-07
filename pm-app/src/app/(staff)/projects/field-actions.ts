@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireStaff } from "@/lib/auth";
 import { num, text } from "@/lib/form";
-import { money } from "@/lib/format";
+import { money, todayLocal } from "@/lib/format";
 import { attachToDailyLog, pickedFiles } from "@/lib/files";
 import { createClient } from "@/lib/supabase/server";
 
@@ -127,7 +127,7 @@ export async function saveDailyLog(fd: FormData) {
     go(projectId, "logs", (e as Error).message);
   }
   const supabase = await createClient();
-  const date = text(fd, "log_date") ?? new Date().toISOString().slice(0, 10);
+  const date = text(fd, "log_date") ?? todayLocal();
   const fields = {
     weather: text(fd, "weather"),
     temp_f: text(fd, "temp_f") ? Math.round(num(fd, "temp_f")) : null,

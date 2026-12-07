@@ -1,4 +1,4 @@
-import { date } from "@/lib/format";
+import { date, todayLocal } from "@/lib/format";
 
 export type GanttTask = { id: string; name: string; start_date: string; end_date: string; status: string; percent_complete?: number | null; who?: string | null; mine?: boolean };
 
@@ -41,7 +41,7 @@ export function Gantt({ tasks }: { tasks: GanttTask[] }) {
   const span = Math.max(end - start, DAY);
   const frac = (ms: number) => (ms - start) / span;
   const pct = (ms: number) => `${frac(ms) * 100}%`;
-  const today = Date.parse(new Date().toISOString().slice(0, 10) + "T00:00:00Z");
+  const today = Date.parse(todayLocal() + "T00:00:00Z");
   const showToday = today >= start && today < end;
   const totalDays = Math.round(span / DAY);
   const marks = ticks(start, end);
