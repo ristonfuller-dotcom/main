@@ -29,3 +29,15 @@ export function percentAsFraction(fd: FormData, key: string): number {
 export function safePath(v: unknown, fallback = "/"): string {
   return typeof v === "string" && /^\/(?![/\\])[^\\\s]*$/.test(v) ? v : fallback;
 }
+
+/**
+ * "How long will your work take?" in days: a whole number from 1 to 999, or
+ * null when left blank. Throws a plain message when it isn't a number of days.
+ */
+export function workDays(fd: FormData, key = "work_days"): number | null {
+  const raw = text(fd, key)?.replace(/\s*days?$/i, "");
+  if (!raw) return null;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1 || n > 999) throw new Error("For how long, enter a whole number of days (like 10).");
+  return n;
+}

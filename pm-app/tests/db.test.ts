@@ -717,6 +717,56 @@ d("database rules", () => {
       const [sc] = await admin<{ budget_line_id: string }>("select budget_line_id from scopes where id = $1", [pkg.id]);
       expect(sc.budget_line_id).toBe(line.id);
     });
+
+    it("takes how long the sub's work takes and sets their schedule task on award", async () => {
+      const [job] = await as<{ id: string }>(crew, "insert into projects (name) values ('Days job') returning id");
+      const [s1] = await as<{ id: string }>(crew, "insert into subs (name, trade, email) values ('Fast Frame', 'Framing', 'fast@frame.com') returning id");
+      const [s2] = await as<{ id: string }>(crew, "insert into subs (name, trade, email) values ('Slow Frame', 'Framing', 'slow@frame.com') returning id");
+      const u1 = await signUp("fast@frame.com");
+      const u2 = await signUp("slow@frame.com");
+      const [pkg] = await as<{ id: string }>(crew, "insert into scopes (project_id, title, trade, status) values ($1, 'Framing', 'Framing', 'bidding') returning id", [job.id]);
+      await as(crew, "insert into scope_invites (scope_id, sub_id) values ($1, $2), ($1, $3)", [pkg.id, s1.id, s2.id]);
+      const [{ submit_bid: b1 }] = await as<{ submit_bid: string }>(u1, "select submit_bid($1, 90000, null, null)", [pkg.id]);
+      const [{ submit_bid: b2 }] = await as<{ submit_bid: string }>(u2, "select submit_bid($1, 80000, null, null)", [pkg.id]);
+      await as(u1, "select set_bid_work_days($1, 12)", [b1]);
+      await expect(as(u1, "select set_bid_work_days($1, 0)", [b1])).rejects.toThrow(/from 1 to 999/);
+      await expect(as(u2, "select set_bid_work_days($1, 5)", [b1])).rejects.toThrow(/Bid not found/);
+      await as(u2, "select set_bid_work_days($1, null)", [b2]); // optional
+      // Re-sending the price keeps the days.
+      await as(u1, "select submit_bid($1, 88000, null, null)", [pkg.id]);
+      const days = await as<{ work_days: number | null }>(crew, "select work_days from sub_bids where scope_id = $1 order by amount", [pkg.id]);
+      expect(days.map((d) => d.work_days)).toEqual([null, 12]);
+      expect(await as<{ work_days: number }>(u1, "select work_days from sub_bids")).toEqual([{ work_days: 12 }]);
+
+      // The job already has a Framing task: award keeps its start and sets its length.
+      const [t] = await as<{ id: string }>(crew, "insert into schedule_tasks (project_id, name, start_date, end_date) values ($1, 'framing', '2027-04-01', '2027-04-03') returning id", [job.id]);
+      const [next] = await as<{ id: string }>(crew, "insert into schedule_tasks (project_id, name, start_date, end_date, after_task_id) values ($1, 'Roofing', '2027-04-04', '2027-04-06', $2) returning id", [job.id, t.id]);
+      await as(crew, "select award_bid($1)", [b1]);
+      const tasks = await admin<{ id: string; sub_id: string | null; start_date: string; end_date: string }>(
+        "select id, sub_id, start_date::text, end_date::text from schedule_tasks where project_id = $1 order by start_date", [job.id]);
+      expect(tasks).toEqual([
+        { id: t.id, sub_id: s1.id, start_date: "2027-04-01", end_date: "2027-04-12" },
+        { id: next.id, sub_id: null, start_date: "2027-04-13", end_date: "2027-04-15" }, // slid to wait on framing
+      ]);
+      await expect(as(u1, "select set_bid_work_days($1, 3)", [b1])).rejects.toThrow(/no longer taking bids/);
+    });
+
+    it("adds a schedule task from today when the job has none for that trade", async () => {
+      const [job] = await as<{ id: string }>(crew, "insert into projects (name) values ('Days job 2') returning id");
+      const [s] = await as<{ id: string }>(crew, "insert into subs (name, trade) values ('Paint Co', 'Painting') returning id");
+      const [pkg] = await as<{ id: string }>(crew, "insert into scopes (project_id, title, trade, status) values ($1, 'Painting', 'Painting', 'bidding') returning id", [job.id]);
+      const [bid] = await admin<{ id: string }>("insert into sub_bids (scope_id, sub_id, amount, status, work_days) values ($1, $2, 15000, 'submitted', 7) returning id", [pkg.id, s.id]);
+      await as(crew, "select award_bid($1)", [bid.id]);
+      const tasks = await admin<{ name: string; sub_id: string; length: number; today: boolean }>(
+        "select name, sub_id, end_date - start_date + 1 as length, start_date = current_date as today from schedule_tasks where project_id = $1", [job.id]);
+      expect(tasks).toEqual([{ name: "Painting", sub_id: s.id, length: 7, today: true }]);
+
+      // No days given: the schedule is left alone.
+      const [pkg2] = await as<{ id: string }>(crew, "insert into scopes (project_id, title, trade, status) values ($1, 'Flooring', 'Flooring', 'bidding') returning id", [job.id]);
+      const [bid2] = await admin<{ id: string }>("insert into sub_bids (scope_id, sub_id, amount, status) values ($1, $2, 9000, 'submitted') returning id", [pkg2.id, s.id]);
+      await as(crew, "select award_bid($1)", [bid2.id]);
+      expect(await admin("select id from schedule_tasks where project_id = $1", [job.id])).toHaveLength(1);
+    });
   });
 
   describe("equipment", () => {

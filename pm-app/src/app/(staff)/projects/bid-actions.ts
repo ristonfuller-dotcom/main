@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireStaff } from "@/lib/auth";
-import { text } from "@/lib/form";
+import { text, workDays } from "@/lib/form";
 import { createClient } from "@/lib/supabase/server";
 import { attachBidDoc, attachToBid, MAX_PLAN_BYTES, pickedFile, pickedFiles } from "@/lib/files";
 import { TRADES, checklistFor, tradeMatches } from "@/lib/trades";
@@ -189,7 +189,9 @@ export async function enterBidWithFile(fd: FormData) {
   const amount = Number(String(fd.get("amount") ?? "").replace(/[$,\s]/g, ""));
   if (!Number.isFinite(amount) || amount < 0) go(path, { error: "Enter the price." });
   let file: File | null = null;
+  let days: number | null = null;
   try {
+    days = workDays(fd);
     file = pickedFile(fd, "file");
   } catch (e) {
     go(path, { error: (e as Error).message });
@@ -200,7 +202,7 @@ export async function enterBidWithFile(fd: FormData) {
   const { error } = await supabase
     .from("sub_bids")
     .upsert(
-      { scope_id: scopeId, sub_id: subId, amount, notes: text(fd, "notes"), exclusions: text(fd, "exclusions"), status: "submitted" },
+      { scope_id: scopeId, sub_id: subId, amount, notes: text(fd, "notes"), exclusions: text(fd, "exclusions"), work_days: days, status: "submitted" },
       { onConflict: "scope_id,sub_id" },
     );
   if (error) go(path, { error: error.message });
