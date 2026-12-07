@@ -43,7 +43,7 @@ export async function signInWithPassword(formData: FormData) {
   const online = await import("@/lib/local/online");
   if (!isLocalMode() || !online.isOnline()) redirect("/login");
   if (!email || !password) redirect(back({ error: "Enter your email and password.", email, next }));
-  const result = await online.checkPassword(email, password);
+  const result = await online.checkPassword(email, password, await online.clientIp());
   if (result === "locked") {
     redirect(back({ error: "Too many wrong tries. Wait 15 minutes, or use \"First time here or forgot your password?\" to set a new one.", email, next }));
   }

@@ -29,21 +29,27 @@ const mac = (body: string) => crypto.createHmac("sha256", secret()).update(body)
 
 export const SESSION_MAX_AGE = 60 * 60 * 24 * DAYS;
 
-export function signSession(uid: string): string {
-  const body = `${uid}.${Math.floor(Date.now() / 1000) + SESSION_MAX_AGE}`;
+/**
+ * A cookie for this user. `epoch` is the user's sign-out-everywhere number
+ * when the cookie was made: once it goes up, this cookie stops working.
+ */
+export function signSession(uid: string, epoch = 0): string {
+  const body = `${uid}.${epoch}.${Math.floor(Date.now() / 1000) + SESSION_MAX_AGE}`;
   return `${body}.${mac(body)}`;
 }
 
-/** The user id in a valid, unexpired cookie, or null. */
-export function readSession(value: string | undefined): string | null {
+/** The user id and epoch in a valid, unexpired cookie, or null. */
+export function readSession(value: string | undefined): { uid: string; epoch: number } | null {
   if (!value) return null;
   const parts = value.split(".");
-  if (parts.length !== 3) return null;
-  const [uid, exp, sig] = parts;
-  if (!/^[0-9a-f-]{36}$/i.test(uid) || !/^\d+$/.test(exp)) return null;
-  const good = Buffer.from(mac(`${uid}.${exp}`));
+  // Cookies made before epochs existed (uid.exp.sig) count as epoch 0.
+  if (parts.length === 3) parts.splice(1, 0, "");
+  if (parts.length !== 4) return null;
+  const [uid, ep, exp, sig] = parts;
+  if (!/^[0-9a-f-]{36}$/i.test(uid) || !/^\d*$/.test(ep) || !/^\d+$/.test(exp)) return null;
+  const good = Buffer.from(mac(ep === "" ? `${uid}.${exp}` : `${uid}.${ep}.${exp}`));
   const given = Buffer.from(sig);
   if (good.length !== given.length || !crypto.timingSafeEqual(good, given)) return null;
   if (Number(exp) < Date.now() / 1000) return null;
-  return uid;
+  return { uid, epoch: Number(ep || 0) };
 }
