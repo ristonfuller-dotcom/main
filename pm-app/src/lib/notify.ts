@@ -80,23 +80,26 @@ export async function emailSub(msg: SubEmail, origin?: string): Promise<Result> 
         await log("not_sent", ready.why ?? "Not set up", body);
         return { status: "not_sent" as const, detail: ready.why };
       }
+      let link: string | null = null;
       if (msg.linkPath) {
         try {
           const { makeLoginLink } = await import("./local/online");
-          const link = await makeLoginLink(to, msg.linkPath, base, 24 * 7);
+          link = await makeLoginLink(to, msg.linkPath, base, 24 * 7);
           body += `\nOpen it here (good for 7 days, use it once; the first time, it asks you to pick a password):\n${link}\n\nIf the link has been used, sign in at ${base}/login with this email and your password.\n`;
         } catch {
           body += `\nSign in at ${base}/login with this email and your password.\n`;
         }
       }
       body += "\nThanks.";
+      // The log is visible in Settings. Never keep the sub's working sign-in link there.
+      const logged = link ? body.replace(link, "(sign-in link)") : body;
       try {
         const { sendEmail } = await import("./local/online");
         await sendEmail(to, msg.subject, body);
-        await log("sent", null, body);
+        await log("sent", null, logged);
         return { status: "sent" as const };
       } catch (e) {
-        await log("failed", (e as Error).message, body);
+        await log("failed", (e as Error).message, logged);
         return { status: "failed" as const, detail: (e as Error).message };
       }
     });

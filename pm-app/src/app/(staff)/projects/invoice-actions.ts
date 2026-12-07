@@ -6,6 +6,7 @@ import { requireStaff } from "@/lib/auth";
 import { num, text } from "@/lib/form";
 import { round2 } from "@/lib/estimate-math";
 import { createClient } from "@/lib/supabase/server";
+import { todayLocal } from "@/lib/format";
 
 const go = (projectId: string, invId?: string, error?: string): never => {
   const path = `/projects/${projectId}/invoices${invId ? `/${invId}` : ""}`;
@@ -18,7 +19,7 @@ export async function createInvoice(fd: FormData) {
   await requireStaff();
   const projectId = text(fd, "project_id")!;
   const supabase = await createClient();
-  const due = new Date(Date.now() + 15 * 86400000).toISOString().slice(0, 10);
+  const due = todayLocal(15);
   const { data, error } = await supabase.from("client_invoices").insert({ project_id: projectId, due_date: due }).select("id").single();
   if (error || !data) go(projectId, undefined, error?.message ?? "Could not create the invoice.");
   go(projectId, (data as { id: string }).id);
@@ -111,7 +112,7 @@ export async function recordPayment(fd: FormData) {
   const { error } = await supabase.from("client_payments").insert({
     invoice_id: invId,
     amount,
-    paid_date: text(fd, "paid_date") ?? new Date().toISOString().slice(0, 10),
+    paid_date: text(fd, "paid_date") ?? todayLocal(),
     method: text(fd, "method"),
     reference: text(fd, "reference"),
   });

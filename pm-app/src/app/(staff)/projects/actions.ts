@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { requireStaff } from "@/lib/auth";
+import { requireOwner, requireStaff } from "@/lib/auth";
 import { bool, num, percentAsFraction, text } from "@/lib/form";
 import { PROJECT_STATUSES, type ProjectStatus } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
@@ -77,13 +77,16 @@ export async function updateProject(fd: FormData) {
   redirect(`/projects/${id}?saved=1`);
 }
 
+/** Deleting a job wipes its bills, waivers and costs too, so only an owner can, and never one with a signed estimate. */
 export async function deleteProject(fd: FormData) {
-  await requireStaff();
+  await requireOwner();
   const id = text(fd, "id");
   if (!id || !bool(fd, "confirm")) {
     redirect(`/projects/${id}?error=${encodeURIComponent("Tick the box to confirm the delete.")}`);
   }
   const supabase = await createClient();
+  const { data: job } = await supabase.from("projects").select("signed_estimate_id").eq("id", id).maybeSingle();
+  if (job?.signed_estimate_id) redirect(`/projects/${id}?error=${encodeURIComponent("Jobs with a signed estimate can't be deleted.")}`);
   const { error } = await supabase.from("projects").delete().eq("id", id);
   if (error) redirect(`/projects/${id}?error=${encodeURIComponent(error.message)}`);
   revalidatePath("/projects");

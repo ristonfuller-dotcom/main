@@ -7,6 +7,7 @@ import { loadBudget } from "@/lib/budget";
 import { round2 } from "@/lib/estimate-math";
 import { num, text } from "@/lib/form";
 import { createClient } from "@/lib/supabase/server";
+import { todayLocal } from "@/lib/format";
 
 function back(projectId: string, drawId: string | null, error?: string): never {
   revalidatePath(`/projects/${projectId}`);
@@ -90,7 +91,7 @@ export async function setDrawStatus(fd: FormData) {
   if (to === "submitted") patch.submitted_at = new Date().toISOString();
   if (to === "funded") {
     patch.funded_amount = num(fd, "funded_amount");
-    patch.funded_date = text(fd, "funded_date") ?? new Date().toISOString().slice(0, 10);
+    patch.funded_date = text(fd, "funded_date") ?? todayLocal();
   }
   if (to === "draft") {
     patch.funded_amount = null;

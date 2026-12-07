@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { date } from "@/lib/format";
+import { date, todayLocal } from "@/lib/format";
 import { ProjectHeader } from "@/components/ProjectHeader";
 import { deleteDailyLog, saveDailyLog } from "../../field-actions";
 
@@ -23,7 +23,7 @@ export default async function LogsPage({ params, searchParams }: { params: Promi
     : { data: [] };
   const photos = new Map<string, Doc[]>();
   for (const d of (docRows ?? []) as Doc[]) photos.set(d.daily_log_id, [...(photos.get(d.daily_log_id) ?? []), d]);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayLocal();
   const editing = logs.find((l) => l.log_date === (edit ?? today));
 
   return (

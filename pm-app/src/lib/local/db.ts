@@ -42,6 +42,17 @@ async function migrate(db: PGlite) {
   }
 }
 
+/**
+ * The database's "today" (current_date) follows the business's time zone, not
+ * the server's UTC clock, so waiver dates and expiry checks don't jump a day
+ * ahead every afternoon in Alaska.
+ */
+async function setTimeZone(db: PGlite) {
+  const tz = process.env.APP_TIME_ZONE || "America/Anchorage";
+  if (!/^[A-Za-z_]+(\/[A-Za-z_+-]+)*$/.test(tz)) return;
+  await db.exec(`set timezone to '${tz}'`);
+}
+
 export function localDataDir(): string {
   return process.env.PM_LOCAL_DATA_DIR || path.join(process.cwd(), ".local-data");
 }
@@ -52,6 +63,7 @@ export function getLocalDb(): Promise<PGlite> {
       const dataDir = localDataDir();
       if (dataDir !== "memory") fs.mkdirSync(dataDir, { recursive: true });
       const db = new PGlite({ dataDir: dataDir === "memory" ? undefined : dataDir, extensions: { pgcrypto }, parsers });
+      await setTimeZone(db);
       await migrate(db);
       return db;
     })();

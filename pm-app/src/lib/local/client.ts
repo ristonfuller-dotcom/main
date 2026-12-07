@@ -2,6 +2,7 @@
 // app makes, translated to SQL and run as the signed-in user so row-level
 // security applies. Local mode only (PM_LOCAL=1).
 import "server-only";
+import { cache } from "react";
 import { cookies } from "next/headers";
 import { asAdmin, asUser } from "./db";
 import { SESSION_MAX_AGE, readSession, signSession } from "./session";
@@ -231,13 +232,14 @@ async function rpc(uid: string | null, fn: string, args: Record<string, unknown>
   }
 }
 
-async function currentUser(): Promise<{ id: string; email: string } | null> {
+/** Who is signed in. Looked up once per page view, not once per query helper. */
+const currentUser = cache(async (): Promise<{ id: string; email: string } | null> => {
   const store = await cookies();
   const uid = readSession(store.get(LOCAL_COOKIE)?.value);
   if (!uid) return null;
   const rows = await asAdmin((db) => db.query<{ id: string; email: string }>("select id, email from auth.users where id = $1", [uid]));
   return rows.rows[0] ?? null;
-}
+});
 
 export async function createLocalClient() {
   const user = await currentUser();

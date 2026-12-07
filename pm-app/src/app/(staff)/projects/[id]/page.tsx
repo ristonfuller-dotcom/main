@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { getProfile } from "@/lib/auth";
 import { CONTRACT_TYPE_LABEL, ESTIMATE_STATUS_LABEL, PROJECT_STATUS_LABEL, date, money, pct } from "@/lib/format";
 import type { Client, Estimate, Project } from "@/lib/types";
 import { loadBudget } from "@/lib/budget";
@@ -25,6 +26,7 @@ export default async function ProjectPage({
   const { id } = await params;
   const { saved, error, edit, ok } = await searchParams;
   const supabase = await createClient();
+  const isOwner = (await getProfile())?.role === "owner";
 
   const { data: project } = await supabase.from("projects").select("*").eq("id", id).maybeSingle();
   if (!project) notFound();
@@ -361,6 +363,7 @@ export default async function ProjectPage({
         </form>
       </details>
 
+      {isOwner ? (
       <details className="card">
         <summary>Delete job</summary>
         <form action={deleteProject} className="row" style={{ marginTop: "0.75rem" }}>
@@ -374,6 +377,7 @@ export default async function ProjectPage({
           {p.signed_estimate_id ? <span className="small muted">Jobs with a signed estimate can&apos;t be deleted.</span> : null}
         </form>
       </details>
+      ) : null}
     </>
   );
 }

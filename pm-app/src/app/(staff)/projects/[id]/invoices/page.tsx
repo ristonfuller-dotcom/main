@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { date, money } from "@/lib/format";
+import { date, money, todayLocal } from "@/lib/format";
 import { round2 } from "@/lib/estimate-math";
 import { INV_BADGE, INV_STATUS_LABEL, loadInvoices } from "@/lib/invoices";
 import { createInvoice } from "../../invoice-actions";
@@ -57,7 +57,7 @@ export default async function InvoicesPage({ params, searchParams }: { params: P
             <thead><tr><th>#</th><th>Date</th><th>Due</th><th className="right">Total</th><th className="right">Paid</th><th className="right">Balance</th><th>Status</th></tr></thead>
             <tbody>
               {invoices.map((i) => {
-                const late = i.status === "sent" && i.due_date && i.due_date < new Date().toISOString().slice(0, 10);
+                const late = i.status === "sent" && i.due_date && i.due_date < todayLocal();
                 return (
                   <tr key={i.id}>
                     <td><Link href={`/projects/${id}/invoices/${i.id}`}>#{i.number}</Link></td>

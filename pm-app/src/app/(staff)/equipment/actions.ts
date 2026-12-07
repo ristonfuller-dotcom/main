@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireStaff } from "@/lib/auth";
-import { text } from "@/lib/form";
+import { safePath, text } from "@/lib/form";
 import { createClient } from "@/lib/supabase/server";
 import { attachToEquipment, pickedFiles } from "@/lib/files";
 
@@ -16,8 +16,7 @@ const go = (path: string, msg?: { error?: string; ok?: string }): never => {
 
 /** Where a form wants to go back to: only our own pages. */
 const back = (fd: FormData, fallback: string) => {
-  const b = text(fd, "back");
-  return b && b.startsWith("/") && !b.startsWith("//") ? b : fallback;
+  return safePath(text(fd, "back"), fallback);
 };
 
 function fields(fd: FormData) {

@@ -23,7 +23,7 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
     supabase.from("sub_invoices").select("*").order("invoice_date", { ascending: false }),
     supabase.rpc("sub_projects"),
   ]);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayLocal();
   const [{ data: taskRows }, { data: todoRows }] = await Promise.all([
     supabase.from("schedule_tasks").select("id, project_id, name, start_date, end_date, status").neq("status", "done").order("start_date"),
     supabase.from("todos").select("id, project_id, kind, title, location, due_date, done_at").order("created_at"),

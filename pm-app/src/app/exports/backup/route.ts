@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getProfile } from "@/lib/auth";
 import { isLocalMode } from "@/lib/supabase/server";
+import { todayLocal } from "@/lib/format";
 
 /** Download everything (jobs, money, files) as one backup file. Owner only. */
 export async function GET() {
@@ -8,7 +9,7 @@ export async function GET() {
   if (profile?.role !== "owner" || !isLocalMode()) return new NextResponse("Not found", { status: 404 });
   const { dumpBackup } = await import("@/lib/local/db");
   const blob = await dumpBackup();
-  const day = new Date().toISOString().slice(0, 10);
+  const day = todayLocal();
   return new NextResponse(blob.stream(), {
     headers: {
       "Content-Type": "application/gzip",

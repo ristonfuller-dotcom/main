@@ -874,6 +874,17 @@ d("database rules", () => {
       await expect(as(otherUser, "select sub_set_waiver($1, 'unconditional')", [i2.id])).rejects.toThrow(/Invoice not found/);
     });
 
+    it("takes an uploaded unconditional waiver only after payment, and never steps back to conditional", async () => {
+      await as(subUser, "select submit_sub_invoice($1, 'F-U', current_date, 100, 'Blocking')", [contract]);
+      const [iu] = await admin<{ id: string }>("select id from sub_invoices where subcontract_id = $1 and invoice_no = 'F-U'", [contract]);
+      await expect(as(subUser, "select sub_set_waiver($1, 'unconditional')", [iu.id])).rejects.toThrow(/only after you've been paid/);
+      const [i1] = await admin<{ id: string }>("select id from sub_invoices where subcontract_id = $1 and invoice_no = 'F-1'", [contract]);
+      await as(subUser, "select sub_set_waiver($1, 'conditional')", [i1.id]);
+      const [st] = await admin<{ waiver_status: string }>("select waiver_status from sub_invoices where id = $1", [i1.id]);
+      expect(st.waiver_status).toBe("unconditional");
+      await admin("delete from sub_invoices where id = $1", [iu.id]);
+    });
+
     it("fills in lien waivers from the invoice and lets the sub sign them in the portal", async () => {
       await admin("update company_settings set name = 'MARS Investments LLC'");
       await as(crew, "update projects set address = '123 Spur Rd, Wasilla AK' where id = $1", [job]);
@@ -944,6 +955,19 @@ d("database rules", () => {
       await admin("insert into email_log (kind, to_email, subject, body, status) values ('test', 'f@frame.com', 'Hi', 'Body', 'not_sent')");
       expect(await as(crew, "select id from email_log")).toHaveLength(1);
       expect(await as(subUser, "select id from email_log")).toHaveLength(0);
+    });
+
+    it("adds up each job's budget, spent and last log for the people who can see the job", async () => {
+      const [t] = await as<{ budgeted: string; spent: string }>(crew, "select budgeted, spent from project_totals where project_id = $1", [job]);
+      const [{ b }] = await admin<{ b: string }>("select coalesce(sum(budgeted_cost), 0) as b from budget_lines where project_id = $1", [job]);
+      const [{ c }] = await admin<{ c: string }>("select coalesce(sum(amount), 0) as c from cost_entries where project_id = $1", [job]);
+      expect(Number(t.budgeted)).toBe(Number(b));
+      expect(Number(t.spent)).toBe(Number(c));
+      expect(await as(subUser, "select * from project_totals")).toHaveLength(0);
+      await db.query("begin");
+      await db.query("set local role anon");
+      await expect(db.query("select * from project_totals")).rejects.toThrow(/permission denied/);
+      await db.query("rollback");
     });
   });
 

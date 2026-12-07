@@ -1,6 +1,7 @@
 import "server-only";
 import { billPayload, invoicePayload, qboClient, type BillInput, type InvoiceInput } from "./qbo";
 import type { createClient } from "./supabase/server";
+import { todayLocal } from "./format";
 
 type DB = Awaited<ReturnType<typeof createClient>>;
 
@@ -133,7 +134,7 @@ export async function sendAllToQuickBooks(supabase: DB): Promise<{ bills: number
  * here so the job and the client portal show it.
  */
 export async function pullPaymentsFromQuickBooks(supabase: DB, qb: Awaited<ReturnType<typeof qboClient>>) {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayLocal();
   const { data: links } = await supabase.from("qbo_links").select("entity, local_id, qbo_id");
   const real = (links ?? []).filter((l) => l.qbo_id && l.qbo_id !== "csv");
   let bills = 0;
