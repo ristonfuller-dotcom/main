@@ -115,6 +115,18 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   for (const t of everyTask) tasksByJob.set(t.project_id, [...(tasksByJob.get(t.project_id) ?? []), t]);
   const activeJobs = jobs.filter((j) => ACTIVE.includes(j.status));
 
+  // Money at a glance: billed = costs recorded on the job (approved sub
+  // invoices and imported bills); the total is the job budget, which already
+  // holds awarded bids and approved change orders.
+  const moneyOf = (id: string) => {
+    const total = budgetBy.get(id) ?? 0;
+    const billed = spentBy.get(id) ?? 0;
+    return { total, billed, left: total - billed, pct: total ? Math.round((billed / total) * 100) : null };
+  };
+  const all = activeJobs.reduce((a, j) => { const m = moneyOf(j.id); return { total: a.total + m.total, billed: a.billed + m.billed }; }, { total: 0, billed: 0 });
+  const allPct = all.total ? Math.round((all.billed / all.total) * 100) : null;
+  const bar = (pct: number | null) => pct !== null && <div className="progress"><span style={{ width: `${Math.min(pct, 100)}%` }} /></div>;
+
   // Jobs you can put an item on (plus whatever job an item is already on).
   const pickJobs = jobs.filter((j) => j.status !== "done" && j.status !== "lost");
 
@@ -238,11 +250,29 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
       </div>
 
       <h2>Every job</h2>
+      {activeJobs.length > 0 && (
+        <div className="stats money-glance">
+          <div className="stat">
+            <div className="label">Billed to date</div>
+            <div className="value">{money(all.billed)}</div>
+          </div>
+          <div className="stat">
+            <div className="label">Left to complete</div>
+            <div className={`value${all.total - all.billed < 0 ? " late" : ""}`}>{all.total ? money(all.total - all.billed) : "—"}</div>
+          </div>
+          <div className="stat">
+            <div className="label">Complete (by $)</div>
+            <div className="value">{allPct !== null ? `${allPct}%` : "—"}</div>
+            {bar(allPct)}
+            <div className="small muted">of {money(all.total)} total</div>
+          </div>
+        </div>
+      )}
       <section className="card table-wrap">
         {activeJobs.length === 0 ? <p className="muted">No active jobs yet. Start one on <Link href="/projects/new">Jobs → New job</Link>.</p> : (
           <table>
             <thead>
-              <tr><th>Job</th><th>Status</th><th>Schedule</th><th className="right">Spent of budget</th><th className="right">Open items</th><th>Last daily log</th></tr>
+              <tr><th>Job</th><th>Status</th><th>Schedule</th><th className="right">Billed</th><th className="right">Left to complete</th><th>Complete (by $)</th><th className="right">Open items</th><th>Last daily log</th></tr>
             </thead>
             <tbody>
               {activeJobs.map((j) => {
@@ -250,9 +280,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
                 const progress = jobProgress(tasksByJob.get(j.id) ?? []);
                 const lateN = jt.filter((t) => t.end_date < today).length;
                 const next = jt.find((t) => t.end_date >= today);
-                const b = budgetBy.get(j.id) ?? 0;
-                const s = spentBy.get(j.id) ?? 0;
-                const pct = b ? Math.round((s / b) * 100) : null;
+                const m = moneyOf(j.id);
                 const items = open.filter((t) => t.project_id === j.id).length;
                 const log = lastLog.get(j.id);
                 const stale = j.status === "active" && (!log || log < todayLocal(-3));
@@ -265,7 +293,11 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
                       {lateN > 0 && <span className="late"> · {lateN} late</span>}
                       {next && <div className="muted">Next: {next.name}</div>}
                     </td>
-                    <td className={`right nowrap${pct !== null && pct > 100 ? " late" : ""}`}>{b ? `${money(s)} of ${money(b)} (${pct}%)` : money(s)}</td>
+                    <td className="right nowrap">{money(m.billed)}</td>
+                    <td className={`right nowrap${m.left < 0 ? " late" : ""}`}>{m.total ? (m.left < 0 ? `${money(-m.left)} over` : money(m.left)) : <span className="muted small">No budget yet</span>}</td>
+                    <td className="small nowrap">
+                      {m.pct !== null ? <><strong className={m.pct > 100 ? "late" : ""}>{m.pct}%</strong>{bar(m.pct)}<div className="muted">of {money(m.total)}</div></> : "—"}
+                    </td>
                     <td className="right"><Link href={`/projects/${j.id}/todos`}>{items}</Link></td>
                     <td className={`small nowrap${stale ? " late" : ""}`}>{log ? date(log) : "None yet"}</td>
                   </tr>
