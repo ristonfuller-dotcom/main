@@ -685,6 +685,34 @@ d("database rules", () => {
       const after = await ins("Insulation", "2027-05-01", "2027-05-03", hold.id);
       expect(await get(after)).toMatchObject({ start_date: "2027-05-01", end_date: "2027-05-03" });
     });
+
+    it("keeps the first plan, logs every date move, and records the real start and finish", async () => {
+      const a = await ins("Footings", "2027-06-01", "2027-06-03");
+      const b = await ins("Walls", "2027-06-04", "2027-06-08", a);
+      const row = async (id: string) => (await admin<Record<string, string | null>>(
+        "select to_char(baseline_start, 'YYYY-MM-DD') bs, to_char(baseline_end, 'YYYY-MM-DD') be, to_char(actual_start, 'YYYY-MM-DD') ast, to_char(actual_finish, 'YYYY-MM-DD') af, change_reason from schedule_tasks where id = $1", [id]))[0];
+      expect(await row(a)).toMatchObject({ bs: "2027-06-01", be: "2027-06-03", ast: null, af: null });
+      await as(crew, "update schedule_tasks set end_date = '2027-06-05', change_reason = 'Rain' where id = $1", [a]);
+      expect(await row(a)).toMatchObject({ bs: "2027-06-01", be: "2027-06-03", change_reason: null });
+      const log = await as<{ task_name: string; reason: string; old_end: string; new_end: string }>(crew,
+        "select task_name, reason, to_char(old_end, 'YYYY-MM-DD') old_end, to_char(new_end, 'YYYY-MM-DD') new_end from schedule_task_changes where task_id in ($1, $2) order by changed_at, task_name", [a, b]);
+      expect(log).toEqual(expect.arrayContaining([
+        { task_name: "Footings", reason: "Rain", old_end: "2027-06-03", new_end: "2027-06-05" },
+        { task_name: "Walls", reason: "Moved because Footings moved", old_end: "2027-06-08", new_end: "2027-06-10" },
+      ]));
+      expect(log).toHaveLength(2);
+      // % done sets the actual start and finish.
+      await as(crew, "update schedule_tasks set percent_complete = 50 where id = $1", [a]);
+      const started = await row(a);
+      expect(started.ast).not.toBeNull();
+      await as(crew, "update schedule_tasks set percent_complete = 100 where id = $1", [a]);
+      expect((await row(a)).af).not.toBeNull();
+      await as(crew, "update schedule_tasks set percent_complete = 90 where id = $1", [a]);
+      expect((await row(a)).af).toBeNull();
+      // Only staff see the log, and nobody can write it directly.
+      expect(await as(clientUser, "select * from schedule_task_changes")).toHaveLength(0);
+      await expect(as(crew, "insert into schedule_task_changes (project_id, task_name) values ($1, 'x')", [job])).rejects.toThrow();
+    });
   });
 
   describe("bid packages", () => {

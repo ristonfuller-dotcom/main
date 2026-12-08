@@ -60,6 +60,7 @@ export default async function SchedulePage({ params, searchParams }: { params: P
           <div className="row no-print" style={{ gap: "0.5rem" }}>
             <Link className="btn" href={`/projects/${id}/schedule/print`} target="_blank">Print / Save as PDF</Link>
             <a className="btn" href={`/exports/schedule?project=${id}`}>Download Excel</a>
+            <Link className="btn" href={`/schedule/history?job=${id}`}>History</Link>
           </div>
         ) : undefined}
       />
