@@ -29,26 +29,48 @@ export async function saveTask(fd: FormData) {
   const days = num(fd, "days");
   const after = text(fd, "after_task_id");
   const supabase = await createClient();
+  if (!text(fd, "name")) go(projectId, "schedule", "Give the task a name.");
   // Waiting on another task with no start date: start the day after it ends.
+  // If that task has no dates yet either, this one waits with it.
+  let waitsOnUndated = false;
   if (!start && after) {
     const { data: pred } = await supabase.from("schedule_tasks").select("end_date").eq("id", after).maybeSingle();
-    if (pred) {
+    if (pred?.end_date) {
       const d = new Date(`${pred.end_date as string}T00:00:00Z`);
       d.setUTCDate(d.getUTCDate() + 1);
       start = d.toISOString().slice(0, 10);
+    } else if (pred) {
+      waitsOnUndated = true;
     }
   }
-  if (!text(fd, "name") || !start) go(projectId, "schedule", "A task needs a name and a start date (or a task it starts after).");
-  if (!end && days > 0) {
+  if (!start && end) start = end;
+  if (start && !end && days > 0) {
     const d = new Date(`${start}T00:00:00Z`);
     d.setUTCDate(d.getUTCDate() + Math.round(days) - 1);
     end = d.toISOString().slice(0, 10);
   }
-  const fields = { name: text(fd, "name"), start_date: start, end_date: end ?? start, sub_id: text(fd, "sub_id"), notes: text(fd, "notes"), after_task_id: after };
+  if (start && end && end < start) go(projectId, "schedule", "The end date is before the start date.");
+  // No start date: the task goes on the "Not scheduled yet" list until it gets one.
+  const planned = days > 0 ? Math.min(3650, Math.round(days)) : null;
+  const fields = {
+    name: text(fd, "name"),
+    start_date: start,
+    end_date: start ? end ?? start : null,
+    sub_id: text(fd, "sub_id"),
+    notes: text(fd, "notes"),
+    after_task_id: after,
+    waiting_on: start ? null : text(fd, "waiting_on"),
+    planned_days: start ? null : planned,
+  };
   const { error } = id
     ? await supabase.from("schedule_tasks").update(fields).eq("id", id)
     : await supabase.from("schedule_tasks").insert({ ...fields, project_id: projectId });
-  go(projectId, "schedule", error?.message, id ? "Task saved." : "Task added.");
+  const ok = start
+    ? (id ? "Task saved." : "Task added.")
+    : waitsOnUndated
+      ? "Saved under Not scheduled yet. It gets dates as soon as the task it waits on does."
+      : "Saved under Not scheduled yet. Add a start date when you know it.";
+  go(projectId, "schedule", error?.message, ok);
 }
 
 export async function setTaskStatus(fd: FormData) {
@@ -70,6 +92,7 @@ export async function delayTask(fd: FormData) {
   const supabase = await createClient();
   const { data: t } = await supabase.from("schedule_tasks").select("start_date, end_date").eq("id", text(fd, "id")!).maybeSingle();
   if (!t) go(projectId, "schedule", "Task not found.");
+  if (!t!.end_date) go(projectId, "schedule", "That task has no dates yet. Give it a start date first.");
   const d = new Date(`${t!.end_date as string}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + days);
   const end = d.toISOString().slice(0, 10);

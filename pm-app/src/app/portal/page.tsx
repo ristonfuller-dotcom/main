@@ -28,7 +28,7 @@ export default async function PortalHome() {
     supabase.from("schedule_tasks").select("id, project_id, name, start_date, end_date, status").order("start_date"),
   ]);
   const sels = (selData ?? []) as { project_id: string; status: string }[];
-  const tasks = (taskData ?? []) as { id: string; project_id: string; name: string; start_date: string; end_date: string; status: string }[];
+  const tasks = (taskData ?? []) as { id: string; project_id: string; name: string; start_date: string | null; end_date: string | null; status: string }[];
   const cos = (coData as { id: string; project_id: string; number: number; title: string; price_change: number; status: string }[] | null) ?? [];
   const invs = (invData ?? []) as { id: string; project_id: string; number: number; invoice_date: string; due_date: string | null; status: string }[];
   const invIds = invs.map((i) => i.id);
@@ -101,7 +101,7 @@ export default async function PortalHome() {
                   {tasks.filter((t) => t.project_id === p.id && t.status !== "done").slice(0, 6).map((t) => (
                     <tr key={t.id}>
                       <td>{t.name}</td>
-                      <td className="small muted nowrap">{date(t.start_date)} to {date(t.end_date)}</td>
+                      <td className="small muted nowrap">{t.start_date ? `${date(t.start_date)} to ${date(t.end_date)}` : "Dates to be set"}</td>
                     </tr>
                   ))}
                 </tbody>

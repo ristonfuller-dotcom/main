@@ -9,7 +9,7 @@ import { AutoPrint } from "@/components/AutoPrint";
 
 export const metadata = { title: "Schedule (print)" };
 
-type Task = { id: string; name: string; start_date: string; end_date: string; sub_id: string | null; status: string; percent_complete: number; after_task_id: string | null; notes: string | null };
+type Task = { id: string; name: string; start_date: string | null; end_date: string | null; waiting_on: string | null; planned_days: number | null; sub_id: string | null; status: string; percent_complete: number; after_task_id: string | null; notes: string | null };
 
 /** A clean, landscape page of one job's schedule for printing or saving as a PDF. */
 export default async function SchedulePrintPage({ params }: { params: Promise<{ id: string }> }) {
@@ -25,7 +25,7 @@ export default async function SchedulePrintPage({ params }: { params: Promise<{ 
   const subName = new Map((subs ?? []).map((s) => [s.id as string, s.name as string]));
   const taskName = new Map(tasks.map((t) => [t.id, t.name]));
   const progress = jobProgress(tasks);
-  const days = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000) + 1;
+  const days = (a: string | null, b: string | null) => !a || !b ? null : Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000) + 1;
 
   return (
     <div className="print-sheet">
@@ -53,12 +53,13 @@ export default async function SchedulePrintPage({ params }: { params: Promise<{ 
                   <td>
                     {t.name}
                     {t.after_task_id && taskName.get(t.after_task_id) ? <div className="small muted">Starts after {taskName.get(t.after_task_id)}</div> : null}
+                    {!t.start_date && t.waiting_on ? <div className="small muted">Waiting on: {t.waiting_on}</div> : null}
                     {t.notes ? <div className="small muted">{t.notes}</div> : null}
                   </td>
                   <td>{t.sub_id ? subName.get(t.sub_id) : <span className="muted">No sub yet</span>}</td>
-                  <td className="nowrap">{date(t.start_date)}</td>
-                  <td className="nowrap">{date(t.end_date)}</td>
-                  <td className="right">{days(t.start_date, t.end_date)}</td>
+                  <td className="nowrap">{t.start_date ? date(t.start_date) : <em>Not scheduled yet</em>}</td>
+                  <td className="nowrap">{t.end_date ? date(t.end_date) : ""}</td>
+                  <td className="right">{days(t.start_date, t.end_date) ?? t.planned_days ?? ""}</td>
                   <td className="right">{t.status === "done" ? 100 : t.percent_complete}%</td>
                 </tr>
               ))}

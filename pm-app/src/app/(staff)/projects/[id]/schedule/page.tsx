@@ -5,13 +5,13 @@ import { date, todayLocal } from "@/lib/format";
 import { Gantt } from "@/components/Gantt";
 import { MiniCalendar } from "@/components/MiniCalendar";
 import { taskMarks } from "@/lib/calendar-marks";
-import { jobProgress } from "@/lib/schedule";
+import { isDated, jobProgress } from "@/lib/schedule";
 import { ProjectHeader } from "@/components/ProjectHeader";
 import { delayTask, deleteTask, saveTask, setTaskStatus, shiftTasks } from "../../field-actions";
 
 export const metadata = { title: "Schedule" };
 
-type Task = { id: string; name: string; start_date: string; end_date: string; sub_id: string | null; status: string; percent_complete: number; after_task_id: string | null; notes: string | null };
+type Task = { id: string; name: string; start_date: string | null; end_date: string | null; waiting_on: string | null; planned_days: number | null; sub_id: string | null; status: string; percent_complete: number; after_task_id: string | null; notes: string | null };
 const PCTS = [0, 10, 20, 25, 30, 40, 50, 60, 70, 75, 80, 90, 100];
 
 export default async function SchedulePage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string; ok?: string }> }) {
@@ -29,7 +29,9 @@ export default async function SchedulePage({ params, searchParams }: { params: P
   const today = todayLocal();
   const taskName = new Map(tasks.map((t) => [t.id, t.name]));
   const progress = jobProgress(tasks);
-  const late = tasks.filter((t) => t.status !== "done" && t.end_date < today);
+  const dated = tasks.filter(isDated);
+  const undated = tasks.filter((t) => !isDated(t));
+  const late = dated.filter((t) => t.status !== "done" && t.end_date < today);
   const hidden = (tid: string) => (<><input type="hidden" name="project_id" value={id} /><input type="hidden" name="id" value={tid} /></>);
   const subSelect = (val?: string | null) => (
     <select name="sub_id" defaultValue={val ?? ""} aria-label="Sub">
@@ -69,15 +71,15 @@ export default async function SchedulePage({ params, searchParams }: { params: P
       {late.length > 0 && <p className="error">{late.length} task{late.length > 1 ? "s are" : " is"} past the end date: {late.map((t) => t.name).join(", ")}.</p>}
       <div className="sched-wrap">
       <section className="card">
-        {tasks.length === 0 ? <p className="muted">No tasks yet. Add the first one below.</p> : (
-          <Gantt tasks={tasks.map((t) => ({ ...t, who: t.sub_id ? subName.get(t.sub_id) : null }))} />
+        {tasks.length === 0 ? <p className="muted">No tasks yet. Add the first one below.</p> : dated.length === 0 ? <p className="muted">No tasks with dates yet.</p> : (
+          <Gantt tasks={dated.map((t) => ({ ...t, who: t.sub_id ? subName.get(t.sub_id) : null }))} />
         )}
-        {tasks.length > 0 && (
+        {dated.length > 0 && (
           <div className="table-wrap">
             <table>
               <thead><tr><th>Task</th><th>Sub</th><th>Start</th><th>End</th><th>% done</th><th></th></tr></thead>
               <tbody>
-                {tasks.map((t) => (
+                {dated.map((t) => (
                   <tr key={t.id} className={t.status === "done" ? "done-row" : ""}>
                     <td>
                       {t.name}
@@ -106,6 +108,7 @@ export default async function SchedulePage({ params, searchParams }: { params: P
                           <input name="name" defaultValue={t.name} aria-label="Task" />
                           <label>Start<input name="start_date" type="date" defaultValue={t.start_date} /></label>
                           <label>End<input name="end_date" type="date" defaultValue={t.end_date} /></label>
+                          <span className="small muted">Clear both dates to move it to Not scheduled yet.</span>
                           {subSelect(t.sub_id)}
                           {afterSelect(t)}
                           <input name="notes" defaultValue={t.notes ?? ""} placeholder="Notes" />
@@ -133,6 +136,61 @@ export default async function SchedulePage({ params, searchParams }: { params: P
       <aside className="card sched-cal no-print"><MiniCalendar today={today} marks={taskMarks(tasks)} /></aside>
       </div>
 
+      {undated.length > 0 && (
+        <section className="card undated">
+          <h2 style={{ marginTop: 0 }}>Not scheduled yet <span className="muted small" style={{ fontWeight: 400 }}>· {undated.length} task{undated.length > 1 ? "s" : ""} with no dates</span></h2>
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Task</th><th>Waiting on</th><th>Sub</th><th>Days</th><th>Give it dates</th><th></th></tr></thead>
+              <tbody>
+                {undated.map((t) => (
+                  <tr key={t.id}>
+                    <td>
+                      <strong>{t.name}</strong>
+                      {t.after_task_id && taskName.get(t.after_task_id) ? <div className="small muted">Starts after {taskName.get(t.after_task_id)}</div> : null}
+                      {t.notes ? <div className="small muted">{t.notes}</div> : null}
+                    </td>
+                    <td>{t.waiting_on ? <span className="badge waiting">{t.waiting_on}</span> : <span className="muted small">Not set</span>}</td>
+                    <td className="small">{t.sub_id ? subName.get(t.sub_id) : <span className="muted">No sub yet</span>}</td>
+                    <td className="small">{t.planned_days ?? <span className="muted">?</span>}</td>
+                    <td>
+                      <form action={saveTask} className="row" style={{ gap: 6 }}>
+                        {hidden(t.id)}
+                        <input type="hidden" name="name" value={t.name} />
+                        <input type="hidden" name="sub_id" value={t.sub_id ?? ""} />
+                        <input type="hidden" name="after_task_id" value={t.after_task_id ?? ""} />
+                        <input type="hidden" name="notes" value={t.notes ?? ""} />
+                        <input type="hidden" name="waiting_on" value={t.waiting_on ?? ""} />
+                        <input name="start_date" type="date" required aria-label="Start" />
+                        <input name="days" type="number" min="1" defaultValue={t.planned_days ?? ""} placeholder="Days" style={{ width: 70 }} aria-label="Days" />
+                        <button className="btn small primary">Schedule it</button>
+                      </form>
+                    </td>
+                    <td>
+                      <details>
+                        <summary className="small">Edit</summary>
+                        <form action={saveTask} className="stack" style={{ minWidth: 240, marginTop: 6 }}>
+                          {hidden(t.id)}
+                          <input name="name" defaultValue={t.name} aria-label="Task" />
+                          <label>Waiting on<input name="waiting_on" defaultValue={t.waiting_on ?? ""} placeholder="e.g. MEA supervisor approval" /></label>
+                          <label>Days it will take<input name="days" type="number" min="1" defaultValue={t.planned_days ?? ""} /></label>
+                          {subSelect(t.sub_id)}
+                          {afterSelect(t)}
+                          <input name="notes" defaultValue={t.notes ?? ""} placeholder="Notes" />
+                          <button className="btn small primary">Save</button>
+                        </form>
+                        <form action={deleteTask}>{hidden(t.id)}<button className="btn small danger">Delete</button></form>
+                      </details>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="small muted" style={{ margin: 0 }}>These stay off the chart and calendar until they get a start date. Tasks set to start after one of these get their dates automatically when it does.</p>
+        </section>
+      )}
+
       <div className="grid-2">
         <form action={saveTask} className="card stack">
           <h2 style={{ margin: 0 }}>Add a task</h2>
@@ -144,8 +202,9 @@ export default async function SchedulePage({ params, searchParams }: { params: P
             <label>Days<input name="days" type="number" min="1" placeholder="5" style={{ width: 80 }} /></label>
             <label>or End<input name="end_date" type="date" /></label>
           </div>
+          <label>Waiting on, if no dates yet<input name="waiting_on" placeholder="e.g. MEA supervisor approval" /></label>
           <label>Sub{subSelect()}</label>
-          <p className="small muted" style={{ margin: 0 }}>Leave Start blank to begin the day after the task it waits on.</p>
+          <p className="small muted" style={{ margin: 0 }}>No dates yet? Leave Start and End blank. The task goes on the Not scheduled yet list until you give it a start date. Leave Start blank and pick Starts after to begin the day after that task.</p>
           <div><button className="btn primary">Add task</button></div>
         </form>
         {tasks.length > 0 && (

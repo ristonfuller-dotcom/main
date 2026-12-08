@@ -34,7 +34,9 @@ function ticks(start: number, end: number): number[] {
 }
 
 /** A bar chart of tasks over time, with date marks across the top, each task's start and finish on its bar, and a labeled line for today. */
-export function Gantt({ tasks }: { tasks: GanttTask[] }) {
+export function Gantt({ tasks: all }: { tasks: (Omit<GanttTask, "start_date" | "end_date"> & { start_date: string | null; end_date: string | null })[] }) {
+  // Tasks with no dates yet ("Not scheduled yet") stay off the chart.
+  const tasks = all.filter((x): x is typeof x & GanttTask => Boolean(x.start_date && x.end_date));
   if (!tasks.length) return null;
   const start = Math.min(...tasks.map((x) => t(x.start_date)));
   const end = Math.max(...tasks.map((x) => t(x.end_date))) + DAY;

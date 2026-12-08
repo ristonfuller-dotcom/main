@@ -665,6 +665,26 @@ d("database rules", () => {
       const [p2] = await as<{ id: string }>(crew, "insert into projects (name) values ('Other job') returning id");
       await expect(as(crew, "insert into schedule_tasks (project_id, name, start_date, end_date, after_task_id) values ($1, 'X', '2027-03-01', '2027-03-02', $2)", [p2.id, a])).rejects.toThrow(/same job/);
     });
+
+    it("holds a task with no dates yet, and dates the tasks waiting on it once it gets them", async () => {
+      const [mea] = await as<{ id: string }>(crew,
+        "insert into schedule_tasks (project_id, name, waiting_on, planned_days) values ($1, 'MEA electrical install', 'MEA supervisor approval', 3) returning id", [job]);
+      const [energize] = await as<{ id: string }>(crew,
+        "insert into schedule_tasks (project_id, name, after_task_id, planned_days) values ($1, 'Energize panels', $2, 2) returning id", [job, mea.id]);
+      const [trim] = await as<{ id: string }>(crew,
+        "insert into schedule_tasks (project_id, name, after_task_id) values ($1, 'Trim out', $2) returning id", [job, energize.id]);
+      expect(await get(mea.id)).toMatchObject({ start_date: null, end_date: null, status: "not_started" });
+      // One date without the other isn't allowed.
+      await expect(as(crew, "update schedule_tasks set start_date = '2027-04-01' where id = $1", [mea.id])).rejects.toThrow(/check/);
+      // Approval came in: give it dates. The chain waiting on it gets dated.
+      await as(crew, "update schedule_tasks set start_date = '2027-04-05', end_date = '2027-04-07' where id = $1", [mea.id]);
+      expect(await get(energize.id)).toMatchObject({ start_date: "2027-04-08", end_date: "2027-04-09" });
+      expect(await get(trim.id)).toMatchObject({ start_date: "2027-04-10", end_date: "2027-04-10" });
+      // A dated task that waits on an undated one keeps its dates.
+      const [hold] = await as<{ id: string }>(crew, "insert into schedule_tasks (project_id, name) values ($1, 'Inspection') returning id", [job]);
+      const after = await ins("Insulation", "2027-05-01", "2027-05-03", hold.id);
+      expect(await get(after)).toMatchObject({ start_date: "2027-05-01", end_date: "2027-05-03" });
+    });
   });
 
   describe("bid packages", () => {

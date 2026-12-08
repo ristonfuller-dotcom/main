@@ -9,14 +9,14 @@ import { jobProgress } from "@/lib/schedule";
 
 export const metadata = { title: "Schedule" };
 
-type Task = { id: string; project_id: string; name: string; start_date: string; end_date: string; sub_id: string | null; status: string; percent_complete: number };
+type Task = { id: string; project_id: string; name: string; start_date: string | null; end_date: string | null; waiting_on: string | null; sub_id: string | null; status: string; percent_complete: number };
 
 /** Every job's schedule on one page. Tasks are added and changed on each job's Schedule tab. */
 export default async function AllSchedulesPage() {
   const supabase = await createClient();
   const [{ data: projects }, { data: rows }, { data: subs }] = await Promise.all([
     supabase.from("projects").select("id, name, status").order("name"),
-    supabase.from("schedule_tasks").select("id, project_id, name, start_date, end_date, sub_id, status, percent_complete").order("start_date"),
+    supabase.from("schedule_tasks").select("id, project_id, name, start_date, end_date, waiting_on, sub_id, status, percent_complete").order("start_date"),
     supabase.from("subs").select("id, name"),
   ]);
   const tasks = (rows ?? []) as Task[];
@@ -27,8 +27,8 @@ export default async function AllSchedulesPage() {
   const byJob = new Map<string, Task[]>();
   for (const t of tasks) byJob.set(t.project_id, [...(byJob.get(t.project_id) ?? []), t]);
   const jobName = new Map(jobs.map((j) => [j.id, j.name]));
-  const late = tasks.filter((t) => t.status !== "done" && t.end_date < today && jobName.has(t.project_id));
-  const soon = tasks.filter((t) => t.status !== "done" && t.end_date >= today && t.start_date <= in14 && jobName.has(t.project_id));
+  const late = tasks.filter((t): t is Task & { start_date: string; end_date: string } => !!t.end_date && t.status !== "done" && t.end_date < today && jobName.has(t.project_id));
+  const soon = tasks.filter((t): t is Task & { start_date: string; end_date: string } => !!t.start_date && !!t.end_date && t.status !== "done" && t.end_date >= today && t.start_date <= in14 && jobName.has(t.project_id));
   const who = (t: Task) => (t.sub_id ? subName.get(t.sub_id) : "No sub yet");
 
   return (
@@ -86,6 +86,12 @@ export default async function AllSchedulesPage() {
             {list.length ? (
               <div style={{ marginTop: "0.75rem" }}>
                 <Gantt tasks={list.map((t) => ({ ...t, who: t.sub_id ? subName.get(t.sub_id) : null }))} />
+                {list.some((t) => !t.start_date) && (
+                  <p className="small" style={{ marginBottom: 0 }}>
+                    <strong>Not scheduled yet:</strong>{" "}
+                    {list.filter((t) => !t.start_date).map((t) => `${t.name}${t.waiting_on ? ` (waiting on ${t.waiting_on})` : ""}`).join(", ")}
+                  </p>
+                )}
               </div>
             ) : (
               <p className="muted small">No tasks yet.</p>

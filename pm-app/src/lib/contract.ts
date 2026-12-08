@@ -28,7 +28,7 @@ export type ContractView = {
   scope: { description: string | null } | null;
   bid: { notes: string | null; exclusions: string | null } | null;
   checklist: { label: string; is_alternate: boolean; answer: "in" | "out" | "price" | null; amount: number | null }[];
-  schedule: { name: string; start_date: string; end_date: string }[];
+  schedule: { name: string; start_date: string | null; end_date: string | null }[];
 };
 
 /** Everything that goes on a subcontract. Works for staff and for the sub (row-level security decides). */
