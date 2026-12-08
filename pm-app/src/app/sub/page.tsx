@@ -38,7 +38,7 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
   const blocked = missing.length > 0 && rule?.require_paperwork !== false;
   const in30 = todayLocal(30);
   const expiringSoon = [mine?.insurance_expires, mine?.workers_comp_exempt ? null : mine?.workers_comp_expires].some((d) => d && (d as string) <= in30);
-  const myTasks = (taskRows ?? []) as { id: string; project_id: string; name: string; start_date: string; end_date: string; status: string }[];
+  const myTasks = (taskRows ?? []) as { id: string; project_id: string; name: string; start_date: string | null; end_date: string | null; status: string }[];
   const myTodos = ((todoRows ?? []) as { id: string; project_id: string; kind: string; title: string; location: string | null; due_date: string | null; done_at: string | null }[])
     .filter((t) => !t.done_at);
   const jobName = new Map(((jobs as { id: string; name: string }[] | null) ?? []).map((j) => [j.id, j.name]));
@@ -162,9 +162,9 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
                 {myTasks.map((t) => (
                   <tr key={t.id}>
                     <td>{jobName.get(t.project_id)}</td>
-                    <td>{t.name}{t.start_date <= today && t.end_date >= today ? <span className="badge active" style={{ marginLeft: 6 }}>Now</span> : null}</td>
-                    <td className="nowrap">{date(t.start_date)}</td>
-                    <td className="nowrap">{date(t.end_date)}</td>
+                    <td>{t.name}{t.start_date && t.end_date && t.start_date <= today && t.end_date >= today ? <span className="badge active" style={{ marginLeft: 6 }}>Now</span> : null}</td>
+                    <td className="nowrap">{t.start_date ? date(t.start_date) : <span className="muted">Dates to be set</span>}</td>
+                    <td className="nowrap">{t.end_date ? date(t.end_date) : ""}</td>
                   </tr>
                 ))}
               </tbody>

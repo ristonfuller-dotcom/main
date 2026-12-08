@@ -82,7 +82,7 @@ export function ContractDoc({ c }: { c: ContractView }) {
           <h3 style={{ marginBottom: 4 }}>Your tasks on the job schedule</h3>
           <ul className="small" style={{ margin: 0, paddingLeft: 18 }}>
             {c.schedule.map((t, n) => (
-              <li key={n}>{t.name}: {date(t.start_date)} to {date(t.end_date)}</li>
+              <li key={n}>{t.name}: {t.start_date ? `${date(t.start_date)} to ${date(t.end_date)}` : "dates to be set"}</li>
             ))}
           </ul>
           <div className="small muted">Dates may move with the job. You&apos;ll see the current dates in your portal.</div>

@@ -17,8 +17,8 @@ type Row = {
   project_address: string | null;
   task_id: string;
   name: string;
-  start_date: string;
-  end_date: string;
+  start_date: string | null;
+  end_date: string | null;
   status: string;
   percent_complete: number;
   trade: string | null;
@@ -39,7 +39,8 @@ export default async function SubSchedulePage() {
     jobs.set(r.project_id, j);
   }
   const mine = rows.filter((r) => r.mine && r.status !== "done");
-  const next = mine.filter((r) => r.end_date >= today).sort((a, b) => a.start_date.localeCompare(b.start_date));
+  const next = mine.filter((r) => r.start_date && r.end_date && r.end_date >= today).sort((a, b) => (a.start_date ?? "").localeCompare(b.start_date ?? ""));
+  const mineUndated = mine.filter((r) => !r.start_date);
 
   return (
     <>
@@ -62,10 +63,21 @@ export default async function SubSchedulePage() {
                   {next.slice(0, 8).map((t) => (
                     <li key={t.task_id}>
                       <strong>{t.name}</strong>, {jobs.get(t.project_id)?.name}: {date(t.start_date)} to {date(t.end_date)}
-                      {t.start_date <= today ? <span className="badge active" style={{ marginLeft: 6 }}>Now</span> : null}
+                      {t.start_date && t.start_date <= today ? <span className="badge active" style={{ marginLeft: 6 }}>Now</span> : null}
                     </li>
                   ))}
                 </ul>
+              </section>
+            )}
+            {mineUndated.length > 0 && (
+              <section className="card">
+                <h2 style={{ marginTop: 0 }}>Coming up, dates to be set</h2>
+                <ul style={{ margin: 0, paddingLeft: 18 }}>
+                  {mineUndated.map((t) => (
+                    <li key={t.task_id}><strong>{t.name}</strong>, {jobs.get(t.project_id)?.name}</li>
+                  ))}
+                </ul>
+                <p className="small muted" style={{ marginBottom: 0 }}>The office will set these dates soon. They show up here as soon as they do.</p>
               </section>
             )}
             {[...jobs.entries()].map(([id, j]) => {
@@ -104,8 +116,8 @@ export default async function SubSchedulePage() {
                             {j.tasks.map((t) => (
                               <tr key={t.task_id} style={t.mine ? { fontWeight: 700 } : undefined}>
                                 <td>{t.mine ? "You: " : ""}{t.name}{!t.mine && t.trade ? <span className="muted"> · {t.trade}</span> : null}</td>
-                                <td className="nowrap">{date(t.start_date)}</td>
-                                <td className="nowrap">{date(t.end_date)}</td>
+                                <td className="nowrap">{t.start_date ? date(t.start_date) : <span className="muted">To be set</span>}</td>
+                                <td className="nowrap">{t.end_date ? date(t.end_date) : ""}</td>
                                 <td>{t.status === "done" ? 100 : t.percent_complete}%</td>
                               </tr>
                             ))}

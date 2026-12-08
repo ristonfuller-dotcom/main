@@ -171,6 +171,7 @@ tr.dim td { color: var(--muted); }
 .badge.lost, .badge.declined { background: #fdecea; color: var(--bad); }
 .badge.open { background: #fff3dc; color: var(--warn); }
 .badge.chosen { background: #e6efff; color: #1d4fb8; }
+.badge.waiting { background: #fff3dc; color: var(--warn); text-transform: none; letter-spacing: 0; white-space: normal; }
 .badge.approved { background: #e3f4ea; color: var(--good); }
 
 /* Stats */

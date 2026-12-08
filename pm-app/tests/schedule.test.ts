@@ -11,3 +11,17 @@ describe("job progress", () => {
     expect(jobProgress([])).toBeNull();
   });
 });
+
+describe("tasks with no dates yet", () => {
+  it("count for their planned days in job progress", async () => {
+    const { jobProgress } = await import("@/lib/schedule");
+    expect(jobProgress([
+      { start_date: "2027-01-01", end_date: "2027-01-02", percent_complete: 100, status: "done" },
+      { start_date: null, end_date: null, planned_days: 2, percent_complete: 0 },
+    ])).toBe(50);
+  });
+  it("stay off the calendar", async () => {
+    const { taskMarks } = await import("@/lib/calendar-marks");
+    expect(taskMarks([{ name: "MEA install", start_date: null, end_date: null }])).toEqual([]);
+  });
+});
