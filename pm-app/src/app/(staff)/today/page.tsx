@@ -175,6 +175,35 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
       </div>
       {error && <p className="error">{error}</p>}
 
+      {activeJobs.length > 0 && (
+        <section className="card money-bars">
+          <div className="money-legend small muted">
+            <span><i className="sw billed" />Billed</span><span><i className="sw left" />Left to complete</span><span><i className="sw over" />Over budget</span>
+          </div>
+          {activeJobs.map((j) => {
+            const m = moneyOf(j.id);
+            const over = m.left < 0;
+            const w = m.pct === null ? 0 : Math.min(m.pct, 100);
+            const inside = w >= 35;
+            return (
+              <div key={j.id} className="money-row">
+                <Link href={`/projects/${j.id}/budget`} className="money-job">{j.name}</Link>
+                {m.total ? (
+                  <div className={`money-bar${over ? " over" : ""}`} title={`${money(m.billed)} billed of ${money(m.total)}`}>
+                    <div className="billed" style={{ width: `${over ? 100 : w}%` }}>{over ? `${usd(m.billed)} billed · ${usd(-m.left)} over` : w >= 70 ? `${usd(m.billed)} billed · ${usd(m.left)} left` : inside && `${usd(m.billed)} billed`}</div>
+                    {!over && <div className="left">{w >= 70 ? "" : inside ? `${usd(m.left)} left` : `${usd(m.billed)} billed · ${usd(m.left)} left`}</div>}
+                  </div>
+                ) : <div className="small muted">No budget yet · {usd(m.billed)} billed</div>}
+                <strong className={`money-pct${over ? " late" : m.pct === null ? " muted" : ""}`}>{m.pct !== null ? `${m.pct}%` : "—"}</strong>
+              </div>
+            );
+          })}
+          <div className="money-total">
+            <span>All jobs: {usd(all.billed)} billed of {usd(all.total)}</span>
+            <span className={all.total - all.billed < 0 ? "late" : ""}>{all.total - all.billed < 0 ? `${usd(all.billed - all.total)} over` : `${usd(all.total - all.billed)} left`}{allPct !== null ? ` · ${allPct}%` : ""}</span>
+          </div>
+        </section>
+      )}
       <form action={quickAdd} className="card stack quick-add">
         <textarea name="items" rows={2} placeholder={"Add to your list, one per line\nCall the inspector about framing"} aria-label="New items" />
         <div className="row">
@@ -196,7 +225,10 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
         <section className="card">
           <div className="page-head" style={{ margin: 0 }}>
             <h2 style={{ margin: 0 }}>My list <span className="small muted">{list.length}</span></h2>
-            {carried.length > 1 && <form action={carryAll}><button className="btn small">Move {carried.length} old items to today</button></form>}
+            <div className="row">
+              {carried.length > 1 && <form action={carryAll}><button className="btn small">Move {carried.length} old items to today</button></form>}
+              <Link href="/today/done" className="btn small">Done items</Link>
+            </div>
           </div>
           {list.length === 0 ? <p className="muted">Nothing on your list. Add something above.</p> : <ul className="today-list">{list.map(row)}</ul>}
           {upcoming.length > 0 && (
@@ -250,35 +282,6 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
       </div>
 
       <h2>Every job</h2>
-      {activeJobs.length > 0 && (
-        <section className="card money-bars">
-          <div className="money-legend small muted">
-            <span><i className="sw billed" />Billed</span><span><i className="sw left" />Left to complete</span><span><i className="sw over" />Over budget</span>
-          </div>
-          {activeJobs.map((j) => {
-            const m = moneyOf(j.id);
-            const over = m.left < 0;
-            const w = m.pct === null ? 0 : Math.min(m.pct, 100);
-            const inside = w >= 35;
-            return (
-              <div key={j.id} className="money-row">
-                <Link href={`/projects/${j.id}/budget`} className="money-job">{j.name}</Link>
-                {m.total ? (
-                  <div className={`money-bar${over ? " over" : ""}`} title={`${money(m.billed)} billed of ${money(m.total)}`}>
-                    <div className="billed" style={{ width: `${over ? 100 : w}%` }}>{over ? `${usd(m.billed)} billed · ${usd(-m.left)} over` : w >= 70 ? `${usd(m.billed)} billed · ${usd(m.left)} left` : inside && `${usd(m.billed)} billed`}</div>
-                    {!over && <div className="left">{w >= 70 ? "" : inside ? `${usd(m.left)} left` : `${usd(m.billed)} billed · ${usd(m.left)} left`}</div>}
-                  </div>
-                ) : <div className="small muted">No budget yet · {usd(m.billed)} billed</div>}
-                <strong className={`money-pct${over ? " late" : m.pct === null ? " muted" : ""}`}>{m.pct !== null ? `${m.pct}%` : "—"}</strong>
-              </div>
-            );
-          })}
-          <div className="money-total">
-            <span>All jobs: {usd(all.billed)} billed of {usd(all.total)}</span>
-            <span className={all.total - all.billed < 0 ? "late" : ""}>{all.total - all.billed < 0 ? `${usd(all.billed - all.total)} over` : `${usd(all.total - all.billed)} left`}{allPct !== null ? ` · ${allPct}%` : ""}</span>
-          </div>
-        </section>
-      )}
       <section className="card table-wrap">
         {activeJobs.length === 0 ? <p className="muted">No active jobs yet. Start one on <Link href="/projects/new">Jobs → New job</Link>.</p> : (
           <table>
