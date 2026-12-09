@@ -97,7 +97,7 @@ export async function delayTask(fd: FormData) {
   d.setUTCDate(d.getUTCDate() + days);
   const end = d.toISOString().slice(0, 10);
   if (end < (t!.start_date as string)) go(projectId, "schedule", "That would end the task before it starts.");
-  const { error } = await supabase.from("schedule_tasks").update({ end_date: end }).eq("id", text(fd, "id")!);
+  const { error } = await supabase.from("schedule_tasks").update({ end_date: end, change_reason: `Running ${days > 0 ? "late" : "early"}, ${Math.abs(days)} day${Math.abs(days) === 1 ? "" : "s"}` }).eq("id", text(fd, "id")!);
   go(projectId, "schedule", error?.message);
 }
 
@@ -129,7 +129,7 @@ export async function shiftTasks(fd: FormData) {
   for (const t of tasks ?? []) {
     const { error } = await supabase
       .from("schedule_tasks")
-      .update({ start_date: add(t.start_date as string), end_date: add(t.end_date as string) })
+      .update({ start_date: add(t.start_date as string), end_date: add(t.end_date as string), change_reason: `Whole job pushed ${days} day${Math.abs(days) === 1 ? "" : "s"}` })
       .eq("id", t.id as string);
     if (error) go(projectId, "schedule", error.message);
   }

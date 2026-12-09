@@ -30,6 +30,7 @@ export default async function StaffLayout({ children }: { children: React.ReactN
     ...(clients ? [{ href: "/clients", label: "Clients" }, { href: "/catalog", label: "Price list" }] : []),
     { href: "/bid-helper", label: "Bid helper ($/sf)" },
     { href: "/vendors", label: "Vendor ledgers" },
+    { href: "/schedule/history", label: "Schedule history" },
     { href: "/subs/paperwork", label: "Sub paperwork report" },
     { href: "/import", label: "Import from Yardi" },
     { href: "/settings", label: "Settings" },
