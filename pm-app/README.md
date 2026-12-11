@@ -80,6 +80,27 @@ Railway volume so it survives restarts and redeploys.
    Settings > Backup > Restore on the online copy. Restoring sets the old data
    aside (`/data/app-before-restore-…`), it never deletes it.
 
+## Connect Claude (read-only)
+
+Job Manager can be added to Claude as a custom connector, so Claude can read the
+Today list, what needs attention, jobs, schedules, schedule changes and daily
+logs. It can't change, delete, pay or send anything.
+
+1. In Claude, open Settings > Connectors > Add custom connector.
+2. Name it Job Manager and use your app's address with `/mcp` on the end, for
+   example `https://jobs.example.com/mcp`.
+3. Claude opens Job Manager. Sign in as the owner or crew and press Allow.
+
+Each connection shows in Settings > Connected apps, where the owner can
+disconnect any of them (crew can disconnect their own). Every read is written to
+the `mcp_audit` table. Access tokens last 1 hour and refresh on their own; a
+connection unused for 60 days has to sign in again. Only the online, built-in
+database setup (`PM_LOCAL=1`) serves the connector.
+
+Claude's callback (`https://claude.ai/api/mcp/auth_callback`) and loopback
+addresses (for Claude Code) are allowed by default. To allow another app's
+callback, list it in `MCP_EXTRA_REDIRECT_URIS` (comma-separated).
+
 ## Set up for real use (Supabase)
 
 1. Create a free Supabase project. In the SQL editor run `supabase/migrations/*.sql`, then `supabase/seed.sql`

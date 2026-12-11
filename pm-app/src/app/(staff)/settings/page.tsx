@@ -1,4 +1,5 @@
 import { QuickBooksSection } from "./QuickBooksSection";
+import { ConnectedApps } from "./ConnectedApps";
 import { createClient } from "@/lib/supabase/server";
 import { getProfile } from "@/lib/auth";
 import { ROLE_LABEL } from "@/lib/format";
@@ -298,6 +299,7 @@ export default async function SettingsPage({
         {isOwner ? <InviteForm /> : null}
       </section>
       <QuickBooksSection isOwner={isOwner} params={sp} />
+      <ConnectedApps me={me} />
       {isOwner && process.env.PM_LOCAL === "1" ? (
         <section className="card stack" id="backup">
           <h2 style={{ margin: 0 }}>Backup</h2>

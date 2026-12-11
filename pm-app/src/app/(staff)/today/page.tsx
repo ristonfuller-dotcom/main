@@ -6,6 +6,7 @@ import { clientFeaturesOn } from "@/lib/settings";
 import { date, localDate, money, PROJECT_STATUS_LABEL, todayLocal, type ProjectStatus } from "@/lib/format";
 import { JobPicker } from "@/components/JobPicker";
 import { guessJob } from "@/lib/guess-job";
+import { dueBy, myList, needsAttention } from "@/lib/today";
 import { carryAll, deleteItem, moveItem, quickAdd, setDone, setJob } from "./actions";
 
 export const metadata = { title: "Today" };
@@ -49,12 +50,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   const jobName = new Map(jobs.map((j) => [j.id, j.name]));
   const subName = new Map(((subs.data ?? []) as R[]).map((s) => [s.id as string, s.name as string]));
   const open = (openTodos.data ?? []) as Todo[];
-  const mine = open.filter((t) => !t.assigned_sub_id);
-  const dueBy = (t: Todo) => t.planned_for ?? t.due_date;
-  const list = mine.filter((t) => dueBy(t) && dueBy(t)! <= today).sort((a, b) => dueBy(a)!.localeCompare(dueBy(b)!));
-  const carried = list.filter((t) => dueBy(t)! < today);
-  const upcoming = mine.filter((t) => dueBy(t) && dueBy(t)! > today).sort((a, b) => dueBy(a)!.localeCompare(dueBy(b)!));
-  const someday = mine.filter((t) => !dueBy(t));
+  const { list, carried, upcoming, someday } = myList(open, today);
   const doneToday = ((doneTodos.data ?? []) as Todo[]).filter((t) => t.done_at && localDate(t.done_at) === today);
   const subsLate = open.filter((t) => t.assigned_sub_id && t.due_date && t.due_date < today);
 
@@ -64,48 +60,14 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   const starting = allTasks.filter((t) => t.start_date > today && t.start_date <= in3);
   const late = allTasks.filter((t) => t.end_date < today);
 
-  // Things waiting on you, built from the jobs themselves.
-  const needs: { text: string; href: string; tone?: "bad" }[] = [];
-  const invs = (subInv.data ?? []) as R[];
-  const toApprove = invs.filter((i) => i.status === "submitted");
-  const toPay = invs.filter((i) => i.status === "approved");
-  if (toApprove.length) needs.push({ text: `${toApprove.length} sub invoice${toApprove.length > 1 ? "s" : ""} to approve (${money(toApprove.reduce((s, i) => s + Number(i.amount), 0))})`, href: "/bills#approve" });
-  if (toPay.length) needs.push({ text: `${toPay.length} approved invoice${toPay.length > 1 ? "s" : ""} to pay (${money(toPay.reduce((s, i) => s + Number(i.amount), 0))})`, href: "/bills#pay" });
-  const clientsOn = await clientFeaturesOn();
-  for (const s of clientsOn ? ((sels.data ?? []) as R[]) : []) {
-    if (s.status === "chosen") needs.push({ text: `Approve the client's pick: ${s.item} (${jobName.get(s.project_id as string)})`, href: `/projects/${s.project_id}/selections` });
-    else if (s.due_date && (s.due_date as string) <= in3) needs.push({ text: `Client still needs to pick ${s.item}, due ${date(s.due_date as string)} (${jobName.get(s.project_id as string)})`, href: `/projects/${s.project_id}/selections`, tone: (s.due_date as string) < today ? "bad" : undefined });
-  }
-  const bidCount = new Map<string, number>();
-  for (const b of (bids.data ?? []) as R[]) bidCount.set(b.scope_id as string, (bidCount.get(b.scope_id as string) ?? 0) + 1);
-  for (const s of (scopes.data ?? []) as R[]) {
-    const n = bidCount.get(s.id as string) ?? 0;
-    if (n && (!s.bid_due || (s.bid_due as string) <= today)) needs.push({ text: `${n} bid${n > 1 ? "s" : ""} in for ${s.title}. Pick one (${jobName.get(s.project_id as string)})`, href: `/projects/${s.project_id}/scopes/${s.id}` });
-  }
-  for (const c of (contracts.data ?? []) as R[]) {
-    if (!c.sent_at) needs.push({ text: `Contract for ${subName.get(c.sub_id as string) ?? "a sub"} (${c.title}) not sent yet. Fill in scope and dates, then send (${jobName.get(c.project_id as string)})`, href: `/projects/${c.project_id}/contracts/${c.id}` });
-  }
-  const weekAgo = Date.now() - 7 * 86400000;
-  for (const c of clientsOn ? ((cos.data ?? []) as R[]) : []) {
-    if (c.sent_at && Date.parse(c.sent_at as string) < weekAgo) needs.push({ text: `Follow up: change order #${c.number} ${c.title} sent ${date(c.sent_at as string)}, not approved yet (${jobName.get(c.project_id as string)})`, href: `/projects/${c.project_id}/change-orders/${c.id}` });
-  }
-  for (const i of clientsOn ? ((cinv.data ?? []) as R[]) : []) {
-    if (i.due_date && (i.due_date as string) < today) needs.push({ text: `Invoice #${i.number} was due ${date(i.due_date as string)} (${jobName.get(i.project_id as string)})`, href: `/projects/${i.project_id}/invoices/${i.id}`, tone: "bad" });
-  }
-  for (const d of (draws.data ?? []) as R[]) {
-    if (d.submitted_at && Date.parse(d.submitted_at as string) < Date.now() - 10 * 86400000) needs.push({ text: `Draw ${d.number} sent ${date(d.submitted_at as string)}, not funded yet (${jobName.get(d.project_id as string)})`, href: `/projects/${d.project_id}/draws/${d.id}` });
-  }
-  const workingSubs = new Set(((contracts.data ?? []) as R[]).map((c) => c.sub_id as string));
-  for (const s of (subs.data ?? []) as R[]) {
-    if (!workingSubs.has(s.id as string)) continue;
-    const exp = s.insurance_expires as string | null;
-    if (exp && exp <= in30) needs.push({ text: `${s.name}: insurance ${exp < today ? "expired" : "expires"} ${date(exp)}`, href: `/subs/${s.id}`, tone: exp < today ? "bad" : undefined });
-    else if (!exp) needs.push({ text: `${s.name}: no insurance certificate on file`, href: `/subs/${s.id}` });
-    const wc = s.workers_comp_expires as string | null;
-    if (!s.workers_comp_exempt && wc && wc <= in30) needs.push({ text: `${s.name}: workers comp ${wc < today ? "expired" : "expires"} ${date(wc)}`, href: `/subs/${s.id}`, tone: wc < today ? "bad" : undefined });
-    if (!s.w9_received) needs.push({ text: `${s.name}: no W-9 on file`, href: `/subs/${s.id}` });
-  }
-  if (subsLate.length) needs.push({ text: `${subsLate.length} punch item${subsLate.length > 1 ? "s" : ""} past due with subs`, href: `/projects/${subsLate[0].project_id}/todos` });
+  // Things waiting on you, built from the jobs themselves (src/lib/today.ts).
+  const needs = needsAttention({
+    today, in3, in30, jobName, subName, subsLate,
+    clientsOn: await clientFeaturesOn(),
+    subInvoices: subInv.data as R[] | null, selections: sels.data as R[] | null, scopes: scopes.data as R[] | null,
+    bids: bids.data as R[] | null, contracts: contracts.data as R[] | null, changeOrders: cos.data as R[] | null,
+    clientInvoices: cinv.data as R[] | null, draws: draws.data as R[] | null, subs: subs.data as R[] | null,
+  });
 
   // Every job at a glance.
   const totalRows = (totals.data ?? []) as R[];

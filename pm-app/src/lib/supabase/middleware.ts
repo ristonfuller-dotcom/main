@@ -1,7 +1,8 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
-const PUBLIC_PATHS = ["/login", "/auth"];
+// /mcp, /oauth and /.well-known check their own sign-in (tokens, or the Allow screen).
+const PUBLIC_PATHS = ["/login", "/auth", "/mcp", "/oauth", "/.well-known"];
 
 /** Refreshes the login session on every request and sends signed-out people to /login. */
 export async function updateSession(request: NextRequest) {
