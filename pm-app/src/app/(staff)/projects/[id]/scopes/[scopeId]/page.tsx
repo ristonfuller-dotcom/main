@@ -12,7 +12,7 @@ import type { ChecklistAnswer, ChecklistItem } from "@/lib/trades";
 
 export const metadata = { title: "Bid package" };
 
-type Bid = { id: string; sub_id: string; amount: number; notes: string | null; exclusions: string | null; status: string; submitted_at: string };
+type Bid = { id: string; sub_id: string; amount: number; notes: string | null; exclusions: string | null; work_days: number | null; status: string; submitted_at: string };
 type Doc = { id: string; file_name: string; sub_bid_id: string | null };
 
 export default async function ScopePage({
@@ -34,7 +34,7 @@ export default async function ScopePage({
     supabase.from("budget_lines").select("id, name, category, budgeted_cost").eq("project_id", id).order("sort"),
     supabase.from("subs").select("id, name, trade, email").order("name"),
     supabase.from("scope_invites").select("sub_id, sent_at, viewed_at, response, responded_at, response_note").eq("scope_id", scopeId),
-    supabase.from("sub_bids").select("id, sub_id, amount, notes, exclusions, status, submitted_at").eq("scope_id", scopeId).order("amount"),
+    supabase.from("sub_bids").select("id, sub_id, amount, notes, exclusions, work_days, status, submitted_at").eq("scope_id", scopeId).order("amount"),
     supabase.from("documents").select("id, file_name, sub_bid_id").eq("scope_id", scopeId).eq("doc_kind", "bid_doc").order("created_at"),
     supabase.from("documents").select("id, file_name, sub_bid_id").eq("project_id", id).eq("doc_kind", "bid_doc").is("scope_id", null).order("created_at"),
   ]);
@@ -237,6 +237,7 @@ export default async function ScopePage({
                 <tr>
                   <th>Sub</th>
                   <th className="right">Price</th>
+                  <th className="right">How long</th>
                   <th className="right">vs. low</th>
                   {sf ? <th className="right">$/sf</th> : null}
                   {budget != null && <th className="right">vs. budget</th>}
@@ -254,6 +255,7 @@ export default async function ScopePage({
                     <tr key={b.id} className={b.status === "awarded" ? "awarded-row" : ""}>
                       <td><Link href={`/subs/${b.sub_id}`}>{subName.get(b.sub_id)}</Link><div className="small muted">{date(b.submitted_at)}</div></td>
                       <td className="right"><strong>{money(b.amount)}</strong></td>
+                      <td className="right small">{b.work_days ? `${b.work_days} day${b.work_days === 1 ? "" : "s"}` : <span className="muted">-</span>}</td>
                       <td className="right small">{diff === 0 ? <span className="badge signed">Low</span> : `+${money(diff)}`}</td>
                       {sf ? <td className="right small">{money(Number(b.amount) / sf)}</td> : null}
                       {budget != null && (
@@ -287,7 +289,7 @@ export default async function ScopePage({
           )}
           {open && (
             <p className="small muted" style={{ marginBottom: 0 }}>
-              Awarding makes the bid this sub&apos;s contract and sets the job&apos;s {trade ?? "trade"} budget to it (if that line has no budget yet).
+              Awarding makes the bid this sub&apos;s contract and sets the job&apos;s {trade ?? "trade"} budget to it (if that line has no budget yet). If the sub said how long their work takes, their schedule task is set to that many days (added from today if the job has no task for this trade).
             </p>
           )}
           {open && (subs ?? []).length > 0 && (
@@ -304,6 +306,7 @@ export default async function ScopePage({
                 <input name="amount" inputMode="decimal" placeholder="Price" required style={{ width: 120 }} />
                 <input name="notes" placeholder="What's included" />
                 <input name="exclusions" placeholder="Exclusions" />
+                <input name="work_days" inputMode="numeric" placeholder="Days of work" style={{ width: 110 }} aria-label="How long, in days" />
                 <input name="file" type="file" accept="application/pdf,image/jpeg,image/png" aria-label="Their bid PDF" />
                 <button className="btn">Add bid</button>
               </form>
