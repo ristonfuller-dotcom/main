@@ -7,9 +7,9 @@ export const metadata = { title: "Sign in" };
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ sent?: string; error?: string; next?: string; restored?: string; forgot?: string; email?: string; pwset?: string }>;
+  searchParams: Promise<{ sent?: string; error?: string; next?: string; restored?: string; forgot?: string; email?: string; pwset?: string; signedout?: string }>;
 }) {
-  const { sent, error, next, restored, forgot, email, pwset } = await searchParams;
+  const { sent, error, next, restored, forgot, email, pwset, signedout } = await searchParams;
   const local = isLocalMode() && process.env.PM_ONLINE !== "1";
   const online = isLocalMode() && process.env.PM_ONLINE === "1";
   if (online) {
@@ -19,6 +19,7 @@ export default async function LoginPage({
           <h1>{forgot ? "Set or reset your password" : "Sign in"}</h1>
           {restored ? <p className="success">Backup restored. Sign in again.</p> : null}
           {pwset ? <p className="success">Password saved. Use it next time you sign in.</p> : null}
+          {signedout ? <p className="success">You&apos;re signed out on every device. Sign in again here.</p> : null}
           {sent ? (
             <>
               <p className="notice">
