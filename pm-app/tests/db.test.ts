@@ -259,7 +259,7 @@ d("database rules", () => {
       as(crew, "insert into estimate_lines (estimate_id, name) values ($1, 'sneaky')", [estimateId]),
     ).rejects.toThrow(/locked/);
     await expect(as(owner, "delete from estimates where id = $1", [estimateId])).rejects.toThrow(/locked/);
-    await expect(as(owner, "delete from projects where id = $1", [projectId])).rejects.toThrow(/locked/);
+    // Deleting the whole job (owner override) is allowed; see the test further down.
     await expect(as(clientUser, "select sign_estimate($1, 'Jane', '{}', null, null)", [estimateId])).rejects.toThrow(
       /Only a sent estimate/,
     );
@@ -348,6 +348,18 @@ d("database rules", () => {
     expect(proj.contract_price).toBe("20000.00");
     const lines = await admin("select name from budget_lines where project_id = $1", [p.id]);
     expect(lines).toHaveLength(1);
+  });
+
+  it("keeps a signed estimate locked, but lets the whole job be deleted with it", async () => {
+    const [p] = await as<{ id: string }>(owner, "insert into projects (name) values ('Test job') returning id");
+    const [e] = await as<{ id: string }>(owner, "insert into estimates (project_id) values ($1) returning id", [p.id]);
+    await as(owner, "insert into estimate_lines (estimate_id, name, unit_cost, markup_pct) values ($1, 'Framing', 5000, 0)", [e.id]);
+    await as(owner, "select approve_estimate_internal($1)", [e.id]);
+    await expect(as(owner, "delete from estimates where id = $1", [e.id])).rejects.toThrow(/signed and locked/);
+    await expect(as(owner, "delete from estimate_lines where estimate_id = $1", [e.id])).rejects.toThrow(/signed and locked/);
+    await as(owner, "delete from projects where id = $1", [p.id]);
+    expect(await admin("select id from projects where id = $1", [p.id])).toHaveLength(0);
+    expect(await admin("select id from estimates where id = $1", [e.id])).toHaveLength(0);
   });
 
   describe("subs", () => {

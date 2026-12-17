@@ -86,7 +86,9 @@ export async function deleteProject(fd: FormData) {
   }
   const supabase = await createClient();
   const { data: job } = await supabase.from("projects").select("signed_estimate_id").eq("id", id).maybeSingle();
-  if (job?.signed_estimate_id) redirect(`/projects/${id}?error=${encodeURIComponent("Jobs with a signed estimate can't be deleted.")}`);
+  if (job?.signed_estimate_id && !bool(fd, "confirm_signed")) {
+    redirect(`/projects/${id}?error=${encodeURIComponent("This job has a signed estimate. Tick the second box too to delete it anyway.")}`);
+  }
   const { error } = await supabase.from("projects").delete().eq("id", id);
   if (error) redirect(`/projects/${id}?error=${encodeURIComponent(error.message)}`);
   revalidatePath("/projects");
