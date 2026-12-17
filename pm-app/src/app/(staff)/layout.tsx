@@ -1,7 +1,7 @@
 import { runDailyChecksSoon } from "@/lib/sub-emails";
 import { SideNav } from "@/components/SideNav";
 import { requireStaff } from "@/lib/auth";
-import { ROLE_LABEL } from "@/lib/format";
+import { ROLE_LABEL, todayLocal } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
 import { clientFeaturesOn } from "@/lib/settings";
 
@@ -9,10 +9,12 @@ export default async function StaffLayout({ children }: { children: React.ReactN
   const profile = await requireStaff();
   runDailyChecksSoon(); // bid-due and paperwork reminders, at most once an hour
   const supabase = await createClient();
-  const [clients, { count }, { data: company }] = await Promise.all([
+  const [clients, { count }, { data: company }, { count: lateCount }] = await Promise.all([
     clientFeaturesOn(),
     supabase.from("sub_invoices").select("id", { count: "exact", head: true }).eq("status", "submitted"),
     supabase.from("company_settings").select("name").maybeSingle(),
+    // "Waiting on" items that are late or due today.
+    supabase.from("waiting_items").select("id", { count: "exact", head: true }).is("done_at", null).lte("due_date", todayLocal()),
   ]);
   const cname = (company?.name as string | undefined)?.trim();
   const brand = cname && cname !== "Your Company" ? cname : "Job Manager";
@@ -20,6 +22,7 @@ export default async function StaffLayout({ children }: { children: React.ReactN
   const who = `${profile.full_name || profile.email} · ${ROLE_LABEL[profile.role]}`;
   const main = [
     { href: "/today", label: "Today" },
+    { href: "/waiting", label: "Waiting on", count: lateCount ?? 0 },
     { href: "/projects", label: "Jobs" },
     { href: "/bills", label: "Bills", count: waiting },
     { href: "/schedule", label: "Schedule" },

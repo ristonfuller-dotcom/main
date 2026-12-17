@@ -108,3 +108,59 @@ export async function emailSub(msg: SubEmail, origin?: string): Promise<Result> 
     return { status: "failed", detail: (e as Error).message };
   }
 }
+
+export type StaffEmail = {
+  kind: string;
+  to: string;
+  projectId?: string | null;
+  subject: string;
+  body: string;
+  /** The same key is never emailed twice. */
+  dedupeKey?: string;
+};
+
+/**
+ * Email someone on the team (Owner or Crew), e.g. a "Waiting on" reminder.
+ * Logged in Settings > Emails like sub emails. Never throws.
+ */
+export async function emailStaff(msg: StaffEmail): Promise<Result> {
+  if (!localMode()) return { status: "skipped", detail: "Email log needs the built-in database." };
+  try {
+    const { asAdmin } = await import("./local/db");
+    return await asAdmin(async (db) => {
+      if (msg.dedupeKey) {
+        const seen = await db.query("select 1 from public.email_log where dedupe_key = $1", [msg.dedupeKey]);
+        if (seen.rows.length) return { status: "skipped" as const, detail: "Already sent" };
+      }
+      const to = msg.to.trim().toLowerCase();
+      const log = async (status: "sent" | "not_sent" | "failed", detail: string | null) => {
+        await db.query(
+          `insert into public.email_log (kind, to_email, subject, body, status, detail, dedupe_key, project_id)
+           values ($1, $2, $3, $4, $5, $6, $7, $8) on conflict (dedupe_key) do nothing`,
+          [msg.kind, to || "(no email)", msg.subject, msg.body, status, detail, msg.dedupeKey ?? null, msg.projectId ?? null],
+        );
+      };
+      if (!to) {
+        await log("not_sent", "No email for this person.");
+        return { status: "not_sent" as const, detail: "No email" };
+      }
+      const ready = emailReady();
+      if (!ready.ready) {
+        await log("not_sent", ready.why ?? "Not set up");
+        return { status: "not_sent" as const, detail: ready.why };
+      }
+      try {
+        const { sendEmail } = await import("./local/online");
+        await sendEmail(to, msg.subject, msg.body);
+        await log("sent", null);
+        return { status: "sent" as const };
+      } catch (e) {
+        await log("failed", (e as Error).message);
+        return { status: "failed" as const, detail: (e as Error).message };
+      }
+    });
+  } catch (e) {
+    console.error("[mail] could not log or send:", e);
+    return { status: "failed", detail: (e as Error).message };
+  }
+}
