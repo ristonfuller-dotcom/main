@@ -55,6 +55,7 @@ export async function addCost(fd: FormData) {
     const { data } = await supabase.from("budget_lines").select("name, category").eq("id", lineId).maybeSingle();
     category = (data?.category ?? data?.name) as string | null;
   }
+  if (!category) category = text(fd, "category");
   const { error } = await supabase.from("cost_entries").insert({
     project_id: projectId,
     budget_line_id: lineId,

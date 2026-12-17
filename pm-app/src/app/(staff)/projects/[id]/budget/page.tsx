@@ -5,6 +5,7 @@ import { costsByRow, loadBudget, rowKey } from "@/lib/budget";
 import { ExpandRow } from "@/components/ExpandRow";
 import { date, money } from "@/lib/format";
 import { round2 } from "@/lib/estimate-math";
+import { COST_GROUPS, GROUP_HELP, SUGGESTED_CATEGORIES, costGroup } from "@/lib/cost-groups";
 import { addCost, deleteBudgetLine, deleteCost, saveBudgetLine, setVendorCategory } from "../../budget-actions";
 import { ProjectTabs } from "../ProjectTabs";
 
@@ -75,6 +76,13 @@ export default async function BudgetPage({
     unsorted.set(c.vendor, v);
   }
   const sf = Number(project.square_feet) || 0;
+  const groupTotals = new Map<string, number>();
+  for (const r of budget.rows) {
+    const g = costGroup(r.label);
+    groupTotals.set(g, (groupTotals.get(g) ?? 0) + r.actual);
+  }
+  const groups = COST_GROUPS.map((g) => ({ g, total: round2(groupTotals.get(g) ?? 0) })).filter((x) => x.total !== 0);
+  const allCategories = [...new Set([...categories, ...SUGGESTED_CATEGORIES])].sort();
   const shownCosts = all ? costs : costs.slice(0, 100);
 
   return (
@@ -167,6 +175,36 @@ export default async function BudgetPage({
               </tbody>
             </table>
           </div>
+        </section>
+      ) : null}
+
+      {groups.length ? (
+        <section className="card table-wrap">
+          <h2>Cost by type</h2>
+          <p className="small muted">Every category falls under one type, so you can see what the building itself cost apart from land, the loan and running the site.</p>
+          <table>
+            <thead>
+              <tr>
+                <th>Type</th>
+                <th className="num">Spent</th>
+                <th className="num">Per sq ft</th>
+                <th className="num">% of total</th>
+              </tr>
+            </thead>
+            <tbody>
+              {groups.map(({ g, total }) => (
+                <tr key={g}>
+                  <td>
+                    <strong>{g}</strong>
+                    <div className="small muted">{GROUP_HELP[g]}</div>
+                  </td>
+                  <td className="num">{money(total)}</td>
+                  <td className="num">{sf ? money(round2(total / sf)) : "—"}</td>
+                  <td className="num">{pctOf(total, budget.totals.actual)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </section>
       ) : null}
 
@@ -304,6 +342,15 @@ export default async function BudgetPage({
                 </option>
               ))}
             </select>
+          </label>
+          <label>
+            Or category
+            <input name="category" list="all-cats" placeholder="e.g. Loan Interest" />
+            <datalist id="all-cats">
+              {allCategories.map((c) => (
+                <option key={c} value={c} />
+              ))}
+            </datalist>
           </label>
           <label className="wide">
             What it was for
