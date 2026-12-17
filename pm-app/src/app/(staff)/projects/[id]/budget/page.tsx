@@ -353,7 +353,16 @@ export default async function BudgetPage({
                         </button>
                       </form>
                     ) : (
-                      <span className="small muted">Imported</span>
+                      <details>
+                        <summary className="small muted">Imported</summary>
+                        <form action={deleteCost}>
+                          <input type="hidden" name="project_id" value={id} />
+                          <input type="hidden" name="id" value={c.id} />
+                          <button className="btn small danger" aria-label="Delete imported cost">
+                            Delete
+                          </button>
+                        </form>
+                      </details>
                     )}
                   </td>
                 </tr>
