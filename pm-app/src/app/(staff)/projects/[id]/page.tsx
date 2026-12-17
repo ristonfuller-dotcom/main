@@ -14,6 +14,7 @@ import { ProjectFields } from "../ProjectForm";
 import { ProjectTabs } from "./ProjectTabs";
 import { clientFeaturesOn } from "@/lib/settings";
 import { ExpandRow } from "@/components/ExpandRow";
+import { WaitingCard } from "@/components/WaitingCard";
 import { jobPipeline, pipelineTotals, type PipeBid, type PipeContract, type PipeInvoice, type PipeScope } from "@/lib/pipeline";
 
 export default async function ProjectPage({
@@ -26,7 +27,8 @@ export default async function ProjectPage({
   const { id } = await params;
   const { saved, error, edit, ok } = await searchParams;
   const supabase = await createClient();
-  const isOwner = (await getProfile())?.role === "owner";
+  const me = await getProfile();
+  const isOwner = me?.role === "owner";
 
   const { data: project } = await supabase.from("projects").select("*").eq("id", id).maybeSingle();
   if (!project) notFound();
@@ -165,6 +167,8 @@ export default async function ProjectPage({
       {saved ? <p className="success">Saved.</p> : null}
       {ok ? <p className="success">{ok}</p> : null}
       {error ? <p className="error">{error}</p> : null}
+
+      <WaitingCard projectId={p.id} meId={me?.id ?? ""} />
 
       <section className="card">
         <div className="row" style={{ justifyContent: "space-between" }}>

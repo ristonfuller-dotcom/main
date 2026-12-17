@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/server";
 import { clientFeaturesOn } from "@/lib/settings";
 import { date, localDate, money, PROJECT_STATUS_LABEL, todayLocal, type ProjectStatus } from "@/lib/format";
 import { JobPicker } from "@/components/JobPicker";
+import { WaitingCard } from "@/components/WaitingCard";
 import { guessJob } from "@/lib/guess-job";
 import { dueBy, myList, needsAttention } from "@/lib/today";
 import { carryAll, deleteItem, moveItem, quickAdd, setDone, setJob } from "./actions";
@@ -182,6 +183,8 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
           <button className="btn primary">Add</button>
         </div>
       </form>
+
+      <WaitingCard meId={me.id} />
 
       <div className="grid-2">
         <section className="card">

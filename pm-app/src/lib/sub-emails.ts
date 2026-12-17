@@ -228,7 +228,16 @@ export async function runDailyChecks(origin?: string) {
       origin,
     );
   }
-  return { reminders: due.length, paperwork: papers.length };
+  // "Waiting on" items: due-tomorrow and late emails to each item's owner.
+  let waiting = 0;
+  try {
+    const { runWaitingReminders } = await import("./waiting");
+    const { publicUrl } = await import("./notify");
+    waiting = (await runWaitingReminders(publicUrl(origin))).sent;
+  } catch (e) {
+    console.error("[mail] waiting-on reminders failed:", e);
+  }
+  return { reminders: due.length, paperwork: papers.length, waiting };
 }
 
 let lastRun = 0;

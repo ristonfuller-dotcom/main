@@ -122,7 +122,7 @@ const getNeedsAttention: Tool = {
   name: "get_needs_attention",
   title: "Needs attention",
   description:
-    "The 'Needs you' items from the Today screen: sub invoices to review, bids in, selections and contracts waiting, change orders and client invoices outstanding, draws submitted, expiring sub insurance, sub items past due.",
+    "The 'Needs you' items from the Today screen: sub invoices to review, bids in, selections and contracts waiting, change orders and client invoices outstanding, draws submitted, expiring sub insurance, sub items past due. Also the open 'Waiting on' items (things an agency, bank or engineer needs from us), each with its owner, due date and whether it's late.",
   inputSchema: { type: "object", properties: {}, additionalProperties: false },
   run: (_a, ctx) =>
     asUser(ctx.userId, async (tx) => {
@@ -150,7 +150,25 @@ const getNeedsAttention: Tool = {
         draws: await q("select id, project_id, number, status, submitted_at from public.draws where status = 'submitted'"),
         subs,
       });
-      return { today, items: needs.map((n) => ({ text: n.text, urgent: n.tone === "bad", link: link(ctx, n.href) })) };
+      const waiting = await rows(
+        tx,
+        `select w.id, w.title, w.waiting_for, w.contact, w.due_date::text as due_date, w.details, j.name as job,
+                coalesce(nullif(p.full_name, ''), p.email) as owner
+           from public.waiting_items w
+           left join public.profiles p on p.id = w.owner_id
+           left join public.projects j on j.id = w.project_id
+          where w.done_at is null order by w.due_date nulls last limit ${MAX_ROWS}`,
+      );
+      return {
+        today,
+        items: needs.map((n) => ({ text: n.text, urgent: n.tone === "bad", link: link(ctx, n.href) })),
+        waiting_on: waiting.map((w) => ({
+          ...w,
+          owner: w.owner ?? "nobody",
+          late: !!w.due_date && (w.due_date as string) < today,
+          link: link(ctx, `/waiting/${w.id}`),
+        })),
+      };
     }),
 };
 
@@ -407,7 +425,7 @@ const getDailyLogs: Tool = {
 const search: Tool = {
   name: "search",
   title: "Search",
-  description: "Search jobs, to-dos and punch items, schedule tasks, daily logs and subs for some words.",
+  description: "Search jobs, to-dos and punch items, schedule tasks, daily logs, subs and Waiting on items for some words.",
   inputSchema: {
     type: "object",
     properties: { query: { type: "string", description: "Words to look for." } },
@@ -420,6 +438,7 @@ const search: Tool = {
       if (!query || query.length < 2) throw new ToolInputError("Search for at least 2 characters.");
       const like = `%${query.replace(/[%_\\]/g, "\\$&")}%`;
       const n = 25;
+      const waiting = await rows(tx, `select w.id, w.title, w.waiting_for, w.due_date::text as due_date, w.done_at, j.name as job, coalesce(nullif(p.full_name, ''), p.email) as owner from public.waiting_items w left join public.projects j on j.id = w.project_id left join public.profiles p on p.id = w.owner_id where w.title ilike $1 or w.details ilike $1 or w.waiting_for ilike $1 or w.contact ilike $1 order by w.done_at nulls first, w.due_date limit ${n}`, [like]);
       const [jobs, items, tasks, logs, subs] = [
         await rows(tx, `select id, number, name, status, address from public.projects where name ilike $1 or address ilike $1 or notes ilike $1 order by number desc limit ${n}`, [like]),
         await rows(tx, `select t.id, t.kind, t.title, t.location, t.due_date, t.done_at, p.name as job from public.todos t left join public.projects p on p.id = t.project_id where t.title ilike $1 or t.notes ilike $1 or t.location ilike $1 order by t.done_at nulls first, t.created_at desc limit ${n}`, [like]),
@@ -434,6 +453,7 @@ const search: Tool = {
         schedule_tasks: tasks,
         daily_logs: logs,
         subs,
+        waiting_on: waiting.map((w) => ({ ...w, link: link(ctx, `/waiting/${w.id}`) })),
       };
     }),
 };
