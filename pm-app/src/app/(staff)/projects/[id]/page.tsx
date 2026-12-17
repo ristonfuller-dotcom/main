@@ -375,10 +375,12 @@ export default async function ProjectPage({
           <label className="check">
             <input type="checkbox" name="confirm" /> Delete this job with its bids, budget, costs and draws
           </label>
-          <button className="btn danger" disabled={!!p.signed_estimate_id}>
-            Delete
-          </button>
-          {p.signed_estimate_id ? <span className="small muted">Jobs with a signed estimate can&apos;t be deleted.</span> : null}
+          {p.signed_estimate_id ? (
+            <label className="check">
+              <input type="checkbox" name="confirm_signed" /> This job has a signed estimate. Delete it and the estimate anyway
+            </label>
+          ) : null}
+          <button className="btn danger">Delete</button>
         </form>
       </details>
       ) : null}
