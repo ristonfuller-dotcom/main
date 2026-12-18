@@ -186,9 +186,14 @@ tr.dim td { color: var(--muted); }
 .money-bar .billed { background: #111; color: #fff; display: flex; align-items: center; padding-left: 0.5rem; white-space: nowrap; overflow: hidden; }
 .money-bar .left { flex: 1; color: #111; display: flex; align-items: center; justify-content: flex-end; padding: 0 0.5rem; white-space: nowrap; overflow: hidden; }
 .money-bar.over .billed { background: var(--bad); }
+.money-wrap { min-width: 0; }
+.money-under { display: flex; justify-content: space-between; gap: 0.5rem; margin-top: 0.15rem; font-weight: 700; }
+.money-under .fits { visibility: hidden; }
+.money-under:not(:has(span:not(.fits))) { display: none; }
+.money-under .gold-text { color: #8a6400; margin-left: auto; }
 .money-pct { text-align: right; font-variant-numeric: tabular-nums; }
 .money-total { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem; padding-top: 0.6rem; font-weight: 700; }
-@media (max-width: 640px) { .money-row { grid-template-columns: 1fr 3rem; } .money-row .money-bar, .money-row > .small { grid-column: 1 / -1; grid-row: 2; } }
+@media (max-width: 640px) { .money-row { grid-template-columns: 1fr 3rem; } .money-row .money-wrap, .money-row > .small { grid-column: 1 / -1; grid-row: 2; } .money-bar .billed, .money-bar .left { font-size: 0; } .money-under { display: flex !important; } .money-under .fits { visibility: visible; } }
 .stat { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.7rem 0.8rem; }
 .stat .label { font-size: 0.78rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.03em; }
 .stat .value { font-size: 1.25rem; font-weight: 700; font-variant-numeric: tabular-nums; }
