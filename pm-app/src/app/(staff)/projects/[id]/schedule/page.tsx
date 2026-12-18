@@ -8,6 +8,7 @@ import { EditDetails } from "@/components/EditDetails";
 import { taskMarks } from "@/lib/calendar-marks";
 import { criticalPath, isDated, jobProgress } from "@/lib/schedule";
 import { ProjectHeader } from "@/components/ProjectHeader";
+import { TaskDates } from "@/components/TaskDates";
 import { delayTask, deleteTask, saveTask, setTaskStatus, shiftTasks } from "../../field-actions";
 
 export const metadata = { title: "Schedule" };
@@ -95,7 +96,7 @@ export default async function SchedulePage({ params, searchParams }: { params: P
         {dated.length > 0 && (
           <div className="table-wrap">
             <table>
-              <thead><tr><th>Task</th><th>Sub</th><th>Start</th><th>End</th><th>% done</th><th></th></tr></thead>
+              <thead><tr><th>Task</th><th>Sub</th><th>Start<br />End</th><th>% done</th><th></th></tr></thead>
               <tbody>
                 {dated.map((t) => (
                   <tr key={t.id} className={t.status === "done" ? "done-row" : ""}>
@@ -106,8 +107,9 @@ export default async function SchedulePage({ params, searchParams }: { params: P
                       {t.notes ? <div className="small muted">{t.notes}</div> : null}
                     </td>
                     <td className="small">{t.sub_id ? subName.get(t.sub_id) : <span className="muted">No sub yet</span>}</td>
-                    <td className="nowrap">{date(t.start_date)}</td>
-                    <td className="nowrap">{date(t.end_date)}</td>
+                    <td className="nowrap">
+                      <TaskDates key={`${t.id}-${t.start_date}-${t.end_date}`} projectId={id} id={t.id} start={t.start_date} end={t.end_date} />
+                    </td>
                     <td>
                       <form action={setTaskStatus} className="row">
                         {hidden(t.id)}

@@ -83,6 +83,24 @@ export async function setTaskStatus(fd: FormData) {
   go(pid(fd), "schedule", error?.message);
 }
 
+/**
+ * Change a task's start and end right in the schedule list. Returns a message
+ * instead of redirecting so the screen stays where it is. The database moves
+ * the tasks waiting on this one and logs the change in schedule history.
+ */
+export async function setTaskDates(projectId: string, id: string, start: string, end: string): Promise<{ error?: string }> {
+  await requireStaff();
+  const isDate = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v);
+  if (!isDate(start) || !isDate(end)) return { error: "Pick both dates." };
+  if (end < start) return { error: "End is before start." };
+  const supabase = await createClient();
+  const { error } = await supabase.from("schedule_tasks").update({ start_date: start, end_date: end }).eq("id", id).eq("project_id", projectId);
+  if (error) return { error: error.message };
+  revalidatePath(`/projects/${projectId}/schedule`);
+  revalidatePath(`/projects/${projectId}`);
+  return {};
+}
+
 /** Running late: add days to one task. Only the tasks waiting on it move. */
 export async function delayTask(fd: FormData) {
   await requireStaff();
