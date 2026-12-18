@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { date, todayLocal } from "@/lib/format";
 import { Gantt } from "@/components/Gantt";
 import { MiniCalendar } from "@/components/MiniCalendar";
+import { EditDetails } from "@/components/EditDetails";
 import { taskMarks } from "@/lib/calendar-marks";
 import { isDated, jobProgress } from "@/lib/schedule";
 import { ProjectHeader } from "@/components/ProjectHeader";
@@ -102,8 +103,7 @@ export default async function SchedulePage({ params, searchParams }: { params: P
                       </form>
                     </td>
                     <td>
-                      <details>
-                        <summary className="small">Edit</summary>
+                      <EditDetails>
                         <form action={saveTask} className="stack" style={{ minWidth: 240, marginTop: 6 }}>
                           {hidden(t.id)}
                           <input name="name" defaultValue={t.name} aria-label="Task" />
@@ -125,7 +125,7 @@ export default async function SchedulePage({ params, searchParams }: { params: P
                           </form>
                         )}
                         <form action={deleteTask}>{hidden(t.id)}<button className="btn small danger">Delete</button></form>
-                      </details>
+                      </EditDetails>
                     </td>
                   </tr>
                 ))}
@@ -168,8 +168,7 @@ export default async function SchedulePage({ params, searchParams }: { params: P
                       </form>
                     </td>
                     <td>
-                      <details>
-                        <summary className="small">Edit</summary>
+                      <EditDetails>
                         <form action={saveTask} className="stack" style={{ minWidth: 240, marginTop: 6 }}>
                           {hidden(t.id)}
                           <input name="name" defaultValue={t.name} aria-label="Task" />
@@ -181,7 +180,7 @@ export default async function SchedulePage({ params, searchParams }: { params: P
                           <button className="btn small primary">Save</button>
                         </form>
                         <form action={deleteTask}>{hidden(t.id)}<button className="btn small danger">Delete</button></form>
-                      </details>
+                      </EditDetails>
                     </td>
                   </tr>
                 ))}
