@@ -2,9 +2,10 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { cookies } from "next/headers";
 import { requireOwner, requireStaff } from "@/lib/auth";
 import { num, percentAsFraction, text } from "@/lib/form";
-import { createClient } from "@/lib/supabase/server";
+import { createClient, isLocalMode } from "@/lib/supabase/server";
 import { publicUrl } from "@/lib/notify";
 
 export async function saveCompany(fd: FormData) {
@@ -47,6 +48,11 @@ export async function setRole(fd: FormData) {
   if (!id || !role || !["owner", "crew", "pending", "sub"].includes(role)) return;
   const supabase = await createClient();
   const { error } = await supabase.from("profiles").update({ role, client_id: null }).eq("id", id);
+  // Taking someone's access away also ends their sign-ins on every device.
+  if (!error && role === "pending" && isLocalMode()) {
+    const { signOutEverywhere } = await import("@/lib/local/client");
+    await signOutEverywhere({ id });
+  }
   revalidatePath("/settings");
   redirect(error ? `/settings?error=${encodeURIComponent(error.message)}` : "/settings?saved=1");
 }
@@ -165,12 +171,24 @@ export async function changeMyPassword(fd: FormData) {
   const problem = online.passwordProblem(pw, String(fd.get("again") ?? ""));
   if (problem) back("error=" + encodeURIComponent(problem));
   if (await online.hasPassword(me.email)) {
-    const ok = await online.checkPassword(me.email, current);
+    const ok = await online.checkPassword(me.email, current, await online.clientIp());
     if (ok === "locked") back("error=" + encodeURIComponent("Too many wrong tries. Wait 15 minutes."));
     if (ok !== "ok") back("error=" + encodeURIComponent("Your current password isn't right."));
   }
+  // A new password signs you out everywhere else; stay signed in here.
   await online.setPassword(me.email, pw);
+  const { localSignIn } = await import("@/lib/local/client");
+  await localSignIn(me.email);
   back("saved=1");
+}
+
+/** "Sign out on all devices": ends every sign-in you have, then you sign in again here. */
+export async function signOutAllDevices() {
+  const me = await requireStaff();
+  const { signOutEverywhere, LOCAL_COOKIE } = await import("@/lib/local/client");
+  await signOutEverywhere({ id: me.id });
+  (await cookies()).delete(LOCAL_COOKIE);
+  redirect("/login?signedout=all");
 }
 
 export type PasswordLinkState = { ok?: string; error?: string; link?: string; email?: string } | null;

@@ -235,10 +235,20 @@ async function rpc(uid: string | null, fn: string, args: Record<string, unknown>
 /** Who is signed in. Looked up once per page view, not once per query helper. */
 const currentUser = cache(async (): Promise<{ id: string; email: string } | null> => {
   const store = await cookies();
-  const uid = readSession(store.get(LOCAL_COOKIE)?.value);
-  if (!uid) return null;
-  const rows = await asAdmin((db) => db.query<{ id: string; email: string }>("select id, email from auth.users where id = $1", [uid]));
-  return rows.rows[0] ?? null;
+  const s = readSession(store.get(LOCAL_COOKIE)?.value);
+  if (!s) return null;
+  const rows = await asAdmin((db) =>
+    db.query<{ id: string; email: string; epoch: number }>(
+      `select u.id, u.email, coalesce(e.epoch, 0) as epoch
+         from auth.users u left join public.session_epochs e on e.user_id = u.id
+        where u.id = $1`,
+      [s.uid],
+    ),
+  );
+  const u = rows.rows[0];
+  // Signed out everywhere (or password changed) since this cookie was made.
+  if (!u || Number(u.epoch) !== s.epoch) return null;
+  return { id: u.id, email: u.email };
 });
 
 export async function createLocalClient() {
@@ -260,19 +270,40 @@ export async function createLocalClient() {
 /** Finds or creates the login for an email and sets the signed cookie. */
 export async function localSignIn(email: string): Promise<void> {
   const clean = email.trim().toLowerCase();
-  const id = await asAdmin(async (db) => {
-    const found = await db.query<{ id: string }>("select id from auth.users where lower(email) = $1", [clean]);
-    if (found.rows[0]) return found.rows[0].id;
+  const { id, epoch } = await asAdmin(async (db) => {
+    const found = await db.query<{ id: string; epoch: number }>(
+      `select u.id, coalesce(e.epoch, 0) as epoch
+         from auth.users u left join public.session_epochs e on e.user_id = u.id
+        where lower(u.email) = $1`,
+      [clean],
+    );
+    if (found.rows[0]) return found.rows[0];
     const made = await db.query<{ id: string }>("insert into auth.users (email) values ($1) returning id", [clean]);
-    return made.rows[0].id;
+    return { id: made.rows[0].id, epoch: 0 };
   });
-  (await cookies()).set(LOCAL_COOKIE, signSession(id), {
+  (await cookies()).set(LOCAL_COOKIE, signSession(id, Number(epoch)), {
     httpOnly: true,
     sameSite: "lax",
     path: "/",
     maxAge: SESSION_MAX_AGE,
     secure: process.env.PM_ONLINE === "1",
   });
+}
+
+/**
+ * End every sign-in this person has, on every device, by bumping their
+ * number. Pass a user id or an email.
+ */
+export async function signOutEverywhere(who: { id?: string; email?: string }): Promise<void> {
+  await asAdmin((db) =>
+    db.query(
+      `insert into public.session_epochs (user_id, epoch)
+       select u.id, 1 from auth.users u
+        where ($1::uuid is not null and u.id = $1::uuid) or ($2::text is not null and lower(u.email) = lower($2::text))
+       on conflict (user_id) do update set epoch = public.session_epochs.epoch + 1, updated_at = now()`,
+      [who.id ?? null, who.email ?? null],
+    ),
+  );
 }
 
 /** People who have signed in locally, for the quick switch on the sign-in page. */
