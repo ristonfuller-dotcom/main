@@ -6,7 +6,7 @@ import { Gantt } from "@/components/Gantt";
 import { MiniCalendar } from "@/components/MiniCalendar";
 import { EditDetails } from "@/components/EditDetails";
 import { taskMarks } from "@/lib/calendar-marks";
-import { isDated, jobProgress } from "@/lib/schedule";
+import { criticalPath, isDated, jobProgress } from "@/lib/schedule";
 import { ProjectHeader } from "@/components/ProjectHeader";
 import { delayTask, deleteTask, saveTask, setTaskStatus, shiftTasks } from "../../field-actions";
 
@@ -32,6 +32,13 @@ export default async function SchedulePage({ params, searchParams }: { params: P
   const progress = jobProgress(tasks);
   const dated = tasks.filter(isDated);
   const undated = tasks.filter((t) => !isDated(t));
+  const path = criticalPath(tasks);
+  const slackText = (t: Task) => {
+    if (t.status === "done") return null;
+    if (path.critical.has(t.id)) return <div className="small crit-note">Critical path</div>;
+    const n = path.slack.get(t.id);
+    return n == null ? null : <div className="small muted">{n} day{n === 1 ? "" : "s"} of slack</div>;
+  };
   const late = dated.filter((t) => t.status !== "done" && t.end_date < today);
   const hidden = (tid: string) => (<><input type="hidden" name="project_id" value={id} /><input type="hidden" name="id" value={tid} /></>);
   const subSelect = (val?: string | null) => (
@@ -74,7 +81,16 @@ export default async function SchedulePage({ params, searchParams }: { params: P
       <div className="sched-wrap">
       <section className="card">
         {tasks.length === 0 ? <p className="muted">No tasks yet. Add the first one below.</p> : dated.length === 0 ? <p className="muted">No tasks with dates yet.</p> : (
-          <Gantt tasks={dated.map((t) => ({ ...t, who: t.sub_id ? subName.get(t.sub_id) : null }))} />
+          <>
+            {path.finish && (
+              <div className="sched-legend small" style={{ marginBottom: 6 }}>
+                <span><strong>Finish: {date(path.finish)}</strong></span>
+                {path.critical.size > 0 && <span><span className="swatch crit" />Red = critical path: any delay on these pushes back the finish</span>}
+                <span className="muted">Slack = days a task can slip without moving the finish</span>
+              </div>
+            )}
+            <Gantt tasks={dated.map((t) => ({ ...t, who: t.sub_id ? subName.get(t.sub_id) : null, critical: path.critical.has(t.id), slack: path.slack.get(t.id) ?? null }))} />
+          </>
         )}
         {dated.length > 0 && (
           <div className="table-wrap">
@@ -86,6 +102,7 @@ export default async function SchedulePage({ params, searchParams }: { params: P
                     <td>
                       {t.name}
                       {t.after_task_id && taskName.get(t.after_task_id) ? <div className="small muted">Starts after {taskName.get(t.after_task_id)}</div> : null}
+                      {slackText(t)}
                       {t.notes ? <div className="small muted">{t.notes}</div> : null}
                     </td>
                     <td className="small">{t.sub_id ? subName.get(t.sub_id) : <span className="muted">No sub yet</span>}</td>
