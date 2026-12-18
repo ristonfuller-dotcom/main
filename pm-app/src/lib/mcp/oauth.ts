@@ -10,9 +10,17 @@ export const ACCESS_TTL_SECONDS = 60 * 60; // 1 hour
 export const REFRESH_TTL_DAYS = 60; // unused this long, the connection has to sign in again
 const CODE_TTL_MINUTES = 10;
 
-/** Read-only for now. Changes (jobs:write) come later, behind their own switch. */
-export const SCOPES = ["jobs:read"] as const;
+/**
+ * jobs:read reads everything the tools show. list:write adds to the shared
+ * list, marks items done and moves them, and nothing else: no deletes, no
+ * schedules, money, bills or subs. An app that asks for nothing gets read-only.
+ */
+export const SCOPES = ["jobs:read", "list:write"] as const;
 export const DEFAULT_SCOPE = "jobs:read";
+export const LIST_WRITE = "list:write";
+
+/** Whether a connection's scope lets it change list items. */
+export const canWriteList = (scope: string) => scope.split(/\s+/).includes(LIST_WRITE);
 
 const CLAUDE_CALLBACK = "https://claude.ai/api/mcp/auth_callback";
 

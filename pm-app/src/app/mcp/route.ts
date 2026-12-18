@@ -1,5 +1,6 @@
 // The address Claude connects to: https://<your Job Manager>/mcp
-// Read-only. Every call needs a token from the Allow screen (/oauth/authorize).
+// Reads Job Manager, and changes list items for a connection allowed to.
+// Every call needs a token from the Allow screen (/oauth/authorize).
 import { bearer, connectorAvailable, json, publicOrigin, unauthorized } from "@/lib/mcp/http";
 import { verifyAccessToken } from "@/lib/mcp/oauth";
 import { handleRpc, type RpcReply } from "@/lib/mcp/server";
