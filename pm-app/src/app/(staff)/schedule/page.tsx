@@ -5,18 +5,18 @@ import { Gantt } from "@/components/Gantt";
 import { PrintButton } from "@/components/PrintButton";
 import { MiniCalendar } from "@/components/MiniCalendar";
 import { taskMarks } from "@/lib/calendar-marks";
-import { jobProgress } from "@/lib/schedule";
+import { criticalPath, jobProgress } from "@/lib/schedule";
 
 export const metadata = { title: "Schedule" };
 
-type Task = { id: string; project_id: string; name: string; start_date: string | null; end_date: string | null; waiting_on: string | null; sub_id: string | null; status: string; percent_complete: number };
+type Task = { id: string; project_id: string; name: string; start_date: string | null; end_date: string | null; waiting_on: string | null; sub_id: string | null; status: string; percent_complete: number; after_task_id: string | null };
 
 /** Every job's schedule on one page. Tasks are added and changed on each job's Schedule tab. */
 export default async function AllSchedulesPage() {
   const supabase = await createClient();
   const [{ data: projects }, { data: rows }, { data: subs }] = await Promise.all([
     supabase.from("projects").select("id, name, status").order("name"),
-    supabase.from("schedule_tasks").select("id, project_id, name, start_date, end_date, waiting_on, sub_id, status, percent_complete").order("start_date"),
+    supabase.from("schedule_tasks").select("id, project_id, name, start_date, end_date, waiting_on, sub_id, status, percent_complete, after_task_id").order("start_date"),
     supabase.from("subs").select("id, name"),
   ]);
   const tasks = (rows ?? []) as Task[];
@@ -85,7 +85,7 @@ export default async function AllSchedulesPage() {
             </div>
             {list.length ? (
               <div style={{ marginTop: "0.75rem" }}>
-                <Gantt tasks={list.map((t) => ({ ...t, who: t.sub_id ? subName.get(t.sub_id) : null }))} />
+                <Gantt tasks={(() => { const path = criticalPath(list); return list.map((t) => ({ ...t, who: t.sub_id ? subName.get(t.sub_id) : null, critical: path.critical.has(t.id), slack: path.slack.get(t.id) ?? null })); })()} />
                 {list.some((t) => !t.start_date) && (
                   <p className="small" style={{ marginBottom: 0 }}>
                     <strong>Not scheduled yet:</strong>{" "}
