@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { todayLocal } from "@/lib/format";
+import { date, todayLocal } from "@/lib/format";
 import { Gantt } from "@/components/Gantt";
 import { MiniCalendar } from "@/components/MiniCalendar";
 import { EditDetails } from "@/components/EditDetails";
