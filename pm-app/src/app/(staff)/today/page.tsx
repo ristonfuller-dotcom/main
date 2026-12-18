@@ -147,14 +147,25 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
             const m = moneyOf(j.id);
             const over = m.left < 0;
             const w = m.pct === null ? 0 : Math.min(m.pct, 100);
-            const inside = w >= 35;
+            // Each label sits on its own color: "billed" on black, "left" on gold.
+            // When a piece is too thin to hold its label, the label goes just under the bar on that side.
+            const blackFits = w >= 22;
+            const goldFits = 100 - w >= 22;
             return (
               <div key={j.id} className="money-row">
                 <Link href={`/projects/${j.id}/budget`} className="money-job">{j.name}</Link>
                 {m.total ? (
-                  <div className={`money-bar${over ? " over" : ""}`} title={`${money(m.billed)} billed of ${money(m.total)}`}>
-                    <div className="billed" style={{ width: `${over ? 100 : w}%` }}>{over ? `${usd(m.billed)} billed · ${usd(-m.left)} over` : w >= 70 ? `${usd(m.billed)} billed · ${usd(m.left)} left` : inside && `${usd(m.billed)} billed`}</div>
-                    {!over && <div className="left">{w >= 70 ? "" : inside ? `${usd(m.left)} left` : `${usd(m.billed)} billed · ${usd(m.left)} left`}</div>}
+                  <div className="money-wrap">
+                    <div className={`money-bar${over ? " over" : ""}`} title={`${money(m.billed)} billed of ${money(m.total)}`}>
+                      <div className="billed" style={{ width: `${over ? 100 : w}%` }}>{over ? `${usd(m.billed)} billed · ${usd(-m.left)} over` : blackFits && `${usd(m.billed)} billed`}</div>
+                      {!over && <div className="left">{goldFits && `${usd(m.left)} left`}</div>}
+                    </div>
+                    {!over && (
+                      <div className="money-under small">
+                        <span className={blackFits ? "fits" : ""}>{usd(m.billed)} billed</span>
+                        <span className={`gold-text${goldFits ? " fits" : ""}`}>{usd(m.left)} left</span>
+                      </div>
+                    )}
                   </div>
                 ) : <div className="small muted">No budget yet · {usd(m.billed)} billed</div>}
                 <strong className={`money-pct${over ? " late" : m.pct === null ? " muted" : ""}`}>{m.pct !== null ? `${m.pct}%` : "—"}</strong>
