@@ -455,3 +455,10 @@ input, select, textarea { border: 1.5px solid #9a9993; border-radius: 3px; }
 .job-guess { display: inline; margin-left: 0.4rem; }
 .job-guess .btn.small { padding: 0.05rem 0.45rem; font-size: 0.75rem; border-color: var(--gold, #d9a520); }
 .job-open { margin-left: 0.3rem; text-decoration: none; }
+
+/* Critical path: tasks where any delay pushes back the job's finish date. */
+.gantt-row.critical .gantt-bar { background: #f6c6c1; border: 2px solid var(--bad); }
+.gantt-row.critical .gantt-label { color: var(--bad); font-weight: 700; }
+.badge.crit-tag { background: var(--bad); color: #fff; margin-right: 4px; font-size: 0.65rem; padding: 0 0.35rem; }
+.crit-note { color: var(--bad); font-weight: 700; }
+.swatch.crit { background: #f6c6c1; border: 2px solid var(--bad) !important; }

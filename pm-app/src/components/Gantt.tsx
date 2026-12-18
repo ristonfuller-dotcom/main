@@ -1,6 +1,6 @@
 import { date, todayLocal } from "@/lib/format";
 
-export type GanttTask = { id: string; name: string; start_date: string; end_date: string; status: string; percent_complete?: number | null; who?: string | null; mine?: boolean };
+export type GanttTask = { id: string; name: string; start_date: string; end_date: string; status: string; percent_complete?: number | null; who?: string | null; mine?: boolean; critical?: boolean; slack?: number | null };
 
 const DAY = 86400000;
 const t = (iso: string) => Date.parse(`${iso}T00:00:00Z`);
@@ -79,16 +79,17 @@ export function Gantt({ tasks: all }: { tasks: (Omit<GanttTask, "start_date" | "
           // Dates go inside the bar when it is wide enough, otherwise beside it.
           const place = width >= 0.22 ? "in" : left + width <= 0.72 ? "after" : "before";
           return (
-            <div key={x.id} className={`gantt-row${x.mine ? " mine" : ""}`}>
+            <div key={x.id} className={`gantt-row${x.mine ? " mine" : ""}${x.critical ? " critical" : ""}`}>
               <div className="gantt-label small" title={x.name}>
                 {x.mine ? <span className="badge mine-tag">You</span> : null}
+                {x.critical ? <span className="badge crit-tag" title="On the critical path: a delay here pushes back the finish date">!</span> : null}
                 {x.name}{x.who ? <span className="muted"> · {x.who}</span> : null}
               </div>
               <div className="gantt-track">
                 <div
                   className="gantt-bar"
                   style={{ left: `${left * 100}%`, width: `${width * 100}%`, background: x.status === "done" ? color("done") : undefined }}
-                  title={`${x.name}: ${date(x.start_date)} to ${date(x.end_date)} (${days} day${days === 1 ? "" : "s"}), ${x.status === "done" ? 100 : (x.percent_complete ?? 0)}% done`}
+                  title={`${x.name}: ${date(x.start_date)} to ${date(x.end_date)} (${days} day${days === 1 ? "" : "s"}), ${x.status === "done" ? 100 : (x.percent_complete ?? 0)}% done${x.critical ? ". Critical: a delay here pushes back the finish date" : x.slack != null && x.status !== "done" ? `. ${x.slack} day${x.slack === 1 ? "" : "s"} of slack` : ""}`}
                 >
                   {x.status !== "done" && (x.percent_complete ?? 0) > 0 ? (
                     <span className="gantt-fill" style={{ width: `${x.percent_complete}%`, background: color(x.status) }} />
