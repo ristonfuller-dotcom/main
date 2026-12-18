@@ -1,15 +1,18 @@
 // A small Model Context Protocol server (JSON-RPC over HTTP, JSON replies, no
-// streaming, no sessions). It does only what a read-only connector needs:
-// initialize, ping, tools/list and tools/call.
+// streaming, no sessions): initialize, ping, tools/list and tools/call. The
+// list tools that change data only run for a connection allowed to
+// (scope list:write); everything else is read-only.
 import "server-only";
 import { asAdmin } from "@/lib/local/db";
 import { TOOLS, ToolInputError, type Tool } from "./tools";
-import type { Caller } from "./oauth";
+import { canWriteList, type Caller } from "./oauth";
 
 export const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
-const SERVER_INFO = { name: "job-manager", title: "Job Manager", version: "1.0.0" };
+const SERVER_INFO = { name: "job-manager", title: "Job Manager", version: "1.1.0" };
 const INSTRUCTIONS =
-  "Job Manager is MARS's construction job software. These tools read the Today list, what needs attention, jobs, schedules, schedule changes and daily logs. Dates are in Alaska time (YYYY-MM-DD). Nothing here can change data.";
+  "Job Manager is MARS's construction job software. These tools read the Today list, what needs attention, jobs, schedules, schedule changes and daily logs. Dates are in Alaska time (YYYY-MM-DD). The list tools (add_to_my_list, set_item_done, move_list_item) can add items to the shared Today list, mark them done or not done, and move their day, due date or job; they need the connection to have been allowed to change the list. Nothing can delete anything or change schedules, money, bills or subs.";
+const WRITE_REFUSED =
+  "This connection can only read. To let Claude change list items, disconnect Job Manager in Claude, connect it again and tap Allow.";
 
 type Id = string | number | null;
 type Rpc = { jsonrpc?: unknown; id?: unknown; method?: unknown; params?: unknown };
@@ -23,7 +26,7 @@ const describe = (t: Tool) => ({
   title: t.title,
   description: t.description,
   inputSchema: t.inputSchema,
-  annotations: { title: t.title, readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  annotations: { title: t.title, readOnlyHint: !t.writes, destructiveHint: false, idempotentHint: !t.writes, openWorldHint: false },
 });
 
 /** Write down every tool call, so the owner can see what a connection did. */
@@ -49,8 +52,12 @@ async function callTool(id: Id, params: Record<string, unknown>, caller: Caller,
   const args = params.arguments ?? {};
   if (typeof args !== "object" || Array.isArray(args) || args === null) return fail(id, -32602, "arguments must be an object");
   const started = Date.now();
+  if (tool.writes && !canWriteList(caller.scope)) {
+    await audit(caller, name, args, false, "no list:write scope", Date.now() - started);
+    return ok(id, { content: [{ type: "text", text: WRITE_REFUSED }], isError: true });
+  }
   try {
-    const out = await tool.run(args as Record<string, unknown>, { userId: caller.userId, origin });
+    const out = await tool.run(args as Record<string, unknown>, { userId: caller.userId, origin, who: caller.name || caller.email });
     await audit(caller, name, args, true, null, Date.now() - started);
     return ok(id, { content: [{ type: "text", text: JSON.stringify(out) }], structuredContent: out, isError: false });
   } catch (e) {

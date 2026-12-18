@@ -1,7 +1,8 @@
-// The screen where a signed-in owner or crew member lets Claude read Job Manager.
+// The screen where a signed-in owner or crew member lets Claude read Job
+// Manager, and, when it asks, add to and update the shared list.
 import { redirect } from "next/navigation";
 import { getProfile } from "@/lib/auth";
-import { checkAuthorize } from "@/lib/mcp/oauth";
+import { canWriteList, checkAuthorize } from "@/lib/mcp/oauth";
 import { connectorAvailable } from "@/lib/mcp/http";
 import { allowAccess, denyAccess } from "./actions";
 
@@ -32,17 +33,25 @@ export default async function AuthorizePage({ searchParams }: { searchParams: Pr
   }
 
   const appName = req.client.client_name?.slice(0, 60) || "An app";
+  const writes = canWriteList(req.scope);
   const host = new URL(req.redirectUri).host;
   return (
     <main className="auth-page">
       <div className="card auth-card">
         <h1>Connect {appName}?</h1>
         <p>
-          <strong>{appName}</strong> wants to read Job Manager as <strong>{profile.full_name || profile.email}</strong>.
+          <strong>{appName}</strong> wants to {writes ? "use" : "read"} Job Manager as <strong>{profile.full_name || profile.email}</strong>.
         </p>
         <ul className="small">
           <li>It can read your list, what needs attention, jobs, schedules and daily logs.</li>
-          <li>It can&apos;t change, delete, pay or send anything.</li>
+          {writes ? (
+            <>
+              <li>It can add items to the shared list (everyone on staff sees them), mark them done or not done, and move their day, due date or job.</li>
+              <li>It can&apos;t delete anything, or change schedules, money, bills or subs, or pay or send anything.</li>
+            </>
+          ) : (
+            <li>It can&apos;t change, delete, pay or send anything.</li>
+          )}
           <li>You can cut it off any time in Settings, under Connected apps.</li>
         </ul>
         <p className="muted small">After you choose, you go back to {host}.</p>

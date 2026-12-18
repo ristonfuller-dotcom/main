@@ -27,9 +27,9 @@ async function newUser(email: string): Promise<string> {
   return rows[0].id;
 }
 
-async function signIn(userId: string, p = pkce()) {
+async function signIn(userId: string, p = pkce(), scope?: string) {
   const req = await oauth.checkAuthorize({
-    response_type: "code", client_id: client, redirect_uri: CALLBACK, code_challenge: p.challenge, code_challenge_method: "S256", state: "xyz",
+    response_type: "code", client_id: client, redirect_uri: CALLBACK, code_challenge: p.challenge, code_challenge_method: "S256", state: "xyz", scope,
   });
   if ("error" in req) throw new Error(req.error);
   const code = await oauth.createCode(req, userId);
@@ -121,19 +121,20 @@ describe("tokens", () => {
 });
 
 describe("the MCP server", () => {
-  const call = async (method: string, params: Record<string, unknown> = {}) => {
-    const s = await signIn(owner);
+  const call = async (method: string, params: Record<string, unknown> = {}, scope?: string) => {
+    const s = await signIn(owner, pkce(), scope);
     const t = await oauth.exchangeCode({ code: s.code, verifier: s.verifier, clientId: client, redirectUri: CALLBACK });
     const caller = (await oauth.verifyAccessToken(t.access_token))!;
     return handleRpc({ jsonrpc: "2.0", id: 1, method, params }, caller, "https://jobs.example.com");
   };
 
-  it("says hello and lists read-only tools", async () => {
+  it("says hello and marks which tools change data", async () => {
     const init = (await call("initialize", { protocolVersion: "2025-06-18" }))!.result as { protocolVersion: string };
     expect(init.protocolVersion).toBe("2025-06-18");
     const list = (await call("tools/list"))!.result as { tools: { name: string; annotations: { readOnlyHint: boolean } }[] };
     expect(list.tools.map((t) => t.name)).toContain("get_my_list");
-    expect(list.tools.every((t) => t.annotations.readOnlyHint)).toBe(true);
+    const writers = list.tools.filter((t) => !t.annotations.readOnlyHint).map((t) => t.name).sort();
+    expect(writers).toEqual(["add_to_my_list", "move_list_item", "set_item_done"]);
     expect((await call("nope"))!.error?.code).toBe(-32601);
   });
 
@@ -165,6 +166,89 @@ describe("the MCP server", () => {
   it("writes every call to the audit log", async () => {
     const { rows } = await asAdmin((db) => db.query<{ n: number }>("select count(*)::int as n from public.mcp_audit"));
     expect(rows[0].n).toBeGreaterThan(5);
+  });
+});
+
+describe("list changes from Claude", () => {
+  const WRITE = "jobs:read list:write";
+  const REF = "aibo://task/u123";
+  type Out = { isError: boolean; structuredContent: Record<string, unknown>; content: { text: string }[] };
+  let caller: Awaited<ReturnType<typeof oauth.verifyAccessToken>>;
+  let readOnly: Awaited<ReturnType<typeof oauth.verifyAccessToken>>;
+
+  beforeAll(async () => {
+    for (const [scope, set] of [[WRITE, (c: typeof caller) => (caller = c)], [undefined, (c: typeof caller) => (readOnly = c)]] as const) {
+      const s = await signIn(owner, pkce(), scope);
+      const t = await oauth.exchangeCode({ code: s.code, verifier: s.verifier, clientId: client, redirectUri: CALLBACK });
+      set(await oauth.verifyAccessToken(t.access_token));
+    }
+  });
+  const run = async (name: string, args: Record<string, unknown>, who = caller) =>
+    (await handleRpc({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, who!, "https://jobs.example.com"))!.result as Out;
+  const ok = async (name: string, args: Record<string, unknown>) => {
+    const r = await run(name, args);
+    if (r.isError) throw new Error(`${name}: ${r.content[0].text}`);
+    return r.structuredContent as { status: string; item: Record<string, unknown> } & Record<string, unknown>;
+  };
+
+  it("grants list changes only when asked, and refuses them on a read-only connection", async () => {
+    expect(oauth.canWriteList(caller!.scope)).toBe(true);
+    expect(oauth.canWriteList(readOnly!.scope)).toBe(false);
+    const r = await run("add_to_my_list", { title: "Should not land" }, readOnly);
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toMatch(/can only read/);
+    const { rows } = await asAdmin((db) => db.query("select 1 from public.todos where title = 'Should not land'"));
+    expect(rows.length).toBe(0);
+  });
+
+  it("adds an item on a job, once per ref", async () => {
+    const a = await ok("add_to_my_list", { title: "Line out IT room materials", job: "Hillside", due_date: "2026-12-30", ref: REF });
+    expect(a.status).toBe("added");
+    expect(a.item).toMatchObject({ job: "Hillside Duplex", due_date: "2026-12-30", source: "claude", ref: REF, done: false });
+    const again = await ok("add_to_my_list", { title: "Something else", ref: REF });
+    expect(again.status).toBe("already_linked");
+    expect(again.item.id).toBe(a.item.id);
+  });
+
+  it("links an item that's already on the list instead of adding a copy", async () => {
+    const r = await ok("add_to_my_list", { title: "order TRUSSES", job: "Hillside Duplex", ref: "aibo://task/u456" });
+    expect(r.status).toBe("linked_existing");
+    expect(r.item).toMatchObject({ title: "Order trusses", ref: "aibo://task/u456" });
+    const g = await ok("add_to_my_list", { title: "Return carpet squares", job: "general" });
+    expect(g.status).toBe("added");
+    expect(g.item.job).toBe("General");
+  });
+
+  it("marks done and not done, by ref, with who did it", async () => {
+    const d = await ok("set_item_done", { ref: REF });
+    expect(d.status).toBe("done");
+    expect(d.item.done_by).toBe("Owner (via Claude)");
+    expect((await ok("set_item_done", { ref: REF })).status).toBe("unchanged");
+    expect((await ok("set_item_done", { ref: REF, done: false })).item.done).toBe(false);
+  });
+
+  it("moves an item's day, due date and job, and only what's given", async () => {
+    const m = await ok("move_list_item", { ref: REF, planned_for: "2026-12-22", job: "general" });
+    expect(m.item).toMatchObject({ planned_for: "2026-12-22", due_date: "2026-12-30", job: "General" });
+    const c = await ok("move_list_item", { ref: REF, due_date: "none" });
+    expect(c.item).toMatchObject({ planned_for: "2026-12-22", due_date: null });
+    expect((await run("move_list_item", { ref: REF })).isError).toBe(true);
+  });
+
+  it("finds items by ref and says which refs have none", async () => {
+    const f = (await run("find_list_items", { refs: [REF, "aibo://task/nope"] }, readOnly)).structuredContent as { items: { ref: string }[]; not_found: string[] };
+    expect(f.items.map((i) => i.ref)).toEqual([REF]);
+    expect(f.not_found).toEqual(["aibo://task/nope"]);
+  });
+
+  it("won't touch an item assigned to a sub", async () => {
+    const { rows } = await asAdmin(async (db) => {
+      const sub = await db.query<{ id: string }>("insert into public.subs (name) values ('Acme Framing') returning id");
+      return db.query<{ id: string }>("insert into public.todos (title, assigned_sub_id) values ('Sub punch', $1) returning id", [sub.rows[0].id]);
+    });
+    const r = await run("set_item_done", { id: rows[0].id });
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toMatch(/assigned to a sub/);
   });
 });
 

@@ -1,6 +1,8 @@
-// The read-only tools Claude can call. Every query runs as the person who
-// connected (asUser), so row-level security decides what they can see, the
-// same as in the app. Nothing here writes to the job data.
+// The tools Claude can call. Every query runs as the person who connected
+// (asUser), so row-level security decides what they can see and change, the
+// same as in the app. The read tools change nothing. The list tools at the
+// bottom (writes: true) only add, finish and move items on the shared list,
+// and only for a connection that was allowed to (scope list:write).
 import "server-only";
 import type { Transaction } from "@electric-sql/pglite";
 import { asUser } from "@/lib/local/db";
@@ -11,7 +13,7 @@ import { myList, needsAttention } from "@/lib/today";
 export const MAX_ROWS = 200;
 
 type R = Record<string, unknown>;
-type Ctx = { userId: string; origin: string };
+type Ctx = { userId: string; origin: string; who?: string };
 type Args = Record<string, unknown>;
 
 export class ToolInputError extends Error {}
@@ -22,6 +24,8 @@ export type Tool = {
   description: string;
   inputSchema: { type: "object"; properties: Record<string, unknown>; required?: string[]; additionalProperties: false };
   run: (args: Args, ctx: Ctx) => Promise<unknown>;
+  /** Changes data. Only runs for a connection allowed to change the list. */
+  writes?: boolean;
 };
 
 // ---- small helpers ---------------------------------------------------------
@@ -86,7 +90,7 @@ const getMyList: Tool = {
       const open = await rows<R & { title: string; planned_for: string | null; due_date: string | null; assigned_sub_id: string | null }>(
         tx,
         `select t.id, t.title, t.kind, t.location, t.notes, t.due_date, t.planned_for, t.assigned_sub_id, t.created_at,
-                p.name as job, s.name as sub
+                t.source, t.external_ref as ref, p.name as job, s.name as sub
            from public.todos t
            left join public.projects p on p.id = t.project_id
            left join public.subs s on s.id = t.assigned_sub_id
@@ -458,4 +462,211 @@ const search: Tool = {
     }),
 };
 
-export const TOOLS: Tool[] = [getMyList, getNeedsAttention, listJobs, getJob, getSchedule, getScheduleChanges, getDailyLogs, search];
+// ---- list tools (change data) ----------------------------------------------
+
+const REF_MAX = 300;
+
+/** A date, or "none" to clear it. undefined = not given. */
+const dayOrNone = (a: Args, k: string): string | null | undefined => {
+  const v = str(a, k, 10);
+  if (v === undefined) return undefined;
+  if (v.toLowerCase() === "none") return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new ToolInputError(`${k} must be a date like 2026-12-31, or "none".`);
+  return v;
+};
+
+/** A job, or "general" for no job. undefined = not given. */
+async function jobOrGeneral(tx: Transaction, a: Args): Promise<string | null | undefined> {
+  const j = str(a, "job");
+  if (j === undefined) return undefined;
+  if (["general", "none", "no job"].includes(j.toLowerCase())) return null;
+  return (await findJob(tx, j)).id as string;
+}
+
+const ITEM_SQL = `select t.id, t.title, t.kind, t.notes, t.due_date::text as due_date, t.planned_for::text as planned_for,
+       t.done_at, t.done_by_name, t.source, t.external_ref as ref, t.assigned_sub_id, t.updated_at, p.name as job, t.project_id
+  from public.todos t left join public.projects p on p.id = t.project_id`;
+
+function shapeItem(ctx: Ctx, t: R) {
+  return {
+    id: t.id,
+    title: t.title,
+    job: t.job ?? "General",
+    due_date: t.due_date ?? null,
+    planned_for: t.planned_for ?? null,
+    notes: t.notes ?? null,
+    done: !!t.done_at,
+    done_at: t.done_at ?? null,
+    done_by: t.done_by_name ?? null,
+    source: t.source ?? null,
+    ref: t.ref ?? null,
+    updated_at: t.updated_at,
+    link: link(ctx, t.project_id ? `/projects/${t.project_id}/todos` : "/today"),
+  };
+}
+
+/** One list item by its id or its ref. Sub items are the sub's, not ours to change. */
+async function findItem(tx: Transaction, a: Args): Promise<R> {
+  const id = str(a, "id", 40);
+  const ref = str(a, "ref", REF_MAX);
+  if (!id && !ref) throw new ToolInputError("Give the item's id or its ref.");
+  if (id && !UUID.test(id)) throw new ToolInputError("id must be an item id from get_my_list.");
+  const found = id
+    ? await rows(tx, `${ITEM_SQL} where t.id = $1`, [id])
+    : await rows(tx, `${ITEM_SQL} where t.external_ref = $1`, [ref]);
+  if (!found.length) throw new ToolInputError(id ? "No list item has that id." : "No list item is linked to that ref.");
+  if (found[0].assigned_sub_id) throw new ToolInputError("That item is assigned to a sub, so only they or the office can change it.");
+  return found[0];
+}
+
+const itemArgs = {
+  id: { type: "string", description: "The item's id (from get_my_list or add_to_my_list)." },
+  ref: { type: "string", description: "Or the link of the task in Claude that the item is tied to." },
+};
+
+const addToMyList: Tool = {
+  name: "add_to_my_list",
+  title: "Add to my list",
+  writes: true,
+  description:
+    "Add one item to the shared list on the Today screen (everyone on staff sees it), on a job or as General. Give ref (the task's link in Claude) so it is never added twice: if an item already has that ref, or an open item on the same job has the same title, that item is returned instead of a new one.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      title: { type: "string", description: "What needs doing, in plain words." },
+      job: { type: "string", description: 'Job number, name or address. Leave out or say "general" for no job.' },
+      due_date: { type: "string", description: "Due date, YYYY-MM-DD (Alaska time). Optional." },
+      planned_for: { type: "string", description: "Day to put it on, YYYY-MM-DD. Optional; without either date it sits under No date." },
+      notes: { type: "string", description: "Optional notes." },
+      ref: { type: "string", description: "The task's link in Claude, so the two stay tied together." },
+    },
+    required: ["title"],
+    additionalProperties: false,
+  },
+  run: (a, ctx) =>
+    asUser(ctx.userId, async (tx) => {
+      const title = str(a, "title", 500);
+      if (!title) throw new ToolInputError("title is needed.");
+      const ref = str(a, "ref", REF_MAX);
+      const due = isoDay(a, "due_date") ?? null;
+      const planned = isoDay(a, "planned_for") ?? null;
+      const notes = str(a, "notes", 2000) ?? null;
+      const projectId = (await jobOrGeneral(tx, a)) ?? null;
+
+      if (ref) {
+        const linked = await rows(tx, `${ITEM_SQL} where t.external_ref = $1`, [ref]);
+        if (linked.length) return { status: "already_linked", item: shapeItem(ctx, linked[0]) };
+      }
+      const same = await rows(
+        tx,
+        `${ITEM_SQL} where t.done_at is null and t.assigned_sub_id is null and lower(t.title) = lower($1)
+           and t.project_id is not distinct from $2 order by t.created_at limit 1`,
+        [title, projectId],
+      );
+      if (same.length) {
+        if (ref && !same[0].ref) {
+          await tx.query("update public.todos set external_ref = $1, source = coalesce(source, 'claude') where id = $2", [ref, same[0].id]);
+          const [item] = await rows(tx, `${ITEM_SQL} where t.id = $1`, [same[0].id]);
+          return { status: "linked_existing", item: shapeItem(ctx, item) };
+        }
+        return { status: "already_on_list", item: shapeItem(ctx, same[0]) };
+      }
+      const [made] = await rows<{ id: string }>(
+        tx,
+        `insert into public.todos (title, project_id, kind, due_date, planned_for, notes, source, external_ref)
+         values ($1, $2, 'todo', $3, $4, $5, 'claude', $6) returning id`,
+        [title, projectId, due, planned, notes, ref ?? null],
+      );
+      const [item] = await rows(tx, `${ITEM_SQL} where t.id = $1`, [made.id]);
+      return { status: "added", item: shapeItem(ctx, item) };
+    }),
+};
+
+const setItemDone: Tool = {
+  name: "set_item_done",
+  title: "Mark list item done",
+  writes: true,
+  description: "Mark one list item done, or not done again (done: false). Find it by id or by ref.",
+  inputSchema: {
+    type: "object",
+    properties: { ...itemArgs, done: { type: "boolean", description: "true = done (default), false = not done." } },
+    additionalProperties: false,
+  },
+  run: (a, ctx) =>
+    asUser(ctx.userId, async (tx) => {
+      if (a.done != null && typeof a.done !== "boolean") throw new ToolInputError("done must be true or false.");
+      const done = a.done !== false;
+      const item = await findItem(tx, a);
+      if (!!item.done_at === done) return { status: "unchanged", item: shapeItem(ctx, item) };
+      const by = `${ctx.who || "Someone"} (via Claude)`.slice(0, 120);
+      await tx.query(
+        "update public.todos set done_at = case when $1 then now() else null end, done_by_name = case when $1 then $2 else null end where id = $3",
+        [done, by, item.id],
+      );
+      const [after] = await rows(tx, `${ITEM_SQL} where t.id = $1`, [item.id]);
+      return { status: done ? "done" : "reopened", item: shapeItem(ctx, after) };
+    }),
+};
+
+const moveListItem: Tool = {
+  name: "move_list_item",
+  title: "Move list item",
+  writes: true,
+  description:
+    'Change one list item\'s day, due date or job. Find it by id or by ref. Only what you give changes; "none" clears a date and job "general" takes it off a job.',
+  inputSchema: {
+    type: "object",
+    properties: {
+      ...itemArgs,
+      planned_for: { type: "string", description: 'Day to put it on, YYYY-MM-DD, or "none".' },
+      due_date: { type: "string", description: 'Due date, YYYY-MM-DD, or "none".' },
+      job: { type: "string", description: 'Job number, name or address, or "general".' },
+    },
+    additionalProperties: false,
+  },
+  run: (a, ctx) =>
+    asUser(ctx.userId, async (tx) => {
+      const item = await findItem(tx, a);
+      const planned = dayOrNone(a, "planned_for");
+      const due = dayOrNone(a, "due_date");
+      const job = await jobOrGeneral(tx, a);
+      if (planned === undefined && due === undefined && job === undefined) throw new ToolInputError("Give planned_for, due_date or job to change.");
+      await tx.query(
+        `update public.todos set
+           planned_for = case when $1 then $2::date else planned_for end,
+           due_date = case when $3 then $4::date else due_date end,
+           project_id = case when $5 then $6::uuid else project_id end
+         where id = $7`,
+        [planned !== undefined, planned ?? null, due !== undefined, due ?? null, job !== undefined, job ?? null, item.id],
+      );
+      const [after] = await rows(tx, `${ITEM_SQL} where t.id = $1`, [item.id]);
+      return { status: "moved", item: shapeItem(ctx, after) };
+    }),
+};
+
+const findListItems: Tool = {
+  name: "find_list_items",
+  title: "Find list items by ref",
+  description: "Look up list items, done or not, by the links of their tasks in Claude. Returns the ones found and the refs with no item.",
+  inputSchema: {
+    type: "object",
+    properties: { refs: { type: "array", items: { type: "string" }, description: "Up to 100 task links." } },
+    required: ["refs"],
+    additionalProperties: false,
+  },
+  run: (a, ctx) =>
+    asUser(ctx.userId, async (tx) => {
+      const raw = a.refs;
+      if (!Array.isArray(raw) || raw.some((r) => typeof r !== "string")) throw new ToolInputError("refs must be a list of text.");
+      const refs = [...new Set((raw as string[]).map((r) => r.trim().slice(0, REF_MAX)).filter(Boolean))].slice(0, 100);
+      if (!refs.length) throw new ToolInputError("Give at least one ref.");
+      const found = await rows(tx, `${ITEM_SQL} where t.external_ref = any($1::text[])`, [refs]);
+      const have = new Set(found.map((f) => f.ref as string));
+      return { items: found.map((f) => shapeItem(ctx, f)), not_found: refs.filter((r) => !have.has(r)) };
+    }),
+};
+
+export const TOOLS: Tool[] = [
+  getMyList, getNeedsAttention, listJobs, getJob, getSchedule, getScheduleChanges, getDailyLogs, search,
+  findListItems, addToMyList, setItemDone, moveListItem,
+];
