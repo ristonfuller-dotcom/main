@@ -60,3 +60,24 @@ describe("critical path", () => {
     expect(criticalPath([{ id: "x", start_date: null, end_date: null }]).finish).toBeNull();
   });
 });
+
+describe("estimated completion on Today", () => {
+  it("uses the last end date on the schedule, and flags a finish past the target", async () => {
+    const { estCompletion } = await import("@/lib/schedule");
+    const tasks = [
+      { start_date: "2027-01-01", end_date: "2027-01-10" },
+      { start_date: "2027-01-05", end_date: "2027-02-20", status: "done" },
+      { start_date: null, end_date: null, planned_days: 5 },
+    ];
+    expect(estCompletion(tasks, null)).toEqual({ date: "2027-02-20", from: "schedule", target: null, late: false });
+    expect(estCompletion(tasks, "2027-02-01")).toEqual({ date: "2027-02-20", from: "schedule", target: "2027-02-01", late: true });
+    expect(estCompletion(tasks, "2027-03-01")?.late).toBe(false);
+  });
+
+  it("falls back to the job's target finish, and shows nothing with neither", async () => {
+    const { estCompletion } = await import("@/lib/schedule");
+    expect(estCompletion([{ start_date: null, end_date: null }], "2027-04-15")).toEqual({ date: "2027-04-15", from: "target", target: "2027-04-15", late: false });
+    expect(estCompletion([], null)).toBeNull();
+    expect(estCompletion([], "")).toBeNull();
+  });
+});

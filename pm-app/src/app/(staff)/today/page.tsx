@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { jobProgress, type ProgressTask } from "@/lib/schedule";
+import { estCompletion, jobProgress, type ProgressTask } from "@/lib/schedule";
 import { requireStaff } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { clientFeaturesOn } from "@/lib/settings";
@@ -31,7 +31,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   // Open items, plus ones finished since yesterday (for "Done today").
   const since = new Date(Date.now() - 2 * 86400000).toISOString();
   const [projects, openTodos, doneTodos, tasks, subInv, sels, scopes, bids, cos, cinv, draws, subs, contracts, totals] = await Promise.all([
-    supabase.from("projects").select("id, name, status").order("name"),
+    supabase.from("projects").select("id, name, status, target_date").order("name"),
     supabase.from("todos").select("*").is("done_at", null).order("created_at"),
     supabase.from("todos").select("*").gte("done_at", since).order("created_at"),
     supabase.from("schedule_tasks").select("id, project_id, name, start_date, end_date, status, sub_id, percent_complete").order("start_date"),
@@ -47,7 +47,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
     // Budget, spent and last daily log per job, added up by the database.
     supabase.from("project_totals").select("project_id, budgeted, spent, last_log"),
   ]);
-  const jobs = (projects.data ?? []) as { id: string; name: string; status: ProjectStatus }[];
+  const jobs = (projects.data ?? []) as { id: string; name: string; status: ProjectStatus; target_date: string | null }[];
   const jobName = new Map(jobs.map((j) => [j.id, j.name]));
   const subName = new Map(((subs.data ?? []) as R[]).map((s) => [s.id as string, s.name as string]));
   const open = (openTodos.data ?? []) as Todo[];
@@ -78,6 +78,19 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   const tasksByJob = new Map<string, ProgressTask[]>();
   for (const t of everyTask) tasksByJob.set(t.project_id, [...(tasksByJob.get(t.project_id) ?? []), t]);
   const activeJobs = jobs.filter((j) => ACTIVE.includes(j.status));
+
+  // Estimated completion per job: the schedule's finish, else the job's target
+  // finish. Red when the schedule runs past the target. Nothing when neither.
+  const estDone = (j: (typeof jobs)[number]) => {
+    const e = estCompletion(tasksByJob.get(j.id) ?? [], j.target_date);
+    if (!e) return null;
+    const why = e.from === "schedule" ? "Last end date on the schedule" : "The job's target finish (no schedule dates yet)";
+    return (
+      <div className={`small est-done ${e.late ? "late" : "muted"}`} title={why}>
+        Est. done {date(e.date)}{e.late && ` · target ${date(e.target)}`}
+      </div>
+    );
+  };
 
   // Money at a glance: billed = costs recorded on the job (approved sub
   // invoices and imported bills); the total is the job budget, which already
@@ -153,7 +166,10 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
             const goldFits = 100 - w >= 22;
             return (
               <div key={j.id} className="money-row">
-                <Link href={`/projects/${j.id}/budget`} className="money-job">{j.name}</Link>
+                <div>
+                  <Link href={`/projects/${j.id}/budget`} className="money-job">{j.name}</Link>
+                  {estDone(j)}
+                </div>
                 {m.total ? (
                   <div className="money-wrap">
                     <div className={`money-bar${over ? " over" : ""}`} title={`${money(m.billed)} billed of ${money(m.total)}`}>
@@ -281,6 +297,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
                       {progress !== null ? <><strong>{progress}% complete</strong><div className="progress"><span style={{ width: `${progress}%` }} /></div></> : "No schedule"}
                       {lateN > 0 && <span className="late"> · {lateN} late</span>}
                       {next && <div className="muted">Next: {next.name}</div>}
+                      {estDone(j)}
                     </td>
                     <td className="right"><Link href={`/projects/${j.id}/todos`}>{items}</Link></td>
                     <td className={`small nowrap${stale ? " late" : ""}`}>{log ? date(log) : "None yet"}</td>

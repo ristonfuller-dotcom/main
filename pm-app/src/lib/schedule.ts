@@ -71,3 +71,18 @@ export function criticalPath(tasks: PathTask[]): PathInfo {
   }
   return { finish: new Date(finish * 86400000).toISOString().slice(0, 10), slack, critical };
 }
+
+// Estimated completion for a job, shown on Today.
+// It is the schedule's finish (the last end date on the chart, same as the
+// schedule page). A job with no dated tasks falls back to the job's
+// "Target finish". Late is true when the schedule finishes after that target.
+export type EstDone = { date: string; from: "schedule" | "target"; target: string | null; late: boolean };
+
+export function estCompletion(tasks: ProgressTask[], target: string | null | undefined): EstDone | null {
+  const ends = tasks.filter(isDated).map((t) => t.end_date);
+  const finish = ends.length ? ends.reduce((a, b) => (b > a ? b : a)) : null;
+  const t = target || null;
+  if (finish) return { date: finish, from: "schedule", target: t, late: Boolean(t && finish > t) };
+  if (t) return { date: t, from: "target", target: t, late: false };
+  return null;
+}
