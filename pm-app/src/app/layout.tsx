@@ -2,6 +2,8 @@ import type { Metadata, Viewport } from "next";
 import { cookies } from "next/headers";
 import "./globals.css";
 import "./looks.css";
+import "./phone.css";
+import { PhoneTables } from "@/components/PhoneTables";
 import { LOOK_COOKIE, lookFor } from "@/lib/look";
 
 export const metadata: Metadata = {
@@ -29,7 +31,10 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;700;800&display=swap" rel="stylesheet" />
         {look.font ? <link href={look.font} rel="stylesheet" /> : null}
       </head>
-      <body>{children}</body>
+      <body>
+        {children}
+        <PhoneTables />
+      </body>
     </html>
   );
 }
