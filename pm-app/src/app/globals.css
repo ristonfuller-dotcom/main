@@ -476,3 +476,18 @@ input, select, textarea { border: 1.5px solid #9a9993; border-radius: 3px; }
 .look-sw-d { background: #0d3b66 repeating-linear-gradient(90deg, rgba(255,255,255,.35) 0 1px, transparent 1px 12px); }
 .look-sw-e { background: repeating-linear-gradient(-45deg, #ff5a1f 0 10px, #111 10px 20px); }
 .look-sw-f { background: linear-gradient(90deg, #070b1a, #7a5cff, #47c8ff, #5cf2b0); }
+
+/* Jarvis morning greeting banner (components/MorningGreeting.tsx) */
+.jarvis-hello {
+  position: fixed; top: 16px; left: 50%; transform: translateX(-50%); z-index: 1000;
+  background: #111; color: #fff; border: 1px solid var(--gold); border-radius: 999px;
+  padding: 0.5rem 1.1rem; font-weight: 600; box-shadow: 0 0 24px rgba(217, 165, 32, 0.45);
+  animation: jarvis-in 7s ease forwards; pointer-events: none; white-space: nowrap;
+}
+.jarvis-name { color: var(--gold); text-transform: uppercase; letter-spacing: 0.12em; font-size: 0.75rem; margin-right: 0.4rem; }
+@keyframes jarvis-in {
+  0% { opacity: 0; transform: translate(-50%, -8px); }
+  10%, 80% { opacity: 1; transform: translate(-50%, 0); }
+  100% { opacity: 0; transform: translate(-50%, -4px); }
+}
+@media (prefers-reduced-motion: reduce) { .jarvis-hello { animation: none; } }
