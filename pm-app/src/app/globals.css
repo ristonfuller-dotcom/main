@@ -193,7 +193,7 @@ tr.dim td { color: var(--muted); }
 .money-under .gold-text { color: #8a6400; margin-left: auto; }
 .money-pct { text-align: right; font-variant-numeric: tabular-nums; }
 .money-total { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem; padding-top: 0.6rem; font-weight: 700; }
-@media (max-width: 640px) { .money-row { grid-template-columns: 1fr 3rem; } .money-row .money-wrap, .money-row > .small { grid-column: 1 / -1; grid-row: 2; } .money-bar .billed, .money-bar .left { font-size: 0; } .money-under { display: flex !important; } .money-under .fits { visibility: visible; } }
+@media (max-width: 640px) { .money-row { grid-template-columns: 1fr 3rem; } .money-row .money-wrap, .money-row > .small { grid-column: 1 / -1; grid-row: 2; } .money-bar .billed, .money-bar .left, .money-bar .over-part { font-size: 0; } .money-under { display: flex !important; } .money-under .fits { visibility: visible; } }
 .stat { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.7rem 0.8rem; }
 .stat .label { font-size: 0.78rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.03em; }
 .stat .value { font-size: 1.25rem; font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -463,6 +463,9 @@ input, select, textarea { border: 1.5px solid #9a9993; border-radius: 3px; }
 .crit-note { color: var(--bad); font-weight: 700; }
 .swatch.crit { background: #f6c6c1; border: 2px solid var(--bad) !important; }
 
+/* Wide comparison tables: keep the row names in view while scrolling sideways. */
+.sticky-first td:first-child, .sticky-first th:first-child { position: sticky; left: 0; background: var(--surface); z-index: 1; }
+
 /* Settings > Look picker */
 .look-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 0.6rem; }
 .look-opt { display: flex; flex-direction: column; align-items: flex-start; gap: 0.3rem; text-align: left; font: inherit; color: inherit; background: var(--surface); border: 2px solid var(--border); border-radius: var(--radius); padding: 0.7rem; cursor: pointer; }
@@ -491,3 +494,19 @@ input, select, textarea { border: 1.5px solid #9a9993; border-radius: 3px; }
   100% { opacity: 0; transform: translate(-50%, -4px); }
 }
 @media (prefers-reduced-motion: reduce) { .jarvis-hello { animation: none; } }
+
+/* Projected final cost box (job overview + Budget page) */
+.projected { margin-bottom: 1rem; }
+.projected.banner-bad { align-items: stretch; }
+.projected-ok { border-left: 4px solid var(--good); }
+.projected-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 1rem; flex-wrap: wrap; width: 100%; }
+.projected-label { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.03em; color: var(--muted); font-weight: 700; }
+.projected-value { font-size: 1.6rem; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1.2; }
+.projected-vs { text-align: right; }
+.projected-diff { font-size: 1.1rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.good-text { color: var(--good); }
+.basis { display: block; font-size: 0.72rem; color: var(--muted); font-weight: 400; }
+.money-proj { margin-top: 0.15rem; }
+.money-bar .over-part { background: var(--bad); color: #fff; display: flex; align-items: center; justify-content: flex-end; padding: 0 0.5rem; white-space: nowrap; overflow: hidden; }
+.sw.track { background: #ece7d6; border: 1px solid var(--border); }
+.money-bar .under-part { background: #ece7d6; }

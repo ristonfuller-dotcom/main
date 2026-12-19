@@ -204,7 +204,8 @@ export function invoicePayload(i: InvoiceInput, ids: { customerId: string; itemI
 
 const csvCell = (v: unknown) => {
   const s = v === null || v === undefined ? "" : String(v);
-  const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s; // keep spreadsheet formulas from running
+  // Keep spreadsheet formulas from running; plain numbers (credits like -12.50) stay numbers.
+  const safe = /^[=+\-@\t\r]/.test(s) && !/^-\d+(\.\d+)?$/.test(s) ? `'${s}` : s;
   return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 };
 export const toCsv = (rows: unknown[][]) => rows.map((r) => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
