@@ -1,5 +1,8 @@
 import type { Metadata, Viewport } from "next";
+import { cookies } from "next/headers";
 import "./globals.css";
+import "./looks.css";
+import { LOOK_COOKIE, lookFor } from "@/lib/look";
 
 export const metadata: Metadata = {
   title: { default: "Job Manager", template: "%s · Job Manager" },
@@ -13,15 +16,18 @@ export const viewport: Viewport = {
   themeColor: "#111111",
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  // Settings > Look: each person picks a look; it is kept in a cookie on their device.
+  const look = lookFor((await cookies()).get(LOOK_COOKIE)?.value);
   return (
-    <html lang="en">
+    <html lang="en" data-look={look.id || undefined}>
       <head>
         {/* Archivo is the Hi-vis lettering. Without internet it falls back to the system font. */}
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="" />
         {/* eslint-disable-next-line @next/next/no-page-custom-font -- app router root layout loads it for every page */}
         <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;700;800&display=swap" rel="stylesheet" />
+        {look.font ? <link href={look.font} rel="stylesheet" /> : null}
       </head>
       <body>{children}</body>
     </html>

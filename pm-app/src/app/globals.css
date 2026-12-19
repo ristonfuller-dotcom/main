@@ -465,3 +465,17 @@ input, select, textarea { border: 1.5px solid #9a9993; border-radius: 3px; }
 
 /* Wide comparison tables: keep the row names in view while scrolling sideways. */
 .sticky-first td:first-child, .sticky-first th:first-child { position: sticky; left: 0; background: var(--surface); z-index: 1; }
+
+/* Settings > Look picker */
+.look-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 0.6rem; }
+.look-opt { display: flex; flex-direction: column; align-items: flex-start; gap: 0.3rem; text-align: left; font: inherit; color: inherit; background: var(--surface); border: 2px solid var(--border); border-radius: var(--radius); padding: 0.7rem; cursor: pointer; }
+.look-opt:hover { border-color: var(--text); }
+.look-opt.on { border-color: var(--gold); box-shadow: 0 0 0 2px var(--gold); }
+.look-swatch { width: 100%; height: 30px; border-radius: 4px; border: 1px solid rgba(0,0,0,.15); }
+.look-sw-current { background: linear-gradient(90deg, #111 0 40%, #d9a520 40% 60%, #f2f1ec 60%); }
+.look-sw-a { background: linear-gradient(90deg, #111 0 30%, #f4f3ef 30% 85%, #d9a520 85%); }
+.look-sw-b { background: linear-gradient(90deg, #0f1011 0 75%, #d9a520 75%); }
+.look-sw-c { background: linear-gradient(90deg, #fafafa 0 30%, #fff 30% 85%, #d9a520 85%); }
+.look-sw-d { background: #0d3b66 repeating-linear-gradient(90deg, rgba(255,255,255,.35) 0 1px, transparent 1px 12px); }
+.look-sw-e { background: repeating-linear-gradient(-45deg, #ff5a1f 0 10px, #111 10px 20px); }
+.look-sw-f { background: linear-gradient(90deg, #070b1a, #7a5cff, #47c8ff, #5cf2b0); }
