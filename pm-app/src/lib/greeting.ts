@@ -8,6 +8,8 @@
 export const GREET_OFF_KEY = "jm_greet_off"; // "1" = switched off on this device
 // Alaska date (YYYY-MM-DD) of the last morning greeting. Renamed when the greeting changes, so the next morning open plays it once.
 export const GREET_DAY_KEY = "jm_greet_day5";
+// "1" = Settings > Play on next open: the greeting plays the next time Job Manager opens, at any hour, then this clears.
+export const GREET_NEXT_KEY = "jm_greet_next";
 
 const TZ = "America/Anchorage";
 
