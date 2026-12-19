@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { GREET_DAY_KEY, GREET_OFF_KEY, GREET_SOUNDS, GREET_SOUND_KEY, type GreetSound, greetingLine } from "@/lib/greeting";
+import { GREET_NEXT_KEY, GREET_OFF_KEY, GREET_SOUNDS, GREET_SOUND_KEY, type GreetSound, greetingLine } from "@/lib/greeting";
 import { playGreeting, savedSound, stopGreeting } from "@/components/MorningGreeting";
 import { removeGreetingAudio, uploadGreetingAudio } from "./actions";
 
@@ -88,10 +88,10 @@ export function GreetingSetting({ fullName, music, voice, night: nightFile }: { 
           type="button"
           className="btn"
           disabled={!on}
-          title={on ? "Plays again the next time you open Job Manager this morning" : "Turn the greeting on first"}
+          title={on ? "Plays the next time you open Job Manager, any time of day" : "Turn the greeting on first"}
           onClick={() => {
             try {
-              window.localStorage.removeItem(GREET_DAY_KEY);
+              window.localStorage.setItem(GREET_NEXT_KEY, "1");
             } catch {}
             setArmed(true);
           }}
@@ -101,7 +101,7 @@ export function GreetingSetting({ fullName, music, voice, night: nightFile }: { 
       </div>
       {armed ? (
         <p className="success" style={{ margin: 0 }}>
-          Ready. Close this tab, then open Job Manager in a new tab before noon. It plays once (click the page if your browser holds the sound).
+          Ready. Reload this page or open Job Manager in a new tab, at any time of day. It plays once (click the page if your browser holds the sound).
         </p>
       ) : null}
 

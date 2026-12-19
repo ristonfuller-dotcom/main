@@ -5,6 +5,7 @@ import { playAwakening } from "./awakening";
 import { playAngelChoir, playCrystalShimmer, playDeepSpace } from "./ethereal";
 import {
   GREET_DAY_KEY,
+  GREET_NEXT_KEY,
   GREET_OFF_KEY,
   GREET_SOUND_KEY,
   type GreetSound,
@@ -249,7 +250,9 @@ export function MorningGreeting({ fullName, audioUrl, voiceUrl }: { fullName: st
     }
     const off = () => store.getItem(GREET_OFF_KEY) === "1";
     // Rechecked at the moment of playing, so a second tab that already greeted stays quiet.
-    const due = () => !off() && store.getItem(GREET_DAY_KEY) !== alaskaDay() && isMorning(alaskaHour());
+    // "Play on next open" plays at any hour; otherwise once a morning.
+    const asked = () => store.getItem(GREET_NEXT_KEY) === "1";
+    const due = () => !off() && (asked() || (store.getItem(GREET_DAY_KEY) !== alaskaDay() && isMorning(alaskaHour())));
     if (!due()) return;
 
     const MAX_TRIES = 3; // per page load; a failed morning is never marked, so a reload can try again
@@ -274,6 +277,7 @@ export function MorningGreeting({ fullName, audioUrl, voiceUrl }: { fullName: st
           // Only now is this morning used up.
           try {
             store.setItem(GREET_DAY_KEY, alaskaDay());
+            store.removeItem(GREET_NEXT_KEY);
           } catch {}
           cleanup();
         } else if (tries >= MAX_TRIES) cleanup();
