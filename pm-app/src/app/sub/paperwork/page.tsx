@@ -1,0 +1,88 @@
+import { date } from "@/lib/format";
+import { loadPortal } from "@/lib/sub-portal";
+import { sendPaperwork } from "../actions";
+
+export const metadata = { title: "Paperwork" };
+
+/** The sub's insurance, workers comp and W-9. Missing or expired = no invoices. */
+export default async function SubPaperworkPage({ searchParams }: { searchParams: Promise<{ error?: string; saved?: string }> }) {
+  const { error, saved } = await searchParams;
+  const p = await loadPortal();
+  const [{ data: mine }, { data: myDocs }] = await Promise.all([
+    p.supabase.from("subs").select("insurance_expires, workers_comp_expires, workers_comp_exempt, w9_received").eq("id", p.me.sub_id).maybeSingle(),
+    p.supabase.from("documents").select("id, file_name, doc_kind").eq("sub_id", p.me.sub_id).order("created_at", { ascending: false }),
+  ]);
+  const docs = ((myDocs ?? []) as { id: string; file_name: string; doc_kind: string }[]).filter((d) => d.doc_kind === "insurance" || d.doc_kind === "w9");
+  const expired = (d: unknown) => typeof d === "string" && d < p.today;
+  const rows = [
+    {
+      what: "Liability insurance",
+      ok: !!mine?.insurance_expires && !expired(mine.insurance_expires),
+      note: mine?.insurance_expires ? `${expired(mine.insurance_expires) ? "Expired" : "Good until"} ${date(mine.insurance_expires as string)}` : "Not on file",
+    },
+    {
+      what: "Workers comp",
+      ok: !!mine?.workers_comp_exempt || (!!mine?.workers_comp_expires && !expired(mine.workers_comp_expires)),
+      note: mine?.workers_comp_exempt
+        ? "Not needed: no employees"
+        : mine?.workers_comp_expires
+          ? `${expired(mine.workers_comp_expires) ? "Expired" : "Good until"} ${date(mine.workers_comp_expires as string)}`
+          : "Not on file",
+    },
+    { what: "W-9", ok: !!mine?.w9_received, note: mine?.w9_received ? "On file" : "Not on file" },
+  ];
+  return (
+    <>
+      <h1>Paperwork</h1>
+      {error && <p className="error">{error}</p>}
+      {saved && (p.paper.blocked ? (
+        <p className="error">Saved, but invoices are still locked. Still needed: {p.paper.missing.join("; ")}.</p>
+      ) : (
+        <p className="success">Thanks, your paperwork is saved. You can send invoices.</p>
+      ))}
+      <p style={{ marginTop: 0 }}>
+        <strong>No paperwork, no invoice.</strong> We can&apos;t take or pay an invoice while your liability insurance, workers comp or W-9 is
+        missing or expired.
+      </p>
+      <ul className="paper-list">
+        {rows.map((r) => (
+          <li key={r.what} className={r.ok ? "ok" : "bad"}>
+            <span className="paper-mark" aria-hidden="true">{r.ok ? "✓" : "✕"}</span>
+            <strong>{r.what}</strong>
+            <span>{r.note}</span>
+          </li>
+        ))}
+      </ul>
+
+      <form action={sendPaperwork} className="card stack" id="paperwork">
+        <h2 style={{ margin: 0 }}>Update it</h2>
+        <p className="small muted" style={{ margin: 0 }}>
+          Your insurance agent can send you a certificate of insurance (COI). One certificate usually shows both your liability insurance and your
+          workers comp, with their end dates. On a phone you can take a photo of it.
+        </p>
+        <div className="form-grid">
+          <label>Liability insurance good until<input type="date" name="insurance_expires" defaultValue={(mine?.insurance_expires as string) ?? ""} /></label>
+          <label>Workers comp good until<input type="date" name="workers_comp_expires" defaultValue={(mine?.workers_comp_expires as string) ?? ""} /></label>
+          <label className="wide check">
+            <input type="checkbox" name="workers_comp_exempt" defaultChecked={!!mine?.workers_comp_exempt} /> I have no employees, so I don&apos;t carry workers comp
+          </label>
+          <label>Certificate of insurance (PDF or photo)<input type="file" name="insurance_file" accept="application/pdf,image/jpeg,image/png" /></label>
+          <label>
+            W-9 (PDF or photo)
+            {mine?.w9_received ? <span className="small" style={{ fontWeight: 400 }}> We have yours. Send a new one only if it changed.</span> : null}
+            <input type="file" name="w9_file" accept="application/pdf,image/jpeg,image/png" />
+          </label>
+        </div>
+        {docs.length > 0 && (
+          <div className="small">
+            On file:{" "}
+            {docs.map((d) => (
+              <a key={d.id} href={`/files/${d.id}`} target="_blank" rel="noopener noreferrer" style={{ marginRight: 8 }}>📄 {d.file_name}</a>
+            ))}
+          </div>
+        )}
+        <div><button className="btn primary">Save paperwork</button></div>
+      </form>
+    </>
+  );
+}

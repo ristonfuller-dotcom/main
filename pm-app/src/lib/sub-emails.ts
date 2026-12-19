@@ -222,7 +222,7 @@ export async function runDailyChecks(origin?: string) {
         body: p.expired
           ? `The ${p.what} we have on file ended ${day(p.ends)}. Invoices can't be paid until we have the new one. Please upload your new certificate in your portal.`
           : `The ${p.what} we have on file ends ${day(p.ends)}. When it renews, please upload the new certificate in your portal so your payments don't stop.`,
-        linkPath: "/sub#paperwork",
+        linkPath: "/sub/paperwork",
         dedupeKey: `${p.expired ? "paper_expired" : "paper_30"}:${p.id}:${p.what}:${String(p.ends).slice(0, 10)}`,
       },
       origin,

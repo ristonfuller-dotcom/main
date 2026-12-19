@@ -371,7 +371,7 @@ a:hover { color: #111; }
   .tabbar > a, .tab-more > summary { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 52px; color: #cfcfcf; font-weight: 800; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.03em; text-decoration: none; border-radius: 3px; list-style: none; cursor: pointer; position: relative; }
   .tab-more > summary::-webkit-details-marker { display: none; }
   .tabbar > a.on, .tab-more.on > summary, .tab-more[open] > summary { color: #111; background: var(--gold); }
-  .tabbar > a .nav-count { position: absolute; top: 4px; right: 18%; }
+  .tabbar > a .nav-count, .tab-more > summary .nav-count { position: absolute; top: 4px; right: 18%; }
   .tab-menu { position: fixed; left: 0.5rem; right: 0.5rem; bottom: calc(4.6rem + env(safe-area-inset-bottom, 0px)); background: #111; border: 2px solid var(--gold); border-radius: 4px; padding: 0.4rem; display: flex; flex-direction: column; gap: 2px; max-height: 70vh; overflow-y: auto; }
   .tab-menu a { padding: 0.8rem 0.8rem; font-size: 0.95rem; }
   .tab-menu a.on { background: var(--gold); color: #111; }
@@ -476,3 +476,52 @@ input, select, textarea { border: 1.5px solid #9a9993; border-radius: 3px; }
 .look-sw-d { background: #0d3b66 repeating-linear-gradient(90deg, rgba(255,255,255,.35) 0 1px, transparent 1px 12px); }
 .look-sw-e { background: repeating-linear-gradient(-45deg, #ff5a1f 0 10px, #111 10px 20px); }
 .look-sw-f { background: linear-gradient(90deg, #070b1a, #7a5cff, #47c8ff, #5cf2b0); }
+
+/* ---------- Sub portal (Home "Do this next", cards instead of tables) ---------- */
+.todo-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.6rem; }
+.todo { display: grid; grid-template-columns: 2rem minmax(0, 1fr) auto; gap: 0.75rem; align-items: center; padding: 0.75rem; border: 2px solid var(--line); border-radius: var(--radius); background: var(--surface, #fff); }
+.todo-n { display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: 50%; background: var(--gold); color: #111; font-weight: 800; }
+.todo-body { display: flex; flex-direction: column; gap: 0.15rem; }
+.todo.bad { border-color: var(--bad); background: #fdecea; }
+.todo.bad .todo-n { background: var(--bad); color: #fff; }
+.todo.bad strong { color: #7a1c14; }
+.todo.info { opacity: 0.8; }
+.plain-list { list-style: none; margin: 0; padding: 0; }
+.plain-list li { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.6rem 0; border-top: 1px solid var(--border, #ddd); }
+.plain-list li:first-child { border-top: 0; }
+.late { color: var(--bad); font-weight: 700; }
+.item-cards { list-style: none; margin: 0 0 1rem; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 0.75rem; }
+.item-cards > li.card { margin: 0; display: flex; flex-direction: column; gap: 0.5rem; }
+.item-cards > li.card.inner { border-width: 1px; }
+.item-cards > li.card.to-sign { border: 2px solid var(--bad); }
+.item-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 0.5rem; }
+.item-title { font-weight: 800; font-size: 1.05rem; }
+.item-facts { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; }
+.bill-bar { height: 8px; background: #e7e4da; border-radius: 4px; overflow: hidden; }
+.bill-bar span { display: block; height: 100%; background: var(--gold); }
+.paper-list { list-style: none; margin: 0 0 1rem; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 0.6rem; }
+.paper-list li { display: grid; grid-template-columns: 2rem 1fr; gap: 0 0.6rem; align-items: center; padding: 0.75rem; border-radius: var(--radius); border: 2px solid; }
+.paper-list li > :not(.paper-mark) { grid-column: 2; }
+.paper-list .paper-mark { grid-row: span 2; display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: 50%; font-weight: 800; color: #fff; }
+.paper-list li.ok { border-color: var(--good); background: #e8f5ee; }
+.paper-list li.ok .paper-mark { background: var(--good); }
+.paper-list li.bad { border-color: var(--bad); background: #fdecea; color: #7a1c14; }
+.paper-list li.bad .paper-mark { background: var(--bad); }
+a.sub-money { color: inherit; text-decoration: none; margin-bottom: 1rem; }
+a.sub-money:hover .stat { border-color: var(--gold); }
+.waiver-open { display: flex; flex-direction: column; gap: 0.75rem; }
+.waiver-open > summary { list-style: none; width: fit-content; }
+.waiver-open > summary::-webkit-details-marker { display: none; }
+.waiver-open[open] > summary { display: none; }
+@media (max-width: 640px) {
+  .todo { grid-template-columns: 2rem minmax(0, 1fr); }
+  .todo > .btn { grid-column: 1 / -1; text-align: center; }
+  .plain-list li { flex-wrap: wrap; }
+}
+/* On Home the red step 1 already says it: don't stack a second red box above it. */
+.sub-portal main.page:has(.todo.bad) > .banner-bad:first-child { display: none; }
+/* The paperwork page already shows what's missing; when the red lock banner is up, the yellow reminder is noise. */
+.sub-portal main.page:has(.paper-list) > .banner-bad:first-child { display: none; }
+.sub-portal main.page:has(> .banner-bad:first-child) .paper-rule { display: none; }
+.paper-ok { color: var(--good); font-weight: 700; margin: 0 0 1rem; }
+.paper-ok span { display: inline-grid; place-items: center; width: 1.3rem; height: 1.3rem; border-radius: 50%; background: var(--good); color: #fff; margin-right: 0.3rem; }
