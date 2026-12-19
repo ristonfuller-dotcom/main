@@ -5,6 +5,7 @@ import { getProfile } from "@/lib/auth";
 import { CONTRACT_TYPE_LABEL, ESTIMATE_STATUS_LABEL, PROJECT_STATUS_LABEL, date, money, pct } from "@/lib/format";
 import type { Client, Estimate, Project } from "@/lib/types";
 import { loadBudget } from "@/lib/budget";
+import { ProjectedFinal } from "@/components/ProjectedFinal";
 import { round2 } from "@/lib/estimate-math";
 import { deleteProject, updateProject } from "../actions";
 import { createEstimate } from "../../estimates/actions";
@@ -237,6 +238,8 @@ export default async function ProjectPage({
           </div>
         )}
       </section>
+
+      <ProjectedFinal f={budget.forecast} jobDone={budget.jobDone} budgetHref={`/projects/${p.id}/budget`} sf={sf} />
 
       <div className="stats" style={{ marginBottom: "1rem" }}>
         {c ? (
