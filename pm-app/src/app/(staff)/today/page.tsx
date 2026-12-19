@@ -110,6 +110,10 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   const all = activeJobs.reduce((a, j) => { const m = moneyOf(j.id); return { total: a.total + m.total, billed: a.billed + m.billed }; }, { total: 0, billed: 0 });
   const allPct = all.total ? Math.round((all.billed / all.total) * 100) : null;
 
+  // Owner only: the company name goes on contracts, lien waivers, invites and sub emails.
+  const { data: company } = me.role === "owner" ? await supabase.from("company_settings").select("name").maybeSingle() : { data: null };
+  const noCompanyName = me.role === "owner" && (!company?.name?.trim() || company.name.trim() === "Your Company");
+
   // Jobs you can put an item on (plus whatever job an item is already on).
   const pickJobs = jobs.filter((j) => j.status !== "done" && j.status !== "lost");
 
@@ -156,6 +160,12 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
           <p className="muted small" style={{ margin: "0.25rem 0 0" }}>{new Date(`${today}T12:00:00`).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })} · {me.full_name || me.email}</p>
         </div>
       </div>
+      {noCompanyName && (
+        <p className="notice small">
+          Add your company name in <Link href="/settings">Settings</Link>. Until then contracts say &ldquo;The Contractor&rdquo;,
+          lien waivers can say &ldquo;Owner&rdquo;, and invites and sub emails leave the name out.
+        </p>
+      )}
       {error && <p className="error">{error}</p>}
 
       {activeJobs.length > 0 && (

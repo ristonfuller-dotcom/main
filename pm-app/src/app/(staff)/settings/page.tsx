@@ -115,7 +115,7 @@ export default async function SettingsPage({
           <div className="form-grid">
             <label>
               Company name
-              <input name="name" defaultValue={c.name} />
+              <input name="name" defaultValue={c.name === "Your Company" ? "" : c.name} placeholder="MARS Investments LLC" />
             </label>
             <label>
               Phone
