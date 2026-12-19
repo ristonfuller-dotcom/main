@@ -8,6 +8,7 @@ import { playGreeting } from "@/components/MorningGreeting";
 export function GreetingSetting({ fullName }: { fullName: string | null }) {
   const [on, setOn] = useState(true);
   const [ready, setReady] = useState(false);
+  const [armed, setArmed] = useState(false);
   useEffect(() => {
     try {
       setOn(window.localStorage.getItem(GREET_OFF_KEY) !== "1");
@@ -40,17 +41,22 @@ export function GreetingSetting({ fullName }: { fullName: string | null }) {
         <button
           type="button"
           className="btn"
-          title="Plays again the next time you open a page today"
+          title="Plays again the next time you open Job Manager today"
           onClick={() => {
             try {
               window.localStorage.removeItem(GREET_DAY_KEY);
             } catch {}
-            window.location.href = "/today";
+            setArmed(true);
           }}
         >
-          Test the morning open
+          Play on next open
         </button>
       </div>
+      {armed ? (
+        <p className="success" style={{ margin: 0 }}>
+          Ready. Close this tab, then open Job Manager in a new tab. It plays once (tap the page if your browser holds the sound).
+        </p>
+      ) : null}
     </div>
   );
 }
