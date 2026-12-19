@@ -275,7 +275,16 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
 
       <h2>Every job</h2>
       <section className="card table-wrap">
-        {activeJobs.length === 0 ? <p className="muted">No active jobs yet. Start one on <Link href="/projects/new">Jobs → New job</Link>.</p> : (
+        {activeJobs.length === 0 ? (
+          jobs.length === 0 ? (
+            <p className="muted">No jobs yet. Start one on <Link href="/projects/new">Jobs → New job</Link>.</p>
+          ) : (
+            <p className="muted">
+              No job is set to Ready to build, Building or Punch list yet. Open a job on <Link href="/projects">Jobs</Link>{" "}
+              and change its status to show it here.
+            </p>
+          )
+        ) : (
           <table>
             <thead>
               <tr><th>Job</th><th>Status</th><th>Schedule</th><th className="right">Open items</th><th>Last daily log</th></tr>
