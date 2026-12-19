@@ -9,6 +9,7 @@ import { asUser } from "@/lib/local/db";
 import { todayLocal, PROJECT_STATUS_LABEL, type ProjectStatus } from "@/lib/format";
 import { jobProgress, type ProgressTask } from "@/lib/schedule";
 import { myList, needsAttention } from "@/lib/today";
+import { benchByTrade, scorecards, tradeGroup, type ScorecardData, type Scorecard } from "@/lib/scorecard";
 
 export const MAX_ROWS = 200;
 
@@ -462,6 +463,91 @@ const search: Tool = {
     }),
 };
 
+const ISO = (col: string) => `to_char(${col} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`;
+
+function shapeCard(ctx: Ctx, s: Scorecard) {
+  const r = (f: number | null) => (f == null ? null : Math.round(f * 1000) / 10);
+  return {
+    sub: s.sub.name,
+    trade: s.trade,
+    grade: s.grade,
+    score: s.score,
+    parts: s.parts.map((p) => ({ part: p.label, score: p.score, why: p.why })),
+    invited: s.invited,
+    bids_sent: s.bids,
+    said_no: s.saidNo,
+    never_answered: s.ghosted,
+    bid_rate_pct: r(s.bidRate),
+    median_days_to_bid: s.daysToBid,
+    won: s.wins,
+    win_rate_pct: r(s.winRate),
+    low_bid_count: s.lowest,
+    packages_with_other_bids: s.compared,
+    avg_pct_above_low_bid: r(s.vsLow),
+    contracts: s.contracts.length,
+    bid_total: s.bidTotal,
+    contract_total_now: s.currentTotal,
+    change_orders: s.changeOrders,
+    change_order_total: s.changeOrderTotal,
+    final_vs_bid_pct: r(s.growth),
+    billed_over_contract: s.billedOver,
+    tasks_finished: s.finishedTasks,
+    tasks_on_time: s.onTime,
+    avg_days_late: s.avgDaysLate == null ? null : Math.round(s.avgDaysLate * 10) / 10,
+    tasks_late_now: s.lateNow,
+    paperwork: s.paperwork,
+    paperwork_issues: s.paperworkIssues,
+    link: link(ctx, `/subs/${s.sub.id}`),
+  };
+}
+
+const getSubScorecard: Tool = {
+  name: "get_sub_scorecard",
+  title: "Sub scorecard",
+  description:
+    "How subs have done for us, ranked by trade: grade (A-F) and score, bid rate, days to bid, win rate, how far above the low bid, final cost vs bid with change orders, on-time finishes from the schedule, and paperwork. Give a sub's name for one sub, a trade for that trade's ranked list, or nothing for every trade.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      sub: { type: "string", description: "Part of a sub's name. Optional." },
+      trade: { type: "string", description: "A trade, like Plumbing. Optional." },
+    },
+    additionalProperties: false,
+  },
+  run: (a, ctx) =>
+    asUser(ctx.userId, async (tx) => {
+      const subQ = str(a, "sub", 100)?.toLowerCase();
+      const tradeQ = str(a, "trade", 100);
+      const data: ScorecardData = {
+        subs: await rows(tx, "select id, name, trade, insurance_expires::text as insurance_expires, workers_comp_expires::text as workers_comp_expires, workers_comp_exempt, w9_received from public.subs"),
+        scopes: await rows(tx, "select id, project_id, title, trade, status::text as status, bid_due::text as bid_due from public.scopes"),
+        invites: await rows(tx, `select scope_id, sub_id, ${ISO("sent_at")} as sent_at, ${ISO("viewed_at")} as viewed_at, response from public.scope_invites`),
+        bids: await rows(tx, `select id, scope_id, sub_id, amount::float8 as amount, status::text as status, ${ISO("submitted_at")} as submitted_at from public.sub_bids`),
+        contracts: await rows(tx, "select id, sub_id, scope_id, project_id, title, amount::float8 as amount from public.subcontracts"),
+        changeOrders: await rows(tx, "select subcontract_id, sub_change::float8 as sub_change, status::text as status from public.change_orders"),
+        invoices: await rows(tx, "select subcontract_id, sub_id, amount::float8 as amount, status::text as status, is_retainage_release from public.sub_invoices"),
+        tasks: await rows(tx, "select sub_id, project_id, name, start_date::text as start_date, end_date::text as end_date, baseline_end::text as baseline_end, actual_finish::text as actual_finish, status::text as status from public.schedule_tasks where sub_id is not null"),
+      };
+      const all = scorecards(data, todayLocal(), todayLocal(30));
+      if (subQ) {
+        const found = all.filter((s) => s.sub.name.toLowerCase().includes(subQ));
+        if (!found.length) throw new ToolInputError(`No sub matches "${subQ}".`);
+        return { today: todayLocal(), subs: found.slice(0, 20).map((s) => shapeCard(ctx, s)) };
+      }
+      const { trades, noSubs } = benchByTrade(all);
+      const want = tradeQ ? tradeGroup(tradeQ) : null;
+      const shown = want ? trades.filter((t) => t.trade.toLowerCase() === want.toLowerCase()) : trades;
+      if (want && !shown.length) throw new ToolInputError(`No subs in "${tradeQ}". Trades with subs: ${trades.map((t) => t.trade).join(", ")}.`);
+      return {
+        today: todayLocal(),
+        how_graded: "Shows up 20%, Price 20%, Holds price 25%, On time 25%, Paperwork 10%. Only parts with history count; needs two besides paperwork for a grade.",
+        trades: shown.map((t) => ({ trade: t.trade, warning: t.warning, ranked: t.subs.map((s) => shapeCard(ctx, s)) })),
+        trades_with_no_subs: want ? undefined : noSubs,
+        link: link(ctx, want ? `/subs/scorecard?trade=${encodeURIComponent(shown[0].trade)}` : "/subs/scorecard"),
+      };
+    }),
+};
+
 // ---- list tools (change data) ----------------------------------------------
 
 const REF_MAX = 300;
@@ -667,6 +753,6 @@ const findListItems: Tool = {
 };
 
 export const TOOLS: Tool[] = [
-  getMyList, getNeedsAttention, listJobs, getJob, getSchedule, getScheduleChanges, getDailyLogs, search,
+  getMyList, getNeedsAttention, listJobs, getJob, getSchedule, getScheduleChanges, getDailyLogs, search, getSubScorecard,
   findListItems, addToMyList, setItemDone, moveListItem,
 ];
