@@ -77,13 +77,27 @@ export async function attachOwnerFile(supabase: DB, file: File, projectId: strin
   return attachDocument(supabase, file, { project_id: projectId, doc_kind: kind, shared_with_client: true });
 }
 
+const AUDIO = new Set(["audio/mpeg", "audio/mp3", "audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave", "audio/mp4", "audio/x-m4a", "audio/aac", "audio/ogg", "audio/webm"]);
+const AUDIO_EXT = /\.(mp3|wav|m4a|aac|ogg|webm)$/i;
+
+/** The owner's own greeting sound (Settings > Jarvis greeting). MP3, WAV, M4A or OGG, up to 15 MB. */
+export async function attachGreetingAudio(supabase: DB, fd: FormData, key = "audio") {
+  const f = fd.get(key);
+  if (!(f instanceof File) || f.size === 0) throw new Error("Pick a sound file first.");
+  if (f.size > MAX_UPLOAD_BYTES) throw new Error(`That file is over ${MAX_UPLOAD_BYTES / 1024 / 1024} MB. Save a shorter or smaller copy and try again.`);
+  if (!AUDIO.has(f.type) && !AUDIO_EXT.test(f.name)) throw new Error("Pick a sound file: MP3, WAV, M4A or OGG.");
+  const typed = AUDIO.has(f.type) ? f : new File([f], f.name, { type: /\.wav$/i.test(f.name) ? "audio/wav" : /\.m4a$/i.test(f.name) ? "audio/mp4" : "audio/mpeg" });
+  return attachDocument(supabase, typed, { project_id: null, doc_kind: "greeting_audio" });
+}
+
 async function attachDocument(
   supabase: DB,
   file: File,
   link: { project_id: string | null; sub_invoice_id?: string; daily_log_id?: string; sub_id?: string; scope_id?: string; sub_bid_id?: string; equipment_id?: string; doc_kind: string; shared_with_client?: boolean },
 ) {
   const safe = file.name.replace(/[^\w.\- ]+/g, "_").slice(-80) || "invoice.pdf";
-  const folder = link.project_id ?? (link.equipment_id ? `equipment/${link.equipment_id}` : `subs/${link.sub_id}`);
+  const folder =
+    link.project_id ?? (link.equipment_id ? `equipment/${link.equipment_id}` : link.doc_kind === "greeting_audio" ? "company/greeting" : `subs/${link.sub_id}`);
   const storagePath = `${folder}/${randomUUID()}-${safe}`;
   const bytes = Buffer.from(await file.arrayBuffer());
 

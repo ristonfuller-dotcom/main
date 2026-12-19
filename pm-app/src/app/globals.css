@@ -500,7 +500,7 @@ input, select, textarea { border: 1.5px solid #9a9993; border-radius: 3px; }
   position: fixed; top: 16px; left: 50%; transform: translateX(-50%); z-index: 1000;
   background: #111; color: #fff; border: 1px solid var(--gold); border-radius: 999px;
   padding: 0.5rem 1.1rem; font-weight: 600; box-shadow: 0 0 24px rgba(217, 165, 32, 0.45);
-  animation: jarvis-in 7s ease forwards; pointer-events: none; white-space: nowrap;
+  animation: jarvis-in 16s ease forwards; pointer-events: none; white-space: nowrap;
 }
 .jarvis-name { color: var(--gold); text-transform: uppercase; letter-spacing: 0.12em; font-size: 0.75rem; margin-right: 0.4rem; }
 @keyframes jarvis-in {

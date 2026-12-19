@@ -20,3 +20,22 @@ describe("Jarvis greeting", () => {
     expect(alaskaHour(t)).toBe(23);
   });
 });
+
+import { greetingScript, soundFor } from "@/lib/greeting";
+describe("Jarvis script", () => {
+  it("reads out real counts", () => {
+    expect(greetingScript("Riston Fuller", 7, { bills: 3, waitingDue: 1 })).toEqual([
+      "Good morning, Mr. Fuller.",
+      "Welcome back. All systems are online.",
+      "3 sub bills are waiting for your approval, and one item on your waiting list is due or late.",
+      "Today's list is up. Shall we begin?",
+    ]);
+  });
+  it("says when nothing needs attention", () => {
+    expect(greetingScript(null, 14, { bills: 0, waitingDue: 0 })[2]).toBe("Nothing needs your attention yet. The jobs are quiet.");
+  });
+  it("falls back to the default sound", () => {
+    expect(soundFor("bogus")).toBe("deep-space");
+    expect(soundFor("awakening")).toBe("awakening");
+  });
+});
