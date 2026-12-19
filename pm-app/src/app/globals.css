@@ -589,3 +589,65 @@ a.sub-money:hover .stat { border-color: var(--gold); }
 .paper-ok span { display: inline-grid; place-items: center; width: 1.3rem; height: 1.3rem; border-radius: 50%; background: var(--good); color: #fff; margin-right: 0.3rem; }
 /* A form whose save is running (SubmitGuard): its buttons wait. */
 form[aria-busy="true"] button, form[aria-busy="true"] .btn { opacity: 0.6; cursor: progress; }
+
+/* ---- Jarvis voice assistant (owner only) ---------------------------------
+   The orb: idle = slow blue breathing, listening = cyan waves, thinking =
+   turning rings, speaking = bright pulse, muted = dim gray. */
+.jarvis-orb {
+  position: fixed; right: 1.1rem; bottom: 1.1rem; z-index: 60;
+  width: 60px; height: 60px; border-radius: 50%; border: 0; cursor: pointer;
+  display: grid; place-items: center; color: #e8f6ff;
+  background: radial-gradient(circle at 50% 45%, #6fc3ff 0%, #1f78d1 45%, #0b2a4a 100%);
+  box-shadow: 0 0 0 2px rgba(111, 195, 255, 0.35), 0 6px 22px rgba(15, 80, 150, 0.45);
+  animation: jarvis-breathe 4.5s ease-in-out infinite;
+}
+.jarvis-orb::before, .jarvis-orb::after {
+  content: ""; position: absolute; inset: -6px; border-radius: 50%;
+  border: 2px solid transparent; pointer-events: none;
+}
+.jarvis-orb:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }
+.jarvis-orb.is-listening { background: radial-gradient(circle at 50% 45%, #9ff6ff 0%, #18c2d8 50%, #064a57 100%); animation: none; }
+.jarvis-orb.is-listening::before, .jarvis-orb.is-listening::after { border-color: rgba(60, 220, 240, 0.7); animation: jarvis-wave 1.6s ease-out infinite; }
+.jarvis-orb.is-listening::after { animation-delay: 0.8s; }
+.jarvis-orb.is-thinking { animation: none; }
+.jarvis-orb.is-thinking::before { border-color: rgba(111, 195, 255, 0.9) transparent rgba(111, 195, 255, 0.9) transparent; animation: jarvis-spin 1.1s linear infinite; }
+.jarvis-orb.is-thinking::after { inset: -12px; border-color: transparent rgba(217, 165, 32, 0.8) transparent rgba(217, 165, 32, 0.8); animation: jarvis-spin 1.8s linear infinite reverse; }
+.jarvis-orb.is-speaking { background: radial-gradient(circle at 50% 45%, #d6f0ff 0%, #3ea2ff 45%, #0b2a4a 100%); animation: jarvis-speak 0.55s ease-in-out infinite alternate; }
+.jarvis-orb.is-muted { background: radial-gradient(circle at 50% 45%, #b8b8b8 0%, #6d6d6d 55%, #2c2c2c 100%); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3); color: #eee; }
+.jarvis-orb.is-muted.is-idle { animation: none; }
+@keyframes jarvis-breathe { 0%, 100% { transform: scale(1); filter: brightness(0.92); } 50% { transform: scale(1.05); filter: brightness(1.12); } }
+@keyframes jarvis-wave { from { transform: scale(1); opacity: 1; } to { transform: scale(1.7); opacity: 0; } }
+@keyframes jarvis-spin { to { transform: rotate(360deg); } }
+@keyframes jarvis-speak { from { box-shadow: 0 0 0 2px rgba(111, 195, 255, 0.4), 0 0 10px 2px rgba(62, 162, 255, 0.5); } to { box-shadow: 0 0 0 4px rgba(111, 195, 255, 0.7), 0 0 28px 10px rgba(62, 162, 255, 0.55); } }
+@media (prefers-reduced-motion: reduce) { .jarvis-orb, .jarvis-orb::before, .jarvis-orb::after { animation: none !important; } }
+
+.jarvis-panel {
+  position: fixed; right: 1.1rem; bottom: 5.6rem; z-index: 60;
+  width: min(400px, calc(100vw - 1.5rem)); max-height: min(560px, calc(100vh - 7.5rem));
+  display: flex; flex-direction: column; background: #111; color: #f2f2f2;
+  border: 2px solid #1f78d1; border-radius: 10px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45); overflow: hidden;
+}
+.jarvis-head { display: flex; align-items: center; gap: 0.5rem; padding: 0.6rem 0.75rem; border-bottom: 1px solid #2a2a2a; }
+.jarvis-head strong { color: #6fc3ff; letter-spacing: 0.08em; text-transform: uppercase; }
+.jarvis-state { flex: 1; font-size: 0.85rem; color: #aaa; }
+.jarvis-state.is-listening { color: #3cdcf0; }
+.jarvis-state.is-thinking, .jarvis-state.is-speaking { color: #6fc3ff; }
+.jarvis-x { background: none; border: 0; color: #ccc; font-size: 1.05rem; cursor: pointer; padding: 0.2rem 0.35rem; min-height: 0; }
+.jarvis-x:hover { color: #fff; }
+.jarvis-list { flex: 1; overflow-y: auto; padding: 0.75rem; display: flex; flex-direction: column; gap: 0.5rem; min-height: 140px; }
+.jarvis-msg { padding: 0.5rem 0.7rem; border-radius: 8px; max-width: 88%; white-space: pre-wrap; line-height: 1.4; }
+.jarvis-msg.is-user { align-self: flex-end; background: var(--gold); color: #111; }
+.jarvis-msg.is-assistant { align-self: flex-start; background: #1d2a38; border: 1px solid #284a6e; }
+.jarvis-msg.is-wait { color: #6fc3ff; letter-spacing: 0.2em; }
+.jarvis-note { color: #bbb; font-size: 0.9rem; margin: 0; }
+.jarvis-note code { color: #ffd76a; }
+.jarvis-error { margin: 0; padding: 0.4rem 0.75rem; background: #4a1515; color: #ffd2d2; font-size: 0.88rem; }
+.jarvis-form { display: flex; gap: 0.4rem; padding: 0.6rem 0.75rem; border-top: 1px solid #2a2a2a; }
+.jarvis-form input { flex: 1; background: #1b1b1b; color: #fff; border: 1px solid #444; }
+.jarvis-foot { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; padding: 0 0.75rem 0.55rem; font-size: 0.78rem; color: #888; }
+.jarvis-foot .linklike { color: #6fc3ff; background: none; border: 0; padding: 0; min-height: 0; cursor: pointer; text-decoration: underline; font: inherit; }
+@media (max-width: 760px) {
+  .jarvis-orb { bottom: calc(5.2rem + env(safe-area-inset-bottom, 0px)); right: 0.8rem; width: 54px; height: 54px; }
+  .jarvis-panel { right: 0.5rem; left: 0.5rem; width: auto; bottom: calc(9.4rem + env(safe-area-inset-bottom, 0px)); max-height: calc(100vh - 11rem); }
+}
+@media print { .jarvis-orb, .jarvis-panel { display: none !important; } }

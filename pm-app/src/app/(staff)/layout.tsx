@@ -1,6 +1,7 @@
 import { runDailyChecksSoon } from "@/lib/sub-emails";
 import { SideNav } from "@/components/SideNav";
 import { MorningGreeting } from "@/components/MorningGreeting";
+import { Jarvis } from "@/components/Jarvis";
 import { requireStaff } from "@/lib/auth";
 import { ROLE_LABEL, todayLocal } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
@@ -56,6 +57,7 @@ export default async function StaffLayout({ children }: { children: React.ReactN
           audioUrl={greetAudio?.id ? `/files/${greetAudio.id as string}` : null}
         />
       ) : null}
+      {isOwner ? <Jarvis /> : null}
     </div>
   );
 }
