@@ -57,6 +57,7 @@ export default async function SubContractPage({
         <div className="banner-bad">
           <div className="banner-title">Please sign your contract</div>
           <div>Read it below and sign at the bottom. You can send invoices once it&apos;s signed.</div>
+          <a className="btn primary" href="#sign">Go to the signature</a>
         </div>
       )}
       <WaiversNeeded invoices={inv} back={`/sub/contracts/${id}`} action={sendWaiver} signAction={signWaiver} titles={new Map([[contract.id, contract.title]])} />

@@ -520,3 +520,8 @@ a.sub-money:hover .stat { border-color: var(--gold); }
 }
 /* On Home the red step 1 already says it: don't stack a second red box above it. */
 .sub-portal main.page:has(.todo.bad) > .banner-bad:first-child { display: none; }
+/* The paperwork page already shows what's missing; when the red lock banner is up, the yellow reminder is noise. */
+.sub-portal main.page:has(.paper-list) > .banner-bad:first-child { display: none; }
+.sub-portal main.page:has(> .banner-bad:first-child) .paper-rule { display: none; }
+.paper-ok { color: var(--good); font-weight: 700; margin: 0 0 1rem; }
+.paper-ok span { display: inline-grid; place-items: center; width: 1.3rem; height: 1.3rem; border-radius: 50%; background: var(--good); color: #fff; margin-right: 0.3rem; }

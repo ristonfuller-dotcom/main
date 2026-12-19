@@ -101,6 +101,12 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
         )}
       </section>
 
+      {!p.paper.blocked && (
+        <p className="paper-ok small">
+          <span aria-hidden="true">✓</span> Paperwork all set, so you can send invoices. <Link href="/sub/paperwork">See or update it</Link>
+        </p>
+      )}
+
       {canBill && (
         <section className="card row" style={{ justifyContent: "space-between" }}>
           <div>

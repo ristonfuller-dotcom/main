@@ -72,7 +72,7 @@ export default async function SubScopePage({
       </p>
       {error && <p className="error">{error}</p>}
       {sent && <p className="success">Your bid was sent. You can change it until the job is awarded.</p>}
-      {won && <p className="success">You got this job. Your contract is on your home page. Please open it and sign it.</p>}
+      {won && <p className="success">You got this job. Your contract is under Jobs (and on Home). Please open it and sign it.</p>}
       {intent === "will_bid" && <p className="success">Thanks, we&apos;ll look for your bid.</p>}
       {intent === "wont_bid" && <p className="success">Thanks for letting us know. You won&apos;t get reminders for this one.</p>}
 
