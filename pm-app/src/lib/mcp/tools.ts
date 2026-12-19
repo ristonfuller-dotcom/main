@@ -9,6 +9,8 @@ import { asUser } from "@/lib/local/db";
 import { todayLocal, PROJECT_STATUS_LABEL, type ProjectStatus } from "@/lib/format";
 import { jobProgress, type ProgressTask } from "@/lib/schedule";
 import { myList, needsAttention } from "@/lib/today";
+import { buildBudget } from "@/lib/budget";
+import { COST_GROUPS, costGroup, type CostGroup } from "@/lib/cost-groups";
 
 export const MAX_ROWS = 200;
 
@@ -666,7 +668,377 @@ const findListItems: Tool = {
     }),
 };
 
+// ---- money, bids and subs (read-only) --------------------------------------
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
+const perSf = (amount: number, sf: number | null) => (sf && sf > 0 ? r2(amount / sf) : null);
+
+/** One job's budget rows, the same numbers as its Budget page. */
+async function jobBudget(tx: Transaction, projectId: string) {
+  const lines = await rows(tx, "select id, name, category, sort, budgeted_cost, committed_cost, source from public.budget_lines where project_id = $1 order by sort, created_at", [projectId]);
+  const costs = await rows(tx, "select budget_line_id, category, amount from public.cost_entries where project_id = $1", [projectId]);
+  const drawLines = await rows(
+    tx,
+    `select dl.budget_line_id, dl.amount from public.draw_lines dl join public.draws d on d.id = dl.draw_id
+      where d.project_id = $1 and d.status in ('submitted', 'funded')`,
+    [projectId],
+  );
+  return buildBudget(lines as never, costs as never, drawLines as never);
+}
+
+const getJobCosts: Tool = {
+  name: "get_job_costs",
+  title: "Job costs",
+  description:
+    "What one job cost: budget, committed (signed sub contracts), spent and left per cost category, the same numbers as the job's Budget page. Also totals by cost type (construction, site running costs, loan and financing, insurance and taxes, land, after move-in), dollars per square foot, and the vendors paid the most.",
+  inputSchema: {
+    type: "object",
+    properties: { job: { type: "string", description: "Job number (12 or #12), id, or part of its name or address." } },
+    required: ["job"],
+    additionalProperties: false,
+  },
+  run: (a, ctx) =>
+    asUser(ctx.userId, async (tx) => {
+      const ref = str(a, "job");
+      if (!ref) throw new ToolInputError("Say which job.");
+      const { id } = await findJob(tx, ref);
+      const [p] = await rows(tx, "select id, number, name, status, square_feet, units, project_type from public.projects where id = $1", [id]);
+      const sf = p.square_feet ? Number(p.square_feet) : null;
+      const b = await jobBudget(tx, id as string);
+      const groups = new Map<CostGroup, { budget: number; spent: number }>();
+      for (const r of b.rows) {
+        const g = costGroup(r.category ?? r.label);
+        const t = groups.get(g) ?? { budget: 0, spent: 0 };
+        t.budget += r.budget;
+        t.spent += r.actual;
+        groups.set(g, t);
+      }
+      const vendors = await rows(
+        tx,
+        `select coalesce(nullif(trim(vendor), ''), 'No vendor') as vendor, sum(amount)::float8 as total, count(*)::int as bills
+           from public.cost_entries where project_id = $1 group by 1 order by 2 desc limit 15`,
+        [id],
+      );
+      return {
+        job: {
+          number: p.number,
+          name: p.name,
+          status: PROJECT_STATUS_LABEL[p.status as ProjectStatus] ?? p.status,
+          square_feet: sf,
+          units: p.units ?? null,
+          type: p.project_type ?? null,
+          link: link(ctx, `/projects/${id}/budget`),
+        },
+        totals: { ...b.totals, spent: b.totals.actual, spent_per_sf: perSf(b.totals.actual, sf), budget_per_sf: perSf(b.totals.budget, sf) },
+        by_cost_type: COST_GROUPS.filter((g) => groups.has(g)).map((g) => ({
+          cost_type: g,
+          budget: r2(groups.get(g)!.budget),
+          spent: r2(groups.get(g)!.spent),
+          spent_per_sf: perSf(groups.get(g)!.spent, sf),
+        })),
+        categories: b.rows.slice(0, MAX_ROWS).map((r) => ({
+          category: r.label,
+          cost_type: costGroup(r.category ?? r.label),
+          budget: r.budget,
+          committed: r.committed,
+          spent: r.actual,
+          left: r.remaining,
+          spent_per_sf: perSf(r.actual, sf),
+        })),
+        top_vendors: vendors,
+        note: sf ? undefined : "This job has no square feet entered, so there are no per-sf numbers.",
+      };
+    }),
+};
+
+const compareCosts: Tool = {
+  name: "compare_costs",
+  title: "Compare costs across jobs",
+  description:
+    "Dollars per square foot across jobs: each job's total and construction cost per sf, and, when a category is given (for example drywall, framing, concrete), what that category cost on each job and per sf, with the average. By default only jobs marked for pricing in the bid helper; jobs: all for every job with square feet.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      category: { type: "string", description: "Part of a cost category name, e.g. drywall. Leave out for totals only." },
+      cost_type: { type: "string", enum: [...COST_GROUPS], description: "Only this cost type." },
+      jobs: { type: "string", enum: ["pricing", "all"], description: "pricing (default) = jobs ticked 'use in the bid helper'; all = every job." },
+    },
+    additionalProperties: false,
+  },
+  run: (a, ctx) =>
+    asUser(ctx.userId, async (tx) => {
+      const category = str(a, "category", 80)?.toLowerCase();
+      const type = str(a, "cost_type");
+      if (type && !(COST_GROUPS as readonly string[]).includes(type)) throw new ToolInputError(`cost_type must be one of: ${COST_GROUPS.join(", ")}.`);
+      const which = str(a, "jobs") ?? "pricing";
+      if (!["pricing", "all"].includes(which)) throw new ToolInputError("jobs must be pricing or all.");
+      const jobs = await rows(
+        tx,
+        `select id, number, name, status, square_feet, project_type, use_for_pricing, pricing_basis from public.projects
+          ${which === "pricing" ? "where use_for_pricing" : ""} order by number desc limit ${MAX_ROWS}`,
+      );
+      const out: R[] = [];
+      const missingSf: string[] = [];
+      for (const j of jobs) {
+        const sf = j.square_feet ? Number(j.square_feet) : null;
+        if (!sf) {
+          missingSf.push(`#${j.number} ${j.name}`);
+          continue;
+        }
+        const b = await jobBudget(tx, j.id as string);
+        const useBudget = j.pricing_basis === "budget";
+        const val = (r: { budget: number; actual: number }) => (useBudget ? r.budget : r.actual);
+        const keep = b.rows.filter((r) => !type || costGroup(r.category ?? r.label) === type);
+        const total = keep.reduce((s, r) => s + val(r), 0);
+        const construction = b.rows.filter((r) => costGroup(r.category ?? r.label) === "Construction").reduce((s, r) => s + val(r), 0);
+        const hits = category ? keep.filter((r) => r.label.toLowerCase().includes(category)) : [];
+        const catTotal = hits.reduce((s, r) => s + val(r), 0);
+        out.push({
+          job: `#${j.number} ${j.name}`,
+          status: PROJECT_STATUS_LABEL[j.status as ProjectStatus] ?? j.status,
+          type: j.project_type ?? null,
+          square_feet: sf,
+          numbers_from: useBudget ? "budget" : "actual costs",
+          total: r2(total),
+          total_per_sf: perSf(total, sf),
+          construction_per_sf: perSf(construction, sf),
+          ...(category
+            ? { category_matches: hits.map((h) => h.label), category_total: r2(catTotal), category_per_sf: catTotal ? perSf(catTotal, sf) : null }
+            : {}),
+          link: link(ctx, `/projects/${j.id}/budget`),
+        });
+      }
+      const withCat = out.filter((o) => typeof o.category_per_sf === "number") as { category_per_sf: number }[];
+      const withTotal = out.filter((o) => typeof o.total_per_sf === "number" && (o.total as number) > 0) as { total_per_sf: number }[];
+      const avg = (xs: number[]) => (xs.length ? r2(xs.reduce((s, x) => s + x, 0) / xs.length) : null);
+      return {
+        jobs: out,
+        average_total_per_sf: avg(withTotal.map((o) => o.total_per_sf)),
+        ...(category ? { category, average_category_per_sf: avg(withCat.map((o) => o.category_per_sf)), jobs_with_category: withCat.length } : {}),
+        jobs_missing_square_feet: missingSf,
+      };
+    }),
+};
+
+const getBids: Tool = {
+  name: "get_bids",
+  title: "Bids on a job",
+  description:
+    "A job's bid packages: who was invited and what they answered, every bid with its amount and $/sf, what each bid left out of the scope checklist or priced separately, and who was awarded at what contract amount. Optionally one trade only.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      job: { type: "string", description: "Job number (12 or #12), id, or part of its name or address." },
+      trade: { type: "string", description: "Only packages whose trade or title contains this, e.g. framing." },
+    },
+    required: ["job"],
+    additionalProperties: false,
+  },
+  run: (a, ctx) =>
+    asUser(ctx.userId, async (tx) => {
+      const ref = str(a, "job");
+      if (!ref) throw new ToolInputError("Say which job.");
+      const { id } = await findJob(tx, ref);
+      const trade = str(a, "trade", 80);
+      const [p] = await rows(tx, "select name, square_feet from public.projects where id = $1", [id]);
+      const sf = p.square_feet ? Number(p.square_feet) : null;
+      const like = trade ? `%${trade.replace(/[%_\\]/g, "\\$&")}%` : null;
+      const scopes = await rows(
+        tx,
+        `select id, title, trade, status, bid_due::text as bid_due from public.scopes
+          where project_id = $1 ${like ? "and (trade ilike $2 or title ilike $2)" : ""} order by created_at`,
+        like ? [id, like] : [id],
+      );
+      const ids = scopes.map((s) => s.id as string);
+      if (!ids.length) return { job: p.name, packages: [], note: trade ? `No packages match "${trade}".` : "This job has no bid packages." };
+      const invites = await rows(
+        tx,
+        `select i.scope_id, s.name as sub, i.sent_at, i.viewed_at, i.response, i.response_note
+           from public.scope_invites i join public.subs s on s.id = i.sub_id where i.scope_id = any($1::uuid[]) order by s.name`,
+        [ids],
+      );
+      const bids = await rows(
+        tx,
+        `select b.id, b.scope_id, s.name as sub, b.amount::float8 as amount, b.status, b.notes, b.exclusions, b.submitted_at
+           from public.sub_bids b join public.subs s on s.id = b.sub_id where b.scope_id = any($1::uuid[]) order by b.amount`,
+        [ids],
+      );
+      const answers = await rows(
+        tx,
+        `select a.bid_id, i.label, a.answer, a.amount::float8 as amount from public.bid_item_answers a
+           join public.scope_items i on i.id = a.item_id where a.bid_id = any($1::uuid[]) and a.answer <> 'in' order by i.sort`,
+        [bids.map((b) => b.id as string)],
+      );
+      const contracts = await rows(
+        tx,
+        "select c.scope_id, s.name as sub, c.amount::float8 as amount, c.signed_at from public.subcontracts c join public.subs s on s.id = c.sub_id where c.scope_id = any($1::uuid[])",
+        [ids],
+      );
+      const BID = { submitted: "In", awarded: "Awarded", not_selected: "Not picked", withdrawn: "Withdrawn" } as Record<string, string>;
+      return {
+        job: p.name,
+        square_feet: sf,
+        packages: scopes.map((s) => {
+          const mine = bids.filter((b) => b.scope_id === s.id);
+          const amounts = mine.filter((b) => b.status !== "withdrawn").map((b) => Number(b.amount));
+          return {
+            package: s.title,
+            trade: s.trade ?? null,
+            status: { draft: "Draft (not sent)", bidding: "Out for bids", awarded: "Awarded", closed: "Closed" }[s.status as string] ?? s.status,
+            bids_due: s.bid_due ?? null,
+            invited: invites
+              .filter((i) => i.scope_id === s.id)
+              .map((i) => ({ sub: i.sub, opened: !!i.viewed_at, answer: i.response === "will_bid" ? "Will bid" : i.response === "wont_bid" ? "Won't bid" : null, note: i.response_note ?? null })),
+            bids: mine.map((b) => ({
+              sub: b.sub,
+              amount: b.amount,
+              per_sf: perSf(Number(b.amount), sf),
+              status: BID[b.status as string] ?? b.status,
+              left_out: answers.filter((x) => x.bid_id === b.id && x.answer === "out").map((x) => x.label),
+              priced_separately: answers.filter((x) => x.bid_id === b.id && x.answer === "price").map((x) => ({ item: x.label, amount: x.amount })),
+              exclusions: b.exclusions ?? null,
+              notes: b.notes ?? null,
+            })),
+            spread: amounts.length > 1 ? { low: Math.min(...amounts), high: Math.max(...amounts) } : null,
+            awarded: contracts.filter((c) => c.scope_id === s.id).map((c) => ({ sub: c.sub, contract: c.amount, signed: !!c.signed_at })),
+          };
+        }),
+        link: link(ctx, `/projects/${id}/scopes`),
+      };
+    }),
+};
+
+const getSubs: Tool = {
+  name: "get_subs",
+  title: "Subs",
+  description:
+    "Subcontractors with their trade and contact, what paperwork is missing or expired (insurance, workers comp, W-9: missing paperwork stops their invoices), when it runs out, and their money with us: contracts, billed, paid and waiting. Filter by trade or name, or problems_only for subs with missing or expiring paperwork.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      trade: { type: "string", description: "Only subs whose trade contains this, e.g. electric." },
+      name: { type: "string", description: "Only subs whose name contains this." },
+      problems_only: { type: "boolean", description: "Only subs with paperwork missing, expired or running out in the next 30 days." },
+    },
+    additionalProperties: false,
+  },
+  run: (a, ctx) =>
+    asUser(ctx.userId, async (tx) => {
+      const trade = str(a, "trade", 80);
+      const name = str(a, "name", 80);
+      const problems = a.problems_only === true;
+      const today = todayLocal();
+      const in30 = todayLocal(30);
+      const esc = (v: string) => `%${v.replace(/[%_\\]/g, "\\$&")}%`;
+      const where: string[] = [];
+      const params: unknown[] = [];
+      if (trade) where.push(`s.trade ilike $${params.push(esc(trade))}`);
+      if (name) where.push(`s.name ilike $${params.push(esc(name))}`);
+      const subs = await rows(
+        tx,
+        `select s.id, s.name, s.trade, s.contact_name, s.email, s.phone, s.insurance_expires::text as insurance_expires,
+                s.workers_comp_expires::text as workers_comp_expires, s.workers_comp_exempt, s.w9_received,
+                coalesce(public.sub_paperwork_missing(s.id), '{}') as missing
+           from public.subs s ${where.length ? "where " + where.join(" and ") : ""} order by s.name limit ${MAX_ROWS}`,
+        params,
+      );
+      const money = await rows(
+        tx,
+        `select c.sub_id, count(distinct c.project_id)::int as jobs, sum(c.amount)::float8 as contracts
+           from public.subcontracts c group by c.sub_id`,
+      );
+      const inv = await rows(
+        tx,
+        `select sub_id, sum(amount) filter (where status <> 'rejected')::float8 as billed,
+                sum(amount) filter (where status = 'paid')::float8 as paid,
+                sum(amount) filter (where status in ('submitted', 'approved'))::float8 as waiting
+           from public.sub_invoices group by sub_id`,
+      );
+      const soon = (d: unknown) => typeof d === "string" && d >= today && d <= in30;
+      const list = subs.map((s) => {
+        const m = money.find((x) => x.sub_id === s.id);
+        const i = inv.find((x) => x.sub_id === s.id);
+        const running_out = [
+          soon(s.insurance_expires) ? `Liability insurance ends ${s.insurance_expires}` : null,
+          !s.workers_comp_exempt && soon(s.workers_comp_expires) ? `Workers comp ends ${s.workers_comp_expires}` : null,
+        ].filter(Boolean);
+        return {
+          name: s.name,
+          trade: s.trade ?? null,
+          contact: s.contact_name ?? null,
+          email: s.email ?? null,
+          phone: s.phone ?? null,
+          paperwork_missing: s.missing as string[],
+          paperwork_running_out: running_out,
+          insurance_ends: s.insurance_expires ?? null,
+          workers_comp: s.workers_comp_exempt ? "No employees" : (s.workers_comp_expires ?? null),
+          w9: !!s.w9_received,
+          jobs: m?.jobs ?? 0,
+          contracts: r2(Number(m?.contracts ?? 0)),
+          billed: r2(Number(i?.billed ?? 0)),
+          paid: r2(Number(i?.paid ?? 0)),
+          waiting_to_be_paid: r2(Number(i?.waiting ?? 0)),
+          link: link(ctx, `/subs/${s.id}`),
+        };
+      });
+      const shown = problems ? list.filter((s) => s.paperwork_missing.length || s.paperwork_running_out.length) : list;
+      return { today, count: shown.length, subs: shown };
+    }),
+};
+
+const getBills: Tool = {
+  name: "get_bills",
+  title: "Sub bills",
+  description:
+    "Sub invoices (bills) from the Bills page: to approve, to pay, paid or sent back, with the sub, job, invoice number and date, amount, check number and paid date, and lien waiver status. Default: everything still open (to approve and to pay).",
+  inputSchema: {
+    type: "object",
+    properties: {
+      status: { type: "string", enum: ["open", "to_approve", "to_pay", "paid", "sent_back", "all"], description: "open (default) = to approve + to pay." },
+      job: { type: "string", description: "Only this job: number, id, or part of its name." },
+      sub: { type: "string", description: "Only subs whose name contains this." },
+      days: { type: "number", description: "Only bills dated in the last this many days (1 to 730)." },
+    },
+    additionalProperties: false,
+  },
+  run: (a, ctx) =>
+    asUser(ctx.userId, async (tx) => {
+      const status = str(a, "status") ?? "open";
+      const map: Record<string, string[]> = {
+        open: ["submitted", "approved"],
+        to_approve: ["submitted"],
+        to_pay: ["approved"],
+        paid: ["paid"],
+        sent_back: ["rejected"],
+        all: ["submitted", "approved", "paid", "rejected"],
+      };
+      if (!map[status]) throw new ToolInputError("status must be open, to_approve, to_pay, paid, sent_back or all.");
+      const params: unknown[] = [map[status]];
+      const where = ["i.status::text = any($1::text[])"];
+      const job = str(a, "job");
+      if (job) where.push(`i.project_id = $${params.push((await findJob(tx, job)).id)}`);
+      const sub = str(a, "sub", 80);
+      if (sub) where.push(`s.name ilike $${params.push(`%${sub.replace(/[%_\\]/g, "\\$&")}%`)}`);
+      if (a.days != null && a.days !== "") where.push(`i.invoice_date >= $${params.push(todayLocal(-int(a, "days", 30, 1, 730)))}::date`);
+      const bills = await rows(
+        tx,
+        `select i.id, s.name as sub, p.name as job, i.invoice_no, i.invoice_date::text as invoice_date, i.amount::float8 as amount,
+                i.status, i.paid_date::text as paid_date, i.paid_ref, i.waiver_status, i.description
+           from public.sub_invoices i join public.subs s on s.id = i.sub_id join public.projects p on p.id = i.project_id
+          where ${where.join(" and ")} order by i.invoice_date desc limit ${MAX_ROWS}`,
+        params,
+      );
+      const LABEL: Record<string, string> = { submitted: "To approve", approved: "To pay", paid: "Paid", rejected: "Sent back" };
+      return {
+        count: bills.length,
+        total: r2(bills.reduce((t, b) => t + Number(b.amount), 0)),
+        bills: bills.map((b) => ({ ...b, status: LABEL[b.status as string] ?? b.status, id: undefined, link: link(ctx, "/bills") })),
+      };
+    }),
+};
+
 export const TOOLS: Tool[] = [
   getMyList, getNeedsAttention, listJobs, getJob, getSchedule, getScheduleChanges, getDailyLogs, search,
+  getJobCosts, compareCosts, getBids, getSubs, getBills,
   findListItems, addToMyList, setItemDone, moveListItem,
 ];

@@ -40,7 +40,15 @@ export async function loadBudget(supabase: DB, projectId: string): Promise<Budge
     ? await supabase.from("draw_lines").select("budget_line_id, amount").in("draw_id", liveDraws)
     : { data: [] as { budget_line_id: string; amount: number }[] };
 
-  const rows: BudgetRow[] = (lines ?? []).map((l) => ({
+  return buildBudget(lines ?? [], costs ?? [], drawLines ?? []);
+}
+
+export type BudgetLineIn = { id: unknown; name: unknown; category: unknown; sort: unknown; budgeted_cost: unknown; committed_cost: unknown; source: unknown };
+export type CostIn = { budget_line_id: unknown; category: unknown; amount: unknown };
+
+/** The budget math behind loadBudget, without the database, so the Claude connector can use it too. */
+export function buildBudget(lines: BudgetLineIn[], costs: CostIn[], drawLines: { budget_line_id: unknown; amount: unknown }[]): BudgetSummary {
+  const rows: BudgetRow[] = lines.map((l) => ({
     id: l.id as string,
     label: (l.category as string | null) || (l.name as string),
     category: l.category as string | null,
@@ -57,10 +65,10 @@ export async function loadBudget(supabase: DB, projectId: string): Promise<Budge
   for (const r of rows) if (!byName.has(key(r.label))) byName.set(key(r.label), r);
 
   const extra = new Map<string, BudgetRow>();
-  for (const c of costs ?? []) {
+  for (const c of costs) {
     const amount = Number(c.amount);
     const target =
-      (c.budget_line_id && byId.get(c.budget_line_id as string)) || byName.get(key(c.category as string | null));
+      (c.budget_line_id ? byId.get(c.budget_line_id as string) : undefined) ?? byName.get(key(c.category as string | null));
     if (target) {
       target.actual += amount;
       continue;
@@ -72,7 +80,7 @@ export async function loadBudget(supabase: DB, projectId: string): Promise<Budge
     row.actual += amount;
     extra.set(key(label), row);
   }
-  for (const d of drawLines ?? []) {
+  for (const d of drawLines) {
     const r = byId.get(d.budget_line_id as string);
     if (r) r.drawn += Number(d.amount);
   }
