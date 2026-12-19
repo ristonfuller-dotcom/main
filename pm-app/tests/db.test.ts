@@ -916,7 +916,8 @@ d("database rules", () => {
       const pay = "update sub_invoices set status = 'paid', paid_date = current_date where id = $1";
       await expect(as(crew, pay, [i1.id])).rejects.toThrow(/Not ready to pay Mat-Su Framing invoice F-1: Lien waiver for this invoice/);
       await as(subUser, "select sub_set_waiver($1, 'conditional')", [i1.id]);
-      await as(crew, pay, [i1.id]);
+      // An earlier payment (bills paid the same day count as one check, see pay-together.test.ts).
+      await as(crew, "update sub_invoices set status = 'paid', paid_date = current_date - 3 where id = $1", [i1.id]);
 
       await as(subUser, "select submit_sub_invoice($1, 'F-2', current_date, 40000, 'Roof framing')", [contract]);
       const [i2] = await admin<{ id: string }>("select id from sub_invoices where subcontract_id = $1 and invoice_no = 'F-2'", [contract]);
@@ -930,7 +931,7 @@ d("database rules", () => {
       await admin("update subs set insurance_expires = current_date + 200 where id = $1", [sub]);
       const [{ sub_invoice_pay_blockers: b2 }] = await as<{ sub_invoice_pay_blockers: string[] }>(crew, "select sub_invoice_pay_blockers($1)", [i2.id]);
       expect(b2).toEqual([]);
-      await as(crew, pay, [i2.id]);
+      await as(crew, "update sub_invoices set status = 'paid', paid_date = current_date - 1 where id = $1", [i2.id]);
       await expect(as(otherUser, "select sub_set_waiver($1, 'unconditional')", [i2.id])).rejects.toThrow(/Invoice not found/);
     });
 
