@@ -2,6 +2,8 @@ import type { Metadata, Viewport } from "next";
 import { cookies } from "next/headers";
 import "./globals.css";
 import "./looks.css";
+import "./phone.css";
+import { PhoneTables } from "@/components/PhoneTables";
 import { LOOK_COOKIE, lookFor } from "@/lib/look";
 import { SubmitGuard } from "@/components/SubmitGuard";
 
@@ -33,6 +35,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       <body>
         <SubmitGuard />
         {children}
+        <PhoneTables />
       </body>
     </html>
   );
