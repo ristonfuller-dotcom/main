@@ -14,6 +14,7 @@ import { paperworkStatus } from "@/lib/sub-paperwork";
 import { PaperworkRule } from "@/components/PaperworkBanner";
 import { docsForInvoices } from "@/lib/files";
 import { DocLinks } from "@/components/DocLinks";
+import { achArrivesBy } from "@/lib/ach";
 
 export const metadata = { title: "My contract" };
 
@@ -95,7 +96,11 @@ export default async function SubContractPage({
                     <td className="right">{money(running)}</td>
                     <td>
                       <span className={`badge ${INVOICE_BADGE[i.status]}`}>{INVOICE_STATUS_LABEL[i.status]}</span>
-                      {i.status === "paid" && i.paid_date ? <div className="small muted">{date(i.paid_date)}</div> : null}
+                      {i.status === "paid" && i.paid_date ? (
+                        <div className="small muted">
+                          {i.paid_method === "ach" ? `Direct deposit ${date(i.paid_date)} · in your bank by ${date(achArrivesBy(i.paid_date))}` : date(i.paid_date)}
+                        </div>
+                      ) : null}
                     </td>
                   </tr>
                 );

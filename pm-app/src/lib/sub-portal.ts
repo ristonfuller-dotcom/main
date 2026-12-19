@@ -5,6 +5,7 @@ import { createClient } from "./supabase/server";
 import { paperworkStatus } from "./sub-paperwork";
 import { todayLocal } from "./format";
 import { ledger, needsSignature, waiversToSign, type SubInvoice, type Subcontract } from "./subs";
+import type { SubPaySetup } from "./ach";
 
 export type PortalScope = { id: string; project_id: string; title: string; bid_due: string | null; status: string };
 export type PortalBid = { scope_id: string; amount: number; status: string };
@@ -20,7 +21,7 @@ export const loadPortal = cache(async () => {
   const supabase = await createClient();
   const [{ data: sub }, paper, { data: scopes }, { data: bids }, { data: invites }, { data: contracts }, { data: invoices }, { data: jobs }, { data: tasks }, { data: todos }] =
     await Promise.all([
-      supabase.from("subs").select("name").eq("id", me.sub_id).maybeSingle(),
+      supabase.from("subs").select("name, email, pay_method, pay_email, ach_status").eq("id", me.sub_id).maybeSingle(),
       paperworkStatus(supabase, me.sub_id),
       supabase.from("scopes").select("id, project_id, title, bid_due, status").order("bid_due"),
       supabase.from("sub_bids").select("scope_id, amount, status"),
@@ -58,6 +59,13 @@ export const loadPortal = cache(async () => {
     me,
     supabase,
     subName: (sub?.name as string) || "Sub portal",
+    /** How they get paid: check, or direct deposit set up in QuickBooks. */
+    pay: {
+      pay_method: (sub?.pay_method as SubPaySetup["pay_method"]) ?? null,
+      ach_status: ((sub?.ach_status as SubPaySetup["ach_status"]) ?? "none") as SubPaySetup["ach_status"],
+      pay_email: (sub?.pay_email as string | null) ?? null,
+      email: (sub?.email as string | null) ?? null,
+    },
     paper,
     today: todayLocal(),
     jobName,

@@ -17,6 +17,7 @@ export type SubInvoice = {
   reject_reason: string | null;
   paid_date: string | null;
   paid_ref?: string | null;
+  paid_method?: "check" | "ach" | null;
   created_at: string;
   waiver_status?: "none" | "conditional" | "unconditional";
   retainage_held?: number;

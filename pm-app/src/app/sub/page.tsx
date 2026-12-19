@@ -58,6 +58,26 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
       cta: "Send a new one",
     });
   }
+  // Direct deposit: ask once they have work with us, and nudge while the bank form is out.
+  if (p.pay.pay_method === "ach" && p.pay.ach_status === "invited") {
+    steps.push({
+      key: "pay",
+      tone: "do",
+      title: "Add your bank for direct deposit",
+      detail: "QuickBooks (Intuit) emailed you a secure form. Fill it in, then tap \"I added my bank\".",
+      href: "/sub/money#pay",
+      cta: "Finish setup",
+    });
+  } else if (!p.pay.pay_method && p.contracts.length > 0) {
+    steps.push({
+      key: "pay",
+      tone: "info",
+      title: "Get paid by direct deposit?",
+      detail: "Free, lands in your bank 3 to 5 business days after we pay. No checks to deposit.",
+      href: "/sub/money#pay",
+      cta: "Choose how I get paid",
+    });
+  }
   for (const s of p.toBid) {
     const late = s.bid_due ? daysUntil(s.bid_due, today) < 0 : false;
     steps.push({

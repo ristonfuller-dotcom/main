@@ -3,6 +3,7 @@
 // sends it once the app is online.
 import "server-only";
 import { emailSub } from "./notify";
+import { achArrivesBy } from "./ach";
 
 type Row = Record<string, unknown>;
 
@@ -139,11 +140,11 @@ export async function emailAwardResults(contractId: string, origin?: string) {
   }
 }
 
-type Inv = { id: string; sub_id: string; project_id: string; invoice_no: string | null; amount: number; status: string; paid_date: string | null; paid_ref: string | null; reject_reason: string | null; title: string; job: string; waiver_status: string };
+type Inv = { id: string; sub_id: string; project_id: string; invoice_no: string | null; amount: number; status: string; paid_date: string | null; paid_ref: string | null; paid_method: string | null; reject_reason: string | null; title: string; job: string; waiver_status: string };
 
 async function invoice(id: string) {
   const [i] = await q<Inv>(
-    `select i.id, i.sub_id, i.project_id, i.invoice_no, i.amount, i.status, i.paid_date, i.paid_ref, i.reject_reason, i.waiver_status,
+    `select i.id, i.sub_id, i.project_id, i.invoice_no, i.amount, i.status, i.paid_date, i.paid_ref, i.paid_method, i.reject_reason, i.waiver_status,
             c.title, p.name as job
        from public.sub_invoices i join public.subcontracts c on c.id = i.subcontract_id join public.projects p on p.id = i.project_id
       where i.id = $1`,
@@ -163,7 +164,11 @@ export async function emailInvoiceStatus(invoiceId: string, origin?: string) {
       : i.status === "paid"
         ? {
             subject: `Paid: ${label}`,
-            body: `Your ${label} was paid${i.paid_date ? ` on ${day(i.paid_date)}` : ""}${i.paid_ref ? ` (${i.paid_ref})` : ""}.\n\nPlease sign the unconditional lien waiver for this payment in your portal. It's already filled in with the amount and check #. Your next payment waits until it's signed.`,
+            body:
+              (i.paid_method === "ach"
+                ? `Your ${label} was paid by direct deposit (ACH)${i.paid_date ? ` on ${day(i.paid_date)}` : ""}. It should be in your bank${i.paid_date ? ` by ${day(achArrivesBy(String(i.paid_date).slice(0, 10)))}` : " in 3 to 5 business days"}.`
+                : `Your ${label} was paid${i.paid_date ? ` on ${day(i.paid_date)}` : ""}${i.paid_ref ? ` (${i.paid_ref})` : ""}.`) +
+              `\n\nPlease sign the unconditional lien waiver for this payment in your portal. It's already filled in with the amount and payment details. Your next payment waits until it's signed.`,
           }
         : i.status === "rejected"
           ? { subject: `Sent back: ${label}`, body: `Your ${label} was sent back${i.reject_reason ? ` with this note: ${i.reject_reason}` : ""}.\n\nPlease fix it and send it again from your portal.` }
