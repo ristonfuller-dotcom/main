@@ -1,7 +1,15 @@
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { loadHistory } from "@/lib/cost-history-load";
-import { BUILDING_TYPES, NO_TYPE, TRADE_SECTIONS, dollarsPerSf, tradeRows, typeAverages, type JobSummary } from "@/lib/cost-history";
+import {
+  BUILDING_TYPES,
+  NO_TYPE,
+  TRADE_SECTIONS,
+  dollarsPerSf,
+  tradeRows,
+  typeAverages,
+  type JobSummary,
+} from "@/lib/cost-history";
 import { COST_GROUPS, GROUP_HELP } from "@/lib/cost-groups";
 import { money } from "@/lib/format";
 import { saveJobFacts } from "./actions";
@@ -11,7 +19,17 @@ export const metadata = { title: "Cost history" };
 type SP = { type?: string; jobs?: string | string[]; expected?: string; saved?: string; error?: string };
 
 const sfText = (v: number | null) => (v === null ? "—" : `${money(v)}/sf`);
-const STATUS_WORD: Record<string, string> = { done: "Done", lead: "Lead", bidding: "Bidding", signed: "Signed", active: "Building", punch_list: "Punch list" };
+const whole = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
+/** Whole dollars: cents are noise when comparing jobs. */
+const dollars = (v: number) => whole.format(v);
+const STATUS_WORD: Record<string, string> = {
+  done: "Done",
+  lead: "Lead",
+  bidding: "Bidding",
+  signed: "Signed",
+  active: "Building",
+  punch_list: "Punch list",
+};
 
 /** Dollars with $/sf under it, or just dollars when the job has no square feet. */
 function Cell({ amount, sf }: { amount: number; sf: number | null }) {
@@ -19,8 +37,8 @@ function Cell({ amount, sf }: { amount: number; sf: number | null }) {
   const per = sf ? dollarsPerSf(amount, sf) : null;
   return (
     <>
-      <strong>{per !== null ? `${money(per)}/sf` : money(amount)}</strong>
-      {per !== null ? <div className="small muted">{money(amount)}</div> : null}
+      <strong>{per !== null ? `${money(per)}/sf` : dollars(amount)}</strong>
+      {per !== null ? <div className="small muted">{dollars(amount)}</div> : null}
     </>
   );
 }
@@ -134,7 +152,7 @@ export default async function CostHistoryPage({ searchParams }: { searchParams: 
           <p className="muted small" style={{ marginTop: 0 }}>
             All dollars ÷ all square feet of the jobs of that type, so a big job counts more than a small one.
           </p>
-          <div className="card table-wrap">
+          <div className="card table-wrap sticky-first">
             <table>
               <thead>
                 <tr>
@@ -159,7 +177,7 @@ export default async function CostHistoryPage({ searchParams }: { searchParams: 
                       {a.jobsWithSf < a.jobs ? <div className="small muted">{a.jobs - a.jobsWithSf} without sq ft</div> : null}
                     </td>
                     <td className="right">{a.squareFeet ? a.squareFeet.toLocaleString("en-US") : "—"}</td>
-                    <td className="right">{money(a.buildCost)}</td>
+                    <td className="right">{dollars(a.buildCost)}</td>
                     {groupsShown.map((g) => (
                       <td key={g} className="right">
                         {sfText(a.perSf[g])}
@@ -178,7 +196,7 @@ export default async function CostHistoryPage({ searchParams }: { searchParams: 
           <p className="muted small" style={{ marginTop: 0 }}>
             $/sf on top, dollars under it. Build cost is everything but After move-in.
           </p>
-          <div className="card table-wrap">
+          <div className="card table-wrap sticky-first">
             <table>
               <thead>
                 <tr>
@@ -235,12 +253,22 @@ export default async function CostHistoryPage({ searchParams }: { searchParams: 
                     </td>
                   ))}
                 </tr>
+                {jobs.some((j) => j.byGroup["After move-in"]) ? (
+                  <tr>
+                    <td className="muted">Total spent, with after move-in</td>
+                    {jobs.map((j) => (
+                      <td key={j.id} className="right muted">
+                        {dollars(j.totalCost)}
+                      </td>
+                    ))}
+                  </tr>
+                ) : null}
                 {jobs.some((j) => j.units) ? (
                   <tr>
                     <td>Build cost per unit</td>
                     {jobs.map((j) => (
                       <td key={j.id} className="right">
-                        {j.units ? `${money(j.buildCost / j.units)} (${j.units} units)` : "—"}
+                        {j.units ? `${dollars(j.buildCost / j.units)} (${j.units} units)` : "—"}
                       </td>
                     ))}
                   </tr>
@@ -251,17 +279,17 @@ export default async function CostHistoryPage({ searchParams }: { searchParams: 
 
           <h2>By trade</h2>
           <p className="muted small" style={{ marginTop: 0 }}>
-            Construction costs only, grouped by trade. The average leaves out jobs that didn&apos;t have that trade, so one
-            job without a well doesn&apos;t pull the well price down.
+            Construction costs only, grouped by trade. The average leaves out jobs that didn&apos;t have that trade, so one job
+            without a well doesn&apos;t pull the well price down.
           </p>
-          <div className="card table-wrap">
+          <div className="card table-wrap sticky-first">
             <table>
               <thead>
                 <tr>
                   <th>Trade</th>
                   {jobs.map((j) => (
                     <th key={j.id} className="right">
-                      {j.name}
+                      <Link href={`/projects/${j.id}/budget`}>{j.name}</Link>
                     </th>
                   ))}
                   <th className="right">Average</th>
@@ -277,6 +305,11 @@ export default async function CostHistoryPage({ searchParams }: { searchParams: 
                     <tr>
                       <th colSpan={jobs.length + 3} style={{ textAlign: "left" }}>
                         {section}
+                        {section === "Not sorted yet" ? (
+                          <span className="small muted" style={{ fontWeight: 400, textTransform: "none", marginLeft: 8 }}>
+                            Costs with no category. Open the job&apos;s Budget page and use Sort these vendors.
+                          </span>
+                        ) : null}
                       </th>
                     </tr>
                     {rows.map((t) => (
@@ -288,23 +321,34 @@ export default async function CostHistoryPage({ searchParams }: { searchParams: 
                           </td>
                         ))}
                         <td className="right">
-                          <strong>{sfText(t.perSf)}</strong>
+                          {t.perSf === null ? (
+                            <span className="small muted">needs sq ft</span>
+                          ) : (
+                            <strong>{sfText(t.perSf)}</strong>
+                          )}
+                          {jobs.length > 1 ? (
+                            <div className="small muted">
+                              {t.jobsWithIt} of {jobs.length} jobs
+                            </div>
+                          ) : null}
                         </td>
                         <td className="right small muted">
                           {t.low !== null && t.high !== null && t.low !== t.high ? `${money(t.low)} to ${money(t.high)}` : ""}
                         </td>
                       </tr>
                     ))}
-                    <tr>
-                      <td className="muted">{section} total</td>
-                      {jobs.map((j) => (
-                        <td key={j.id} className="right muted">
-                          <Cell amount={sectionTotal(j)} sf={j.squareFeet} />
-                        </td>
-                      ))}
-                      <td />
-                      <td />
-                    </tr>
+                    {rows.length > 1 ? (
+                      <tr>
+                        <td className="muted">{section} total</td>
+                        {jobs.map((j) => (
+                          <td key={j.id} className="right muted">
+                            <Cell amount={sectionTotal(j)} sf={j.squareFeet} />
+                          </td>
+                        ))}
+                        <td />
+                        <td />
+                      </tr>
+                    ) : null}
                   </tbody>
                 );
               })}
@@ -315,15 +359,15 @@ export default async function CostHistoryPage({ searchParams }: { searchParams: 
 
       <h2 id="facts">Building type and size</h2>
       <p className="muted small" style={{ marginTop: 0 }}>
-        Optional. Square feet is only needed for $/sf; jobs without it still show their dollars. Type any building type
-        that isn&apos;t on the list.
+        Optional. Square feet is only needed for $/sf; jobs without it still show their dollars. Type any building type that
+        isn&apos;t on the list.
       </p>
       <datalist id="building-types">
         {typeChoices.map((t) => (
           <option key={t} value={t} />
         ))}
       </datalist>
-      <div className="card table-wrap">
+      <div className="card table-wrap sticky-first">
         <table>
           <thead>
             <tr>

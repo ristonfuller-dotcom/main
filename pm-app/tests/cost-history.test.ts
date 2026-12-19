@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { rowAmount, summarizeJob, tradeOf, tradeRows, typeAverages, NO_TYPE, type HistoryJob } from "@/lib/cost-history";
+import { costGroup } from "@/lib/cost-groups";
+import { isStandardTrade, rowAmount, summarizeJob, tradeOf, tradeRows, typeAverages, NO_TYPE, type HistoryJob } from "@/lib/cost-history";
 
 const job = (id: string, sf: number | null, type: string | null, rows: Record<string, number>, status = "done"): HistoryJob => ({
   id,
@@ -26,12 +27,42 @@ describe("tradeOf", () => {
     expect(tradeOf("Interior Finishes").trade).toBe("Interior finishes");
     expect(tradeOf("Fire Safety & Access").trade).toBe("Fire protection");
     expect(tradeOf("Something new")).toEqual({ trade: "Something new", section: "Building" });
+    expect(tradeOf("In-House Labor").trade).toBe("In-house labor");
+    expect(tradeOf("Uncategorized")).toEqual({ trade: "Not sorted yet", section: "Not sorted yet" });
+    expect(tradeOf("  ").section).toBe("Not sorted yet");
   });
 
   it("maps every trade name back to itself and its section", () => {
     for (const name of ["Well", "Septic", "Engineering", "Survey", "Land development", "Concrete and foundation", "Drywall and paint"]) {
       expect(tradeOf(name).trade).toBe(name);
     }
+  });
+});
+
+// Every category the Harbor View import and hand entries use (amounts made up).
+const HARBOR_VIEW_CATEGORIES = [
+  "Permits, Engineering & Inspections", "Appraisal & Loan Costs", "Excavation & Sitework", "Taxes & Fees", "Survey", "Trusses",
+  "Plans & Printing", "Insurance", "Supplies, Tools & Small Materials", "Temp Heat & Fuel", "Foundation", "Well & Septic", "Flooring",
+  "Lumber & Building Materials", "Electrical", "Utility Connections", "Roofing Materials", "Interest & Financing", "Doors & Hardware",
+  "Plumbing & HVAC", "Framing & Siding", "Windows", "Cabinets & Countertops", "Drywall & Paint", "Insulation", "Interior Finishes",
+  "Dumpsters & Cleanup", "Temporary Facilities", "In-House Labor", "Fire Safety & Access", "Project Management", "Appliances", "Gutters",
+  "Paving", "Landscaping", "Land & Closing", "Loan Interest", "Loan Closing & Fees", "Utilities (build)", "Snow Removal", "After move-in",
+];
+
+describe("Harbor View categories", () => {
+  it("every construction category lands on a named trade, none fall through as-is", () => {
+    for (const c of HARBOR_VIEW_CATEGORIES.filter((c) => costGroup(c) === "Construction")) {
+      expect(isStandardTrade(c), c).toBe(true);
+    }
+  });
+
+  it("cost types add back up to the job total shown on its Budget page", () => {
+    const rows = Object.fromEntries(HARBOR_VIEW_CATEGORIES.map((c, i) => [c, 1000 + i * 37.11]));
+    const s = summarizeJob(job("hv", 16000, "Multifamily", { ...rows, "Plumbing & HVAC": -250.5 }));
+    const total = Math.round((Object.values(rows).reduce((a, b) => a + b, 0) - rows["Plumbing & HVAC"] - 250.5) * 100) / 100;
+    expect(s.totalCost).toBe(total);
+    const trades = [...s.byTrade.values()].reduce((a, b) => a + b, 0);
+    expect(Math.round(trades * 100) / 100).toBe(s.byGroup.Construction);
   });
 });
 

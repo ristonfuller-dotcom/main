@@ -36,7 +36,7 @@ export async function loadHistory(supabase: DB, opts: HistoryOptions): Promise<{
         });
       }),
     )
-  ).filter((j) => j.buildCost !== 0 || j.byGroup["After move-in"] !== 0);
+  ).filter((j) => j.totalCost !== 0);
   const types = new Set(opts.types ?? []);
   const out = new Set(opts.leaveOut ?? []);
   const shown = all.filter((j) => (!types.size || types.has(j.buildingType)) && !out.has(j.id));

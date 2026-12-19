@@ -462,3 +462,6 @@ input, select, textarea { border: 1.5px solid #9a9993; border-radius: 3px; }
 .badge.crit-tag { background: var(--bad); color: #fff; margin-right: 4px; font-size: 0.65rem; padding: 0 0.35rem; }
 .crit-note { color: var(--bad); font-weight: 700; }
 .swatch.crit { background: #f6c6c1; border: 2px solid var(--bad) !important; }
+
+/* Wide comparison tables: keep the row names in view while scrolling sideways. */
+.sticky-first td:first-child, .sticky-first th:first-child { position: sticky; left: 0; background: var(--surface); z-index: 1; }

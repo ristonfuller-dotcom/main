@@ -19,7 +19,7 @@ export const BUILDING_TYPES = [
 export const NO_TYPE = "No building type yet";
 
 /** Trade sections, in the order the report shows them. */
-export const TRADE_SECTIONS = ["Soft costs", "Site and land development", "Building"] as const;
+export const TRADE_SECTIONS = ["Soft costs", "Site and land development", "Building", "Not sorted yet"] as const;
 export type TradeSection = (typeof TRADE_SECTIONS)[number];
 
 // First match wins, so combined names ("Well & Septic") come before single ones.
@@ -65,13 +65,21 @@ const TRADE_RULES: [RegExp, string, TradeSection][] = [
   [/finish|trim|millwork/, "Interior finishes", "Building"],
   [/clean/, "Cleaning", "Building"],
   [/suppl|tools/, "Supplies and small tools", "Building"],
+  [/in-?house|labor/, "In-house labor", "Building"],
+  [/^uncategori[sz]ed$|^not sorted yet$/, "Not sorted yet", "Not sorted yet"],
 ];
+
+/** True when a category matches one of the standard trades (so it lines up across jobs). */
+export function isStandardTrade(category: string): boolean {
+  const k = category.trim().toLowerCase() || "uncategorized";
+  return TRADE_RULES.some(([re]) => re.test(k));
+}
 
 /** The trade a construction cost category counts under, so jobs that named it differently line up. */
 export function tradeOf(category: string): { trade: string; section: TradeSection } {
-  const k = category.trim().toLowerCase();
+  const k = category.trim().toLowerCase() || "uncategorized";
   for (const [re, trade, section] of TRADE_RULES) if (re.test(k)) return { trade, section };
-  return { trade: category.trim() || "Uncategorized", section: "Building" };
+  return { trade: category.trim(), section: "Building" };
 }
 
 export type HistoryJob = {
@@ -95,6 +103,8 @@ export type JobSummary = {
   byGroup: Record<CostGroup, number>;
   /** Everything except After move-in. */
   buildCost: number;
+  /** Every cost on the job, After move-in included: the same as "Spent" on its Budget page. */
+  totalCost: number;
   byTrade: Map<string, number>;
 };
 
@@ -138,6 +148,7 @@ export function summarizeJob(j: HistoryJob): JobSummary {
   for (const g of COST_GROUPS) byGroup[g] = round2(byGroup[g]);
   for (const [t, v] of byTrade) byTrade.set(t, round2(v));
   const buildCost = round2(COST_GROUPS.filter((g) => g !== "After move-in").reduce((s, g) => s + byGroup[g], 0));
+  const totalCost = round2(buildCost + byGroup["After move-in"]);
   return {
     id: j.id,
     name: j.name,
@@ -147,6 +158,7 @@ export function summarizeJob(j: HistoryJob): JobSummary {
     units: j.units && j.units > 0 ? j.units : null,
     byGroup,
     buildCost,
+    totalCost,
     byTrade,
   };
 }
