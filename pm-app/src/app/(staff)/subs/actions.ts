@@ -150,7 +150,7 @@ export async function awardBid(fd: FormData) {
   done(
     `/projects/${projectId}/contracts/${contractId}`,
     null,
-    "Awarded and added to the job's budget. Now fill in the scope and dates, then send the contract to the sub to sign.",
+    "Awarded and added to the job's budget (and schedule, if they said how long). Now fill in the scope and dates, then send the contract to the sub to sign.",
   );
 }
 
