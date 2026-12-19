@@ -8,6 +8,8 @@ import { payBlockers } from "@/lib/pay-check";
 import { SubInvoiceTable } from "@/components/SubInvoiceTable";
 import { docsForInvoices } from "@/lib/files";
 import { vendorKey } from "@/lib/vendors";
+import { loadScorecardData, scorecards } from "@/lib/scorecard";
+import { ScorecardCard } from "@/components/Scorecard";
 import { deleteSub, enterInvoice, makeSubLink, releaseRetainage, savePaperwork, saveSub, setRetainage } from "../actions";
 
 export const metadata = { title: "Sub" };
@@ -26,10 +28,12 @@ export default async function SubPage({ params, searchParams }: { params: Promis
     supabase.from("projects").select("id, name"),
     supabase.from("scopes").select("id, title, project_id"),
   ]);
-  const [{ data: settings }, { data: subDocs }] = await Promise.all([
+  const [{ data: settings }, { data: subDocs }, scData] = await Promise.all([
     supabase.from("company_settings").select("retainage_enabled").maybeSingle(),
     supabase.from("documents").select("id, file_name, sub_invoice_id, doc_kind, created_at").eq("sub_id", id).order("created_at", { ascending: false }),
+    loadScorecardData(supabase),
   ]);
+  const card = scorecards(scData, todayLocal(), todayLocal(30)).find((c) => c.sub.id === id);
   const retainageOn = !!settings?.retainage_enabled;
   const today = todayLocal();
   const ins = (sub.insurance_expires as string | null) ?? null;
@@ -85,6 +89,8 @@ export default async function SubPage({ params, searchParams }: { params: Promis
         <div className="stat"><div className="label">Left to bill</div><div className="value">{money(total.remaining)}</div></div>
         {total.retainageHeld > 0 && <div className="stat"><div className="label">Retainage held</div><div className="value">{money(total.retainageHeld)}</div></div>}
       </div>
+
+      {card && <ScorecardCard s={card} jobName={jobName} />}
 
       <section className="card stack">
         <h2 style={{ margin: 0 }}>Paperwork</h2>

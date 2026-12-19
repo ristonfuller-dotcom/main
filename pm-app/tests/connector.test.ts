@@ -157,6 +157,27 @@ describe("the MCP server", () => {
     expect(((await out("search", { query: "truss" })).list_items as unknown[]).length).toBe(1);
   });
 
+  it("ranks subs on the scorecard from real bids", async () => {
+    await asAdmin(async (db) => {
+      const a = (await db.query<{ id: string }>("insert into public.subs (name, trade, w9_received) values ('Pipe Pros', 'Plumbing', true) returning id")).rows[0].id;
+      const b = (await db.query<{ id: string }>("insert into public.subs (name, trade) values ('Drip Co', 'Plumbing & Heating') returning id")).rows[0].id;
+      for (const [due, low, high] of [["2026-01-01", 100000, 125000], ["2026-02-01", 50000, 52000]] as const) {
+        const sc = (await db.query<{ id: string }>("insert into public.scopes (project_id, title, trade, status, bid_due) values ($1, 'Plumbing', 'Plumbing', 'bidding', $2) returning id", [jobId, due])).rows[0].id;
+        await db.query("insert into public.scope_invites (scope_id, sub_id, sent_at) values ($1, $2, now() - interval '20 days'), ($1, $3, now() - interval '20 days')", [sc, a, b]);
+        await db.query("insert into public.sub_bids (scope_id, sub_id, amount, submitted_at) values ($1, $2, $3, now() - interval '17 days'), ($1, $4, $5, now() - interval '15 days')", [sc, a, low, b, high]);
+      }
+    });
+    const r = (await call("tools/call", { name: "get_sub_scorecard", arguments: { trade: "plumbing" } }))!.result as { isError: boolean; structuredContent: { trades: { trade: string; ranked: { sub: string; median_days_to_bid: number; avg_pct_above_low_bid: number; low_bid_count: number }[] }[] } };
+    expect(r.isError).toBe(false);
+    const t = r.structuredContent.trades[0];
+    expect(t.trade).toBe("Plumbing");
+    expect(t.ranked.map((x) => x.sub)).toEqual(["Pipe Pros", "Drip Co"]);
+    expect(t.ranked[0]).toMatchObject({ median_days_to_bid: 3, low_bid_count: 2, avg_pct_above_low_bid: 0 });
+    expect(t.ranked[1].avg_pct_above_low_bid).toBeCloseTo(14.5, 1);
+    const one = (await call("tools/call", { name: "get_sub_scorecard", arguments: { sub: "drip" } }))!.result as { structuredContent: { subs: { sub: string }[] } };
+    expect(one.structuredContent.subs[0].sub).toBe("Drip Co");
+  });
+
   it("explains a bad job name instead of failing", async () => {
     const r = (await call("tools/call", { name: "get_job", arguments: { job: "no such job" } }))!.result as { isError: boolean; content: { text: string }[] };
     expect(r.isError).toBe(true);
