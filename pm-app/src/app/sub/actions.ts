@@ -15,7 +15,7 @@ const subPath = (b: string | null) => {
 };
 
 const go = (path: string, q: string): never => {
-  revalidatePath(path);
+  revalidatePath("/sub", "layout");
   redirect(`${path}?${q}`);
 };
 
@@ -70,7 +70,8 @@ export async function sendBid(fd: FormData) {
 export async function sendInvoice(fd: FormData) {
   await requireSub();
   const contractId = text(fd, "subcontract_id");
-  const back = text(fd, "back") === "home" ? "/sub" : `/sub/contracts/${contractId}`;
+  const backField = text(fd, "back");
+  const back = backField === "home" ? "/sub" : backField ? subPath(backField) : `/sub/contracts/${contractId}`;
   const supabase = await createClient();
   const error = await submitInvoiceFromForm(supabase, fd);
   go(back, error ? `error=${encodeURIComponent(error)}` : "sent=1#waivers");
@@ -81,8 +82,8 @@ export async function setMyTodoDone(fd: FormData) {
   await requireSub();
   const supabase = await createClient();
   const { error } = await supabase.rpc("sub_set_todo_done", { p_id: text(fd, "id"), p_done: text(fd, "done") === "1" });
-  revalidatePath("/sub");
-  redirect(error ? `/sub?error=${encodeURIComponent(error.message)}` : "/sub");
+  revalidatePath("/sub", "layout");
+  redirect(error ? `/sub?error=${encodeURIComponent(error.message)}` : "/sub?done=1");
 }
 
 /** A sub sends their insurance certificate or W-9. */
@@ -104,8 +105,8 @@ export async function sendPaperwork(fd: FormData) {
   } catch (e) {
     msg = (e as Error).message;
   }
-  revalidatePath("/sub");
-  redirect(msg ? `/sub?error=${encodeURIComponent(msg)}` : "/sub?paperwork=1");
+  revalidatePath("/sub", "layout");
+  redirect(msg ? `/sub/paperwork?error=${encodeURIComponent(msg)}` : "/sub/paperwork?saved=1");
 }
 
 /** "I'll bid" or "Not this time". */

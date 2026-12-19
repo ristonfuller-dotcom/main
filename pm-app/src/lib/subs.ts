@@ -104,3 +104,20 @@ export function ledger(contracts: Pick<Subcontract, "amount">[], invoices: Ledge
     retainageHeld: round2(held - sum(releases, () => true)),
   };
 }
+
+/**
+ * The lien waivers a sub still owes: a conditional one for each invoice sent
+ * or approved, and an unconditional one for each payment made.
+ */
+export function waiversToSign<T extends Pick<SubInvoice, "status" | "waiver_status" | "is_retainage_release">>(invoices: T[]) {
+  return invoices
+    .filter((i) => !i.is_retainage_release)
+    .map((i) =>
+      i.status === "paid" && i.waiver_status !== "unconditional"
+        ? { i, kind: "unconditional" as const }
+        : (i.status === "approved" || i.status === "submitted") && (i.waiver_status ?? "none") === "none"
+          ? { i, kind: "conditional" as const }
+          : null,
+    )
+    .filter((x): x is NonNullable<typeof x> => !!x);
+}
