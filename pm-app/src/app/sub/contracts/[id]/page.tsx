@@ -45,7 +45,7 @@ export default async function SubContractPage({
 
   return (
     <>
-      <div className="crumbs"><Link href="/sub">My work</Link></div>
+      <div className="crumbs"><Link href="/sub/jobs">Jobs</Link></div>
       <h1>{contract.title}</h1>
       <p className="muted" style={{ marginTop: 0 }}>{job?.name}{job?.address ? ` · ${job.address}` : ""}</p>
       {error && <p className="error">{error}</p>}
@@ -116,7 +116,7 @@ export default async function SubContractPage({
         <div className="banner-bad">
           <div className="banner-title">Send an invoice: locked</div>
           <div>Your paperwork isn&apos;t complete yet ({paper.missing.join("; ")}). Update it and this form opens right away.</div>
-          <a className="btn primary" href="/sub#paperwork">Update my paperwork</a>
+          <a className="btn primary" href="/sub/paperwork">Update my paperwork</a>
         </div>
       )}
       {l.remaining > 0 && !unsigned && !paper.blocked && (

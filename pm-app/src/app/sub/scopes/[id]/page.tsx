@@ -63,7 +63,7 @@ export default async function SubScopePage({
 
   return (
     <>
-      <div className="crumbs"><Link href="/sub">My work</Link></div>
+      <div className="crumbs"><Link href="/sub/bids">Bids</Link></div>
       <h1>{scope.title as string}</h1>
       <p className="muted" style={{ marginTop: 0 }}>
         {job?.name}
