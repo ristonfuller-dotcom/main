@@ -137,9 +137,11 @@ try {
   // 2. Subs: paperwork, then bid.
   for (const [email, amount] of [["acme@smoke.test", "42,000"], ["north@smoke.test", "39500"]]) {
     const s = await as(email);
-    for (const d of await s.page.$$("form input[type=date]")) await d.fill("2030-12-31");
+    await s.go("/sub/paperwork");
+    for (const d of await s.page.$$("form#paperwork input[type=date]")) await d.fill("2030-12-31");
     for (const f of await s.page.$$("form#paperwork input[type=file]")) await f.setInputFiles(pdf);
     await s.submit('button:has-text("Save paperwork")');
+    await s.go("/sub/bids");
     await s.go((await s.page.getAttribute('a[href^="/sub/scopes/"]', "href")).split("#")[0]);
     for (const n of await s.page.$$eval("input[type=radio][name^=ans_]", (rs) => [...new Set(rs.map((r) => r.name))])) {
       await s.page.locator(`input[name="${n}"]`).first().check();
