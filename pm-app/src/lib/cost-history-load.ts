@@ -24,7 +24,6 @@ export async function loadHistory(supabase: DB, opts: HistoryOptions): Promise<{
     await Promise.all(
       (projects ?? []).map(async (p) => {
         const budget = await loadBudget(supabase, p.id as string);
-        const done = p.status === "done";
         return summarizeJob({
           id: p.id as string,
           name: p.name as string,
@@ -32,7 +31,7 @@ export async function loadHistory(supabase: DB, opts: HistoryOptions): Promise<{
           buildingType: (p.project_type as string | null) ?? null,
           squareFeet: p.square_feet ? Number(p.square_feet) : null,
           units: p.units ? Number(p.units) : null,
-          rows: budget.rows.map((r) => ({ label: r.label, amount: rowAmount(r, done, opts.expected) })),
+          rows: budget.rows.map((r) => ({ label: r.label, amount: rowAmount(r, p.status as string, opts.expected) })),
         });
       }),
     )

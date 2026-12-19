@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { costGroup } from "@/lib/cost-groups";
-import { isStandardTrade, rowAmount, summarizeJob, tradeOf, tradeRows, typeAverages, NO_TYPE, type HistoryJob } from "@/lib/cost-history";
+import { isStandardTrade, normalizeType, pickJobs, rowAmount, summarizeJob, tradeOf, tradeRows, typeAverages, NO_TYPE, type HistoryJob } from "@/lib/cost-history";
 
 const job = (id: string, sf: number | null, type: string | null, rows: Record<string, number>, status = "done"): HistoryJob => ({
   id,
@@ -121,10 +121,52 @@ describe("averages", () => {
 });
 
 describe("rowAmount", () => {
-  it("uses spent for finished jobs and the higher of budget and spent for jobs still building when asked", () => {
-    expect(rowAmount({ budget: 100, actual: 40 }, true, true)).toBe(40);
-    expect(rowAmount({ budget: 100, actual: 40 }, false, false)).toBe(40);
-    expect(rowAmount({ budget: 100, actual: 40 }, false, true)).toBe(100);
-    expect(rowAmount({ budget: 100, actual: 140 }, false, true)).toBe(140);
+  it("uses spent, and the higher of budget and spent only for jobs under way when asked", () => {
+    expect(rowAmount({ budget: 100, actual: 40 }, "done", true)).toBe(40);
+    expect(rowAmount({ budget: 100, actual: 40 }, "active", false)).toBe(40);
+    expect(rowAmount({ budget: 100, actual: 40 }, "active", true)).toBe(100);
+    expect(rowAmount({ budget: 100, actual: 40 }, "punch_list", true)).toBe(100);
+    expect(rowAmount({ budget: 100, actual: 140 }, "signed", true)).toBe(140);
+    expect(rowAmount({ budget: 100, actual: 0 }, "bidding", true)).toBe(0);
+    expect(rowAmount({ budget: 100, actual: 0 }, "lead", true)).toBe(0);
+  });
+});
+
+describe("trade names that look alike", () => {
+  it("keeps materials and look-alike words out of the wrong trade", () => {
+    expect(tradeOf("Engineered Lumber").trade).toBe("Lumber and materials");
+    expect(tradeOf("Engineered floor joists").trade).toBe("Lumber and materials");
+    expect(tradeOf("Engineered trusses").trade).toBe("Trusses");
+    expect(tradeOf("Structural engineering").trade).toBe("Engineering");
+    expect(tradeOf("Waterproofing").trade).toBe("Waterproofing");
+    expect(tradeOf("Outdoor lighting").trade).toBe("Outdoor lighting");
+    expect(tradeOf("Fireplace").trade).toBe("Fireplace");
+    expect(tradeOf("Lawn sprinklers").trade).toBe("Lawn sprinklers");
+    expect(tradeOf("Fire sprinklers").trade).toBe("Fire protection");
+    expect(tradeOf("Upgrading").trade).toBe("Upgrading");
+    expect(tradeOf("Grading").trade).toBe("Excavation and site work");
+    expect(tradeOf("Roofing Materials").trade).toBe("Roofing");
+  });
+});
+
+describe("building types", () => {
+  it("folds old names and spellings into one type", () => {
+    expect(normalizeType("multifamily")).toBe("Multifamily");
+    expect(normalizeType("4-plex")).toBe("Multifamily");
+    expect(normalizeType("Single family")).toBe("Residential (single family)");
+    expect(normalizeType(" Garage / shop ")).toBe("Shop / garage");
+    expect(normalizeType("Hotel")).toBe("Hotel");
+    expect(normalizeType("")).toBe(NO_TYPE);
+  });
+
+  it("ignores ticks left over from another type", () => {
+    const all = [
+      { id: "a", buildingType: "Multifamily" },
+      { id: "b", buildingType: "Multifamily" },
+      { id: "c", buildingType: "Commercial office" },
+    ];
+    expect(pickJobs(all, "Commercial office", ["a", "b"]).map((j) => j.id)).toEqual(["c"]);
+    expect(pickJobs(all, "Multifamily", ["b"]).map((j) => j.id)).toEqual(["b"]);
+    expect(pickJobs(all, "", []).length).toBe(3);
   });
 });

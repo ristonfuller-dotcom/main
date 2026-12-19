@@ -3,7 +3,7 @@ import { getProfile } from "@/lib/auth";
 import { toCsv } from "@/lib/qbo";
 import { createClient } from "@/lib/supabase/server";
 import { loadHistory } from "@/lib/cost-history-load";
-import { dollarsPerSf, tradeRows, type JobSummary } from "@/lib/cost-history";
+import { dollarsPerSf, pickJobs, tradeRows, type JobSummary } from "@/lib/cost-history";
 import { COST_GROUPS } from "@/lib/cost-groups";
 import { todayLocal } from "@/lib/format";
 
@@ -14,9 +14,7 @@ export async function GET(req: Request) {
   const sp = new URL(req.url).searchParams;
   const supabase = await createClient();
   const { all } = await loadHistory(supabase, { expected: sp.get("expected") === "1" });
-  const type = sp.get("type")?.trim();
-  const chosen = sp.getAll("jobs");
-  const jobs = all.filter((j) => (!type || j.buildingType === type) && (!chosen.length || chosen.includes(j.id)));
+  const jobs = pickJobs(all, sp.get("type")?.trim() ?? "", sp.getAll("jobs"));
   const line = (j: JobSummary, kind: string, section: string, name: string, amount: number) => [
     j.name,
     j.buildingType,

@@ -4,6 +4,8 @@ import { loadHistory } from "@/lib/cost-history-load";
 import {
   BUILDING_TYPES,
   NO_TYPE,
+  UNDER_WAY,
+  pickJobs,
   TRADE_SECTIONS,
   dollarsPerSf,
   tradeRows,
@@ -48,21 +50,24 @@ export default async function CostHistoryPage({ searchParams }: { searchParams: 
   const supabase = await createClient();
   const expected = sp.expected === "1";
   const typeFilter = sp.type?.trim() || "";
-  const chosen = sp.jobs ? new Set([sp.jobs].flat()) : null;
+  const chosenIds = sp.jobs ? [sp.jobs].flat() : [];
   const { all } = await loadHistory(supabase, { expected });
   const ofType = all.filter((j) => !typeFilter || j.buildingType === typeFilter);
-  const jobs = ofType.filter((j) => !chosen || chosen.has(j.id));
+  const jobs = pickJobs(all, typeFilter, chosenIds);
+  const picked = new Set(jobs.map((j) => j.id));
+  const narrowed = jobs.length < ofType.length;
   const averages = typeAverages(jobs);
   const trades = tradeRows(jobs);
   const usedTypes = [...new Set(all.map((j) => j.buildingType))].filter((t) => t !== NO_TYPE);
   const typeChoices = [...new Set([...BUILDING_TYPES, ...usedTypes])];
   const noSf = jobs.filter((j) => !j.squareFeet);
-  const building = jobs.filter((j) => j.status !== "done");
+  const building = jobs.filter((j) => UNDER_WAY.includes(j.status));
+  const notStarted = jobs.filter((j) => j.status !== "done" && !UNDER_WAY.includes(j.status));
 
   const query = new URLSearchParams();
   if (typeFilter) query.set("type", typeFilter);
   if (expected) query.set("expected", "1");
-  for (const id of chosen ?? []) query.append("jobs", id);
+  if (narrowed) for (const j of jobs) query.append("jobs", j.id);
   const back = `/cost-history${query.size ? `?${query}` : ""}`;
 
   const groupsShown = COST_GROUPS.filter((g) => jobs.some((j) => j.byGroup[g]));
@@ -115,7 +120,7 @@ export default async function CostHistoryPage({ searchParams }: { searchParams: 
             <div className="row">
               {ofType.map((j) => (
                 <label key={j.id} className="row small" style={{ flexDirection: "row", fontWeight: 400 }}>
-                  <input type="checkbox" name="jobs" value={j.id} defaultChecked={chosen ? chosen.has(j.id) : true} />
+                  <input type="checkbox" name="jobs" value={j.id} defaultChecked={picked.has(j.id)} />
                   {j.name}
                 </label>
               ))}
@@ -131,7 +136,7 @@ export default async function CostHistoryPage({ searchParams }: { searchParams: 
         <p className="card">No jobs with costs match. Pick another building type or tick more jobs.</p>
       ) : (
         <>
-          {noSf.length || building.length ? (
+          {noSf.length || building.length || notStarted.length ? (
             <div className="notice small" style={{ margin: "1rem 0" }}>
               {noSf.length ? (
                 <div>
@@ -144,6 +149,9 @@ export default async function CostHistoryPage({ searchParams }: { searchParams: 
                   Still building, so their numbers are {expected ? "the expected final" : "what was spent so far"}:{" "}
                   {building.map((j) => j.name).join(", ")}.
                 </div>
+              ) : null}
+              {notStarted.length ? (
+                <div>Not under way yet, so only what was spent counts: {notStarted.map((j) => j.name).join(", ")}.</div>
               ) : null}
             </div>
           ) : null}

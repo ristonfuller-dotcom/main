@@ -18,6 +18,40 @@ export const BUILDING_TYPES = [
 
 export const NO_TYPE = "No building type yet";
 
+// Names the job form offered before December 2026, and spelling variants, folded into the list above.
+const TYPE_ALIASES: Record<string, string> = {
+  "single family": "Residential (single family)",
+  residential: "Residential (single family)",
+  duplex: "Multifamily",
+  triplex: "Multifamily",
+  "4-plex": "Multifamily",
+  fourplex: "Multifamily",
+  "four-plex": "Multifamily",
+  apartments: "Multifamily",
+  "garage / shop": "Shop / garage",
+  "flex warehouse": "Commercial flex warehouse",
+  warehouse: "Commercial flex warehouse",
+  "office building": "Commercial office",
+  "site work": "Land development",
+};
+
+/** One spelling per building type, so "multifamily" and "Multifamily" average together. Blank = no type. */
+export function normalizeType(t: string | null | undefined): string {
+  const k = (t ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+  if (!k) return NO_TYPE;
+  return BUILDING_TYPES.find((b) => b.toLowerCase() === k) ?? TYPE_ALIASES[k] ?? (t ?? "").trim();
+}
+
+/**
+ * The jobs to show: those of the picked type, and of those the ones ticked.
+ * Ticks left over from another type are ignored; when none apply, all jobs of the type show.
+ */
+export function pickJobs<J extends { id: string; buildingType: string }>(all: J[], type: string, chosen: string[]): J[] {
+  const ofType = all.filter((j) => !type || j.buildingType === type);
+  const ticked = ofType.filter((j) => chosen.includes(j.id));
+  return ticked.length ? ticked : ofType;
+}
+
 /** Trade sections, in the order the report shows them. */
 export const TRADE_SECTIONS = ["Soft costs", "Site and land development", "Building", "Not sorted yet"] as const;
 export type TradeSection = (typeof TRADE_SECTIONS)[number];
@@ -26,7 +60,10 @@ export type TradeSection = (typeof TRADE_SECTIONS)[number];
 const TRADE_RULES: [RegExp, string, TradeSection][] = [
   [/architect|drafting|building design|design fee/, "Architecture and design", "Soft costs"],
   [/permit.*engineer|engineer.*(permit|inspect)/, "Permits, engineering and inspections", "Soft costs"],
-  [/engineer/, "Engineering", "Soft costs"],
+  // Engineered lumber, trusses and joists are materials, not engineering.
+  [/truss/, "Trusses", "Building"],
+  [/engineered|lumber|building material|\bjoists?\b|\bbeams?\b/, "Lumber and materials", "Building"],
+  [/\bengineer(ing|s)?\b/, "Engineering", "Soft costs"],
   [/permit|inspection|plan review|impact fee/, "Permits and inspections", "Soft costs"],
   [/survey/, "Survey", "Soft costs"],
   [/plans|printing|blueprint/, "Plans and printing", "Soft costs"],
@@ -36,23 +73,25 @@ const TRADE_RULES: [RegExp, string, TradeSection][] = [
   [/\bwells?\b|water well|drilling/, "Well", "Site and land development"],
   [/septic|drain ?field|leach/, "Septic", "Site and land development"],
   [/land develop|subdivi|platting|\broads?\b|storm ?(drain|water)/, "Land development", "Site and land development"],
-  [/excavat|site ?work|earthwork|dirt work|grading|gravel|clearing/, "Excavation and site work", "Site and land development"],
+  [
+    /excavat|site ?work|earthwork|dirt work|\bgrading\b|gravel|\bclearing\b/,
+    "Excavation and site work",
+    "Site and land development",
+  ],
   [/utilit|water.*sewer|sewer/, "Utilities and connections", "Site and land development"],
   [/paving|asphalt|driveway/, "Paving", "Site and land development"],
   [/landscap/, "Landscaping", "Site and land development"],
   [/foundation|concrete|footing/, "Concrete and foundation", "Building"],
   [/framing.*siding/, "Framing and siding", "Building"],
   [/fram/, "Framing", "Building"],
-  [/truss/, "Trusses", "Building"],
-  [/lumber|building material/, "Lumber and materials", "Building"],
   [/siding/, "Siding", "Building"],
-  [/roof/, "Roofing", "Building"],
+  [/\broof/, "Roofing", "Building"],
   [/window/, "Windows", "Building"],
-  [/door|hardware/, "Doors and hardware", "Building"],
+  [/\bdoors?\b|hardware/, "Doors and hardware", "Building"],
   [/plumb.*(hvac|heat|mech)/, "Plumbing and HVAC", "Building"],
   [/plumb/, "Plumbing", "Building"],
   [/hvac|mechanical|heating/, "HVAC", "Building"],
-  [/fire|sprinkler/, "Fire protection", "Building"],
+  [/\bfire\b|fire ?(sprinkler|alarm|safety)/, "Fire protection", "Building"],
   [/electric/, "Electrical", "Building"],
   [/insulat/, "Insulation", "Building"],
   [/drywall.*paint/, "Drywall and paint", "Building"],
@@ -153,7 +192,7 @@ export function summarizeJob(j: HistoryJob): JobSummary {
     id: j.id,
     name: j.name,
     status: j.status,
-    buildingType: j.buildingType?.trim() || NO_TYPE,
+    buildingType: normalizeType(j.buildingType),
     squareFeet: j.squareFeet && j.squareFeet > 0 ? j.squareFeet : null,
     units: j.units && j.units > 0 ? j.units : null,
     byGroup,
@@ -170,7 +209,15 @@ export function tradeRows(jobs: JobSummary[]): TradeRow[] {
     for (const [trade, amount] of j.byTrade) {
       const row =
         trades.get(trade) ??
-        ({ trade, section: tradeOf(trade).section, perJob: new Map(), perSf: null, low: null, high: null, jobsWithIt: 0 } as TradeRow);
+        ({
+          trade,
+          section: tradeOf(trade).section,
+          perJob: new Map(),
+          perSf: null,
+          low: null,
+          high: null,
+          jobsWithIt: 0,
+        } as TradeRow);
       row.perJob.set(j.id, amount);
       trades.set(trade, row);
     }
@@ -203,30 +250,43 @@ export function typeAverages(jobs: JobSummary[]): TypeAverage[] {
       const withSf = list.filter((j) => j.squareFeet);
       const sf = withSf.reduce((s, j) => s + (j.squareFeet ?? 0), 0);
       const sum = (f: (j: JobSummary) => number) => withSf.reduce((s, j) => s + f(j), 0);
-      const groups = Object.fromEntries(COST_GROUPS.map((g) => [g, perSf(sum((j) => j.byGroup[g]), sf)])) as Record<
-        CostGroup,
-        number | null
-      >;
+      const groups = Object.fromEntries(
+        COST_GROUPS.map((g) => [
+          g,
+          perSf(
+            sum((j) => j.byGroup[g]),
+            sf,
+          ),
+        ]),
+      ) as Record<CostGroup, number | null>;
       return {
         buildingType,
         jobs: list.length,
         jobsWithSf: withSf.length,
         squareFeet: sf,
         perSf: groups,
-        buildPerSf: perSf(sum((j) => j.buildCost), sf),
+        buildPerSf: perSf(
+          sum((j) => j.buildCost),
+          sf,
+        ),
         buildCost: round2(list.reduce((s, j) => s + j.buildCost, 0)),
       };
     })
-    .sort((a, b) => (a.buildingType === NO_TYPE ? 1 : b.buildingType === NO_TYPE ? -1 : a.buildingType.localeCompare(b.buildingType)));
+    .sort((a, b) =>
+      a.buildingType === NO_TYPE ? 1 : b.buildingType === NO_TYPE ? -1 : a.buildingType.localeCompare(b.buildingType),
+    );
 }
 
+/** Jobs under way, whose budget is a real expected cost (not a lead's or bid's estimate). */
+export const UNDER_WAY = ["signed", "active", "punch_list"];
+
 /**
- * The dollars per budget row a job counts with. Finished jobs use what was
- * spent. A job still building uses what was spent, or with "expected" the
- * budget where it is higher than what was spent so far.
+ * The dollars per budget row a job counts with: what was spent. With
+ * "expected", a job under way counts its budget where that is higher than
+ * what was spent so far. Leads and bids never count their budget.
  */
-export function rowAmount(r: { budget: number; actual: number }, done: boolean, expected: boolean): number {
-  if (done || !expected) return r.actual;
+export function rowAmount(r: { budget: number; actual: number }, status: string, expected: boolean): number {
+  if (!expected || !UNDER_WAY.includes(status)) return r.actual;
   return Math.max(r.budget, r.actual);
 }
 
