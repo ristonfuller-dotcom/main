@@ -3,7 +3,8 @@ import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { money } from "@/lib/format";
 import { ProjectTabs } from "../ProjectTabs";
-import { buildScopeMap, missingFromJob, STATE_LABEL, type ItemState, type MapAnswer, type MapAward, type MapItem, type MapPackage, type MapRow } from "@/lib/scope-map";
+import { missingFromJob, STATE_LABEL, type ItemState, type MapRow } from "@/lib/scope-map";
+import { loadScopeMap } from "@/lib/scope-map-load";
 import { addMissedItem, setItemOwner } from "../../scope-map-actions";
 
 export const metadata = { title: "Who owns it" };
@@ -68,6 +69,26 @@ function OwnerForm({ projectId, r }: { projectId: string; r: MapRow }) {
   );
 }
 
+function Cards({ projectId, rows }: { projectId: string; rows: MapRow[] }) {
+  return (
+    <div className="stack">
+      {rows.map((r) => (
+        <div key={r.key} style={{ borderBottom: "1px solid var(--border)", paddingBottom: "0.75rem" }}>
+          <div className="row" style={{ justifyContent: "space-between", alignItems: "baseline" }}>
+            <strong>{r.label}</strong>
+            <span className={`badge ${BADGE[r.state]}`}>{STATE_LABEL[r.state]}</span>
+          </div>
+          <div className="small muted" style={{ margin: "0.2rem 0 0.35rem" }}>{WHY[r.state]}</div>
+          <What r={r} />
+          <div style={{ marginTop: "0.5rem" }}>
+            <OwnerForm projectId={projectId} r={r} />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function Table({ projectId, rows, owners }: { projectId: string; rows: MapRow[]; owners: boolean }) {
   return (
     <table>
@@ -113,53 +134,15 @@ export default async function ScopeMapPage({
   const { data: project } = await supabase.from("projects").select("id, name, number").eq("id", id).maybeSingle();
   if (!project) notFound();
 
-  const [{ data: scopes }, { data: contracts }, { data: overrides }] = await Promise.all([
-    supabase.from("scopes").select("id, title, trade, status, description").eq("project_id", id).order("created_at"),
-    supabase.from("subcontracts").select("scope_id, sub_id").eq("project_id", id),
-    supabase.from("scope_map_owners").select("item_key, handled_by, note").eq("project_id", id),
-  ]);
-  const scopeIds = (scopes ?? []).map((s) => s.id as string);
-  const [{ data: items }, { data: bids }, { data: subs }] = scopeIds.length
-    ? await Promise.all([
-        supabase.from("scope_items").select("id, scope_id, label, is_alternate").in("scope_id", scopeIds).order("sort"),
-        supabase.from("sub_bids").select("id, scope_id, sub_id, status").in("scope_id", scopeIds),
-        supabase.from("subs").select("id, name"),
-      ])
-    : [{ data: [] }, { data: [] }, { data: [] }];
-  const subName = new Map((subs ?? []).map((s) => [s.id as string, s.name as string]));
-
-  // Who got each package: a subcontract on it, or a bid marked awarded.
-  const awards: MapAward[] = [];
-  const seen = new Set<string>();
-  const add = (scopeId: string | null, subId: string) => {
-    if (!scopeId || seen.has(`${scopeId}:${subId}`)) return;
-    seen.add(`${scopeId}:${subId}`);
-    const bid = (bids ?? []).find((b) => b.scope_id === scopeId && b.sub_id === subId);
-    awards.push({ scope_id: scopeId, sub_id: subId, sub: subName.get(subId) ?? "A sub", bid_id: (bid?.id as string | undefined) ?? null });
-  };
-  for (const c of contracts ?? []) add(c.scope_id as string | null, c.sub_id as string);
-  for (const b of bids ?? []) if (b.status === "awarded") add(b.scope_id as string, b.sub_id as string);
-
-  const bidIds = awards.map((a) => a.bid_id).filter((x): x is string => Boolean(x));
-  const { data: answers } = bidIds.length
-    ? await supabase.from("bid_item_answers").select("bid_id, item_id, answer, amount").in("bid_id", bidIds)
-    : { data: [] };
-
-  const rows = buildScopeMap({
-    packages: (scopes ?? []) as MapPackage[],
-    items: (items ?? []) as MapItem[],
-    awards,
-    answers: ((answers ?? []) as MapAnswer[]).map((a) => ({ ...a, amount: a.amount == null ? null : Number(a.amount) })),
-    overrides: (overrides ?? []) as { item_key: string; handled_by: string; note: string | null }[],
-  });
+  const { rows, scopes, items, awards } = await loadScopeMap(supabase, id);
   const problems = rows.filter((r) => ["gap", "double", "extra", "unanswered"].includes(r.state));
   const rest = rows.filter((r) => !problems.includes(r));
   const count = (s: ItemState) => rows.filter((r) => r.state === s).length;
   const missed = missingFromJob([
-    ...(items ?? []).map((i) => i.label as string),
-    ...(scopes ?? []).flatMap((s) => [s.title as string, (s.description as string | null) ?? ""]),
+    ...items.map((i) => i.label as string),
+    ...scopes.flatMap((s) => [s.title as string, (s.description as string | null) ?? ""]),
   ]);
-  const openPackages = (scopes ?? []).filter((s) => s.status !== "closed");
+  const openPackages = scopes.filter((s) => s.status !== "closed");
 
   return (
     <>
@@ -178,7 +161,7 @@ export default async function ScopeMapPage({
       {ok ? <p className="success">{ok}</p> : null}
       {error ? <p className="error">{error}</p> : null}
 
-      {(scopes ?? []).length === 0 ? (
+      {scopes.length === 0 ? (
         <div className="card">
           <p style={{ margin: 0 }}>
             No bid packages yet. <Link href={`/projects/${id}/scopes`}>Add the trades on the Bids page</Link>, and their checklists show up here.
@@ -208,7 +191,7 @@ export default async function ScopeMapPage({
             {problems.length === 0 ? (
               <p className="muted" style={{ margin: 0 }}>No gaps or doubles on the awarded packages.</p>
             ) : (
-              <Table projectId={id} rows={problems} owners />
+              <Cards projectId={id} rows={problems} />
             )}
             <p className="small muted" style={{ marginBottom: 0 }}>
               If you or someone outside the bids handles an item, type who in the box and it turns green. Clearing it goes back to what the subs said.
