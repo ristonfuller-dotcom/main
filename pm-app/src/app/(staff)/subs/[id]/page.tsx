@@ -85,7 +85,7 @@ export default async function SubPage({ params, searchParams }: { params: Promis
         <div className="stat"><div className="label">Contracts</div><div className="value">{money(total.contract)}</div></div>
         <div className="stat"><div className="label">Billed</div><div className="value">{money(total.billed)}</div></div>
         <div className="stat"><div className="label">Paid</div><div className="value">{money(total.paid)}</div></div>
-        <div className="stat"><div className="label">Waiting</div><div className="value">{money(total.waiting)}</div></div>
+        <div className="stat"><div className="label">Not paid yet</div><div className="value">{money(total.unpaid)}</div></div>
         <div className="stat"><div className="label">Left to bill</div><div className="value">{money(total.remaining)}</div></div>
         {total.retainageHeld > 0 && <div className="stat"><div className="label">Retainage held</div><div className="value">{money(total.retainageHeld)}</div></div>}
       </div>

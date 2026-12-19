@@ -76,7 +76,7 @@ export const BID_STATUS_LABEL: Record<string, string> = {
   withdrawn: "Withdrawn",
 };
 
-export type Ledger = { contract: number; billed: number; approved: number; paid: number; waiting: number; remaining: number; retainageHeld: number };
+export type Ledger = { contract: number; billed: number; approved: number; paid: number; waiting: number; unpaid: number; remaining: number; retainageHeld: number };
 
 export type LedgerInvoice = Pick<SubInvoice, "amount" | "status"> & Partial<Pick<SubInvoice, "retainage_held" | "is_retainage_release">>;
 
@@ -100,6 +100,8 @@ export function ledger(contracts: Pick<Subcontract, "amount">[], invoices: Ledge
     approved: sum(work, (i) => i.status === "approved" || i.status === "paid"),
     paid: round2(sum(work, (i) => i.status === "paid", net) + sum(releases, (i) => i.status === "paid")),
     waiting: sum(work, (i) => i.status === "submitted"),
+    // Billed but not paid yet: waiting for approval, or approved and waiting on a check.
+    unpaid: sum(work, (i) => i.status === "submitted" || i.status === "approved", net),
     remaining: round2(contract - billed),
     retainageHeld: round2(held - sum(releases, () => true)),
   };

@@ -12,7 +12,7 @@ describe("sub ledger", () => {
         { amount: 9999, status: "rejected" },
       ],
     );
-    expect(l).toEqual({ contract: 15000, billed: 6000, approved: 5000, paid: 3000, waiting: 1000, remaining: 9000, retainageHeld: 0 });
+    expect(l).toEqual({ contract: 15000, billed: 6000, approved: 5000, paid: 3000, waiting: 1000, unpaid: 3000, remaining: 9000, retainageHeld: 0 });
   });
 
   it("counts retainage held until it's released, and a release isn't new billing", () => {

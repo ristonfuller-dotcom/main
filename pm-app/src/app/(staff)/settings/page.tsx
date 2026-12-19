@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { QuickBooksSection } from "./QuickBooksSection";
 import { ConnectedApps } from "./ConnectedApps";
 import { createClient } from "@/lib/supabase/server";
@@ -35,7 +36,9 @@ export default async function SettingsPage({
       : Promise.resolve({ data: [] as { email: string; role: string; invited_at: string }[] }),
   ]);
   const c = company as CompanySettings;
-  const team = ((people ?? []) as Profile[]).filter((p) => p.role !== "client");
+  // Subs and clients sign in through their own record; they never get a staff role here.
+  const team = ((people ?? []) as Profile[]).filter((p) => p.role !== "client" && p.role !== "sub");
+  const subLogins = ((people ?? []) as Profile[]).filter((p) => p.role === "sub").length;
   const ro = !isOwner;
   const mail = emailReady();
   const subName = new Map((subNames ?? []).map((x) => [x.id as string, x.name as string]));
@@ -115,7 +118,7 @@ export default async function SettingsPage({
           <div className="form-grid">
             <label>
               Company name
-              <input name="name" defaultValue={c.name} />
+              <input name="name" defaultValue={c.name === "Your Company" ? "" : c.name} placeholder="MARS Investments LLC" />
             </label>
             <label>
               Phone
@@ -322,6 +325,12 @@ export default async function SettingsPage({
             </tbody>
           </table>
         </div>
+        {subLogins > 0 ? (
+          <p className="small muted">
+            {subLogins} sub {subLogins === 1 ? "login isn't" : "logins aren't"} listed here. Subs sign in with the email on
+            their record on the <Link href="/subs">Subs</Link> page.
+          </p>
+        ) : null}
         {isOwner ? <InviteForm /> : null}
       </section>
       <QuickBooksSection isOwner={isOwner} params={sp} />
