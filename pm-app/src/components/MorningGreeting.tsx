@@ -34,8 +34,9 @@ export function savedSound(): GreetSound {
 
 /*
  * Jarvis: on a morning (4 AM to noon, Alaska time), the first time the owner opens Job Manager,
- * play the owner's own uploaded clip (or the built-in sound picked in Settings), and once it has
- * finished, Jarvis says "Good morning, Mr. Fuller." in the best British voice the browser has.
+ * play the owner's opening music (or the built-in sound picked in Settings), and once it has
+ * finished, Jarvis's morning voice: the owner's uploaded recording, or else "Good morning, Mr. Fuller."
+ * in the best British voice the browser has.
  * At the evening shutdown the owner presses Good night and Jarvis says "Good night, Mr. Fuller."
  * Browsers don't let a page make sound until you tap or click it once, so if sound is still
  * blocked the morning greeting waits for the first click on the page (not on a form field).
@@ -115,58 +116,90 @@ async function awake(ctx: Ctx, resumed: Promise<unknown>): Promise<boolean> {
   return (ctx.state as string) === "running";
 }
 
-export type GreetingPlan = { line: string; sound: GreetSound; audioUrl?: string | null };
+/**
+ * line: what the computer voice says. sound: the built-in sound.
+ * audioUrl: the owner's opening music (plays first, in place of the built-in sound).
+ * voiceUrl: the owner's recording of Jarvis's morning voice (plays in place of the computer voice).
+ */
+export type GreetingPlan = { line: string; sound: GreetSound; audioUrl?: string | null; voiceUrl?: string | null };
+
+/** A play in progress: resolves true as soon as something is actually playing, false if nothing could. */
+export type Playing = Promise<boolean> & { stop: () => void };
 
 /**
- * Plays the owner's clip (if uploaded) or the built-in sound, then Jarvis says the line.
- * Call it from a click, or once the browser already allows sound. Stops anything already playing.
- * Resolves true as soon as something is actually playing, false if nothing could play.
- * onEnd runs once when it has all finished, failed, or been stopped.
+ * Plays the opening (the owner's music, else the built-in sound), then the voice (the owner's
+ * recording, else the computer voice saying the line). Call it from a click, or once the browser
+ * already allows sound. Stops anything already playing. onEnd runs once when it has all
+ * finished, failed, or been stopped.
  */
-export function playGreeting(plan: GreetingPlan, opts: { ctx?: Ctx | null; onEnd?: () => void } = {}): Promise<boolean> {
+export function playGreeting(plan: GreetingPlan, opts: { ctx?: Ctx | null; onEnd?: () => void } = {}): Playing {
   stopGreeting();
-  const ctx = opts.ctx === undefined ? newContext() : opts.ctx;
   const synth = typeof window !== "undefined" ? window.speechSynthesis : undefined;
   const timers: number[] = [];
-  let source: AudioBufferSourceNode | null = null;
-  let el: HTMLAudioElement | null = null;
+  const stoppers: (() => void)[] = [];
   let stopped = false;
   let settled = false;
+  let spoke = false;
   let resolveStarted: (ok: boolean) => void = () => {};
   const started = new Promise<boolean>((r) => (resolveStarted = r));
-  const markStarted = () => {
+  const settle = (ok: boolean) => {
     if (!settled) {
       settled = true;
-      resolveStarted(true);
+      resolveStarted(ok);
     }
   };
+  const voiceOnly = !plan.audioUrl && !plan.voiceUrl && !SOUNDS[plan.sound];
+  const ctx = voiceOnly ? null : opts.ctx === undefined ? newContext() : opts.ctx;
+  if (voiceOnly) opts.ctx?.close().catch(() => {});
 
   const finish = () => {
     if (stopped) return;
     stopped = true;
     timers.forEach((t) => window.clearTimeout(t));
-    try {
-      source?.stop();
-    } catch {}
-    el?.pause();
+    if (spoke) synth?.cancel(); // only speech this play started
+    for (const s of stoppers) {
+      try {
+        s();
+      } catch {}
+    }
     ctx?.close().catch(() => {});
     if (current === me) current = null;
-    if (!settled) {
-      settled = true;
-      resolveStarted(false);
-    }
+    settle(false);
     opts.onEnd?.();
   };
-  const me = {
-    stop: () => {
-      if (stopped) return;
-      synth?.cancel();
-      finish();
-    },
-  };
+  const me = { stop: finish };
   current = me;
+  const playing = Object.assign(started, { stop: finish });
 
-  // Both of these have to start during the click itself on some phones.
+  /** The computer voice says the line. */
+  const speak = () => {
+    if (stopped) return;
+    if (!synth) return finish();
+    synth.cancel();
+    spoke = true;
+    const v = pickVoice();
+    const natural = !!v && /Natural|Online/i.test(v.name);
+    const u = new SpeechSynthesisUtterance(plan.line);
+    if (v) u.voice = v;
+    u.lang = v?.lang ?? "en-GB";
+    u.volume = 1; // loudest the browser voice allows
+    // Neural voices already sound right at normal speed; older ones sound better a touch slower and lower.
+    u.rate = natural ? 0.98 : 0.9;
+    u.pitch = natural ? 1 : 0.92;
+    u.onstart = () => settle(true);
+    u.onend = finish;
+    u.onerror = finish;
+    synth.speak(u);
+    timers.push(window.setTimeout(finish, 15000)); // some browsers never report the end of blocked speech; finish cancels it
+  };
+
+  // Good night (voice only): speak right now, inside the click, so phones allow it.
+  if (voiceOnly) {
+    speak();
+    return playing;
+  }
+
+  // These have to start during the click itself on some phones.
   const resumed = ctx && ctx.state !== "running" ? ctx.resume() : Promise.resolve();
   try {
     if (synth) {
@@ -177,74 +210,70 @@ export function playGreeting(plan: GreetingPlan, opts: { ctx?: Ctx | null; onEnd
     }
   } catch {}
 
-  const speak = () => {
-    if (stopped) return;
-    if (!synth) return finish();
-    synth.cancel();
-    const v = pickVoice();
-    const natural = !!v && /Natural|Online/i.test(v.name);
-    const u = new SpeechSynthesisUtterance(plan.line);
-    if (v) u.voice = v;
-    u.lang = v?.lang ?? "en-GB";
-    u.volume = 1; // loudest the browser voice allows
-    // Neural voices already sound right at normal speed; older ones sound better a touch slower and lower.
-    u.rate = natural ? 0.98 : 0.9;
-    u.pitch = natural ? 1 : 0.92;
-    u.onstart = markStarted;
-    u.onend = finish;
-    u.onerror = finish;
-    synth.speak(u);
-    timers.push(window.setTimeout(finish, 15000)); // some browsers never report the end of blocked speech
+  const sleep = (seconds: number) => new Promise<void>((r) => timers.push(window.setTimeout(r, seconds * 1000)));
+
+  /** Plays one uploaded file to the end. False if it couldn't start. */
+  const playFile = async (url: string): Promise<boolean> => {
+    try {
+      if (ctx) {
+        if (!(await awake(ctx, resumed))) return false;
+        const buf = await ctx.decodeAudioData((await preloadAudio(url)).slice(0));
+        if (stopped) return false;
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.connect(ctx.destination);
+        const ended = new Promise<void>((r) => (src.onended = () => r()));
+        src.start();
+        stoppers.push(() => src.stop());
+        settle(true);
+        await ended;
+        return true;
+      }
+      const el = new Audio(url);
+      el.volume = 1;
+      const ended = new Promise<void>((r) => {
+        el.onended = () => r();
+        el.onerror = () => r();
+      });
+      stoppers.push(() => el.pause());
+      await el.play();
+      if (stopped) return false;
+      settle(true);
+      await ended;
+      return true;
+    } catch {
+      return false;
+    }
   };
-  const speakIn = (seconds: number) => timers.push(window.setTimeout(speak, seconds * 1000));
 
   void (async () => {
-    // 1. The owner's own clip, then the voice once it ends.
-    if (plan.audioUrl) {
-      try {
-        if (ctx) {
-          if (!(await awake(ctx, resumed))) throw new Error("blocked");
-          const buf = await ctx.decodeAudioData((await preloadAudio(plan.audioUrl)).slice(0));
-          if (stopped) return;
-          source = ctx.createBufferSource();
-          source.buffer = buf;
-          source.connect(ctx.destination);
-          source.onended = () => speakIn(0.4);
-          source.start();
-        } else {
-          el = new Audio(plan.audioUrl);
-          el.volume = 1;
-          el.onended = () => speakIn(0.4);
-          await el.play();
-          if (stopped) return el.pause();
-        }
-        markStarted();
-        return;
-      } catch {
-        source = null;
-        el = null; // fall back to the built-in sound
+    // 1. The opening: the owner's music, else the built-in sound.
+    const opened = plan.audioUrl ? await playFile(plan.audioUrl) : false;
+    if (stopped) return;
+    if (opened) await sleep(0.4);
+    else {
+      const play = SOUNDS[plan.sound];
+      if (ctx && play && (await awake(ctx, resumed))) {
+        try {
+          const wait = play(ctx);
+          settle(true);
+          await sleep(wait); // the voice starts only once the sound has finished
+        } catch {}
       }
     }
     if (stopped) return;
-    // 2. The built-in sound; the voice starts once it has finished.
-    const play = SOUNDS[plan.sound];
-    if (ctx && play && (await awake(ctx, resumed))) {
-      try {
-        const wait = play(ctx);
-        markStarted();
-        speakIn(wait);
-        return;
-      } catch {}
-    }
-    // 3. Voice only.
-    speakIn(0.3);
+    // 2. The voice: the owner's recording, else the computer voice.
+    if (plan.voiceUrl && (await playFile(plan.voiceUrl))) return finish();
+    if (stopped) return;
+    await sleep(0.3);
+    speak();
   })();
 
-  return started;
+  return playing;
 }
 
 /** Mounted in the staff layout for owners only. */
-export function MorningGreeting({ fullName, audioUrl }: { fullName: string | null; audioUrl: string | null }) {
+export function MorningGreeting({ fullName, audioUrl, voiceUrl }: { fullName: string | null; audioUrl: string | null; voiceUrl: string | null }) {
   const [shown, setShown] = useState<string | null>(null);
 
   useEffect(() => {
@@ -259,28 +288,30 @@ export function MorningGreeting({ fullName, audioUrl }: { fullName: string | nul
     const due = () => !off() && store.getItem(GREET_DAY_KEY) !== alaskaDay() && isMorning(alaskaHour());
     if (!due()) return;
 
+    const MAX_TRIES = 3; // per page load; a failed morning is never marked, so a reload can try again
     let tries = 0;
-    let busy = false;
+    let attempt: Playing | null = null;
     let gone = false;
     const start = (ctx: Ctx | null) => {
-      if (busy || gone) return void ctx?.close().catch(() => {});
-      if (!due()) {
-        cleanup();
+      if (attempt || gone || !due()) {
+        if (!attempt && !gone) cleanup(); // greeted in another tab, switched off, or past noon
         return void ctx?.close().catch(() => {});
       }
-      busy = true;
       tries++;
       const line = greetingLine(fullName, "morning");
       setShown(line);
-      void playGreeting({ line, sound: savedSound(), audioUrl }, { ctx, onEnd: () => setShown(null) }).then((ok) => {
-        busy = false;
-        if (ok || tries >= 3) {
-          // Only now is today used up. If nothing could play, the next click tries again (up to 3 times).
+      const mine = playGreeting({ line, sound: savedSound(), audioUrl, voiceUrl }, { ctx, onEnd: () => setShown(null) });
+      attempt = mine;
+      void mine.then((ok) => {
+        if (attempt === mine) attempt = null;
+        if (gone) return;
+        if (ok) {
+          // Only now is this morning used up.
           try {
             store.setItem(GREET_DAY_KEY, alaskaDay());
           } catch {}
           cleanup();
-        }
+        } else if (tries >= MAX_TRIES) cleanup();
       });
     };
     // A click on the page, but not on a form field or a Jarvis control (so the Off switch can't start it).
@@ -292,20 +323,19 @@ export function MorningGreeting({ fullName, audioUrl }: { fullName: string | nul
     const cleanup = () => window.removeEventListener("click", onClick, true);
 
     if (audioUrl) void preloadAudio(audioUrl).catch(() => {});
+    if (voiceUrl) void preloadAudio(voiceUrl).catch(() => {});
     window.speechSynthesis?.getVoices(); // some browsers fill the voice list late
+    window.addEventListener("click", onClick, true); // the first click plays it (and retries if a try fails)
     const probe = newContext();
     const active = (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation?.hasBeenActive;
-    if (probe && probe.state === "running" && active) {
-      start(probe); // this browser already allows sound here
-    } else {
-      probe?.close().catch(() => {});
-      window.addEventListener("click", onClick, true); // wait for the first click
-    }
+    if (probe && probe.state === "running" && active) start(probe); // this browser already allows sound here
+    else probe?.close().catch(() => {});
     return () => {
       gone = true;
       cleanup();
+      attempt?.stop();
     };
-  }, [fullName, audioUrl]);
+  }, [fullName, audioUrl, voiceUrl]);
 
   if (!shown) return null;
   return (

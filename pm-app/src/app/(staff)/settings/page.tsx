@@ -44,10 +44,7 @@ export default async function SettingsPage({
   const subName = new Map((subNames ?? []).map((x) => [x.id as string, x.name as string]));
   const online = process.env.PM_LOCAL === "1" && process.env.PM_ONLINE === "1";
   const hasPw = online ? await (await import("@/lib/local/online")).hasPassword(me.email) : false;
-  const { data: greetDoc } = isOwner
-    ? await supabase.from("documents").select("id, file_name").eq("doc_kind", "greeting_audio").is("project_id", null).is("sub_invoice_id", null).order("created_at", { ascending: false }).limit(1).maybeSingle()
-    : { data: null };
-  const greetAudio = greetDoc ? { id: greetDoc.id as string, file_name: greetDoc.file_name as string } : null;
+  const greet = isOwner ? await (await import("@/lib/files")).greetingFiles(supabase) : null;
   const look = lookFor((await cookies()).get(LOOK_COOKIE)?.value);
   const MAIL_STATUS: Record<string, string> = { sent: "Sent", not_sent: "Not sent", failed: "Failed" };
 
@@ -87,7 +84,7 @@ export default async function SettingsPage({
         </div>
       </form>
 
-      {isOwner ? <GreetingSetting fullName={me.full_name ?? null} audio={greetAudio} /> : null}
+      {isOwner ? <GreetingSetting fullName={me.full_name ?? null} music={greet?.greeting_audio ?? null} voice={greet?.greeting_voice ?? null} /> : null}
 
       {online ? (
         <form action={changeMyPassword} className="card stack" id="password">
