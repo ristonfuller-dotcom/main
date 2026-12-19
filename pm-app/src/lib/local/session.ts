@@ -47,3 +47,23 @@ export function readSession(value: string | undefined): string | null {
   if (Number(exp) < Date.now() / 1000) return null;
   return uid;
 }
+
+/** Signs any short text (no dots allowed inside parts) with an expiry, like the sign-in cookie. */
+export function signText(parts: string[], maxAgeSeconds: number): string {
+  const body = `${parts.join("~")}.${Math.floor(Date.now() / 1000) + maxAgeSeconds}`;
+  return `${body}.${mac(body)}`;
+}
+
+/** The parts of a valid, unexpired value made by signText, or null. */
+export function readText(value: string | undefined): string[] | null {
+  if (!value) return null;
+  const pieces = value.split(".");
+  if (pieces.length !== 3) return null;
+  const [body, exp, sig] = pieces;
+  if (!/^\d+$/.test(exp)) return null;
+  const good = Buffer.from(mac(`${body}.${exp}`));
+  const given = Buffer.from(sig);
+  if (good.length !== given.length || !crypto.timingSafeEqual(good, given)) return null;
+  if (Number(exp) < Date.now() / 1000) return null;
+  return body.split("~");
+}

@@ -2,6 +2,7 @@ import { requireClient } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { PortalNav } from "@/components/PortalNav";
 import { loadOwnerJobs } from "@/lib/owner-portal";
+import { PreviewBanner } from "@/components/PreviewBanner";
 
 export default async function PortalLayout({ children }: { children: React.ReactNode }) {
   const profile = await requireClient();
@@ -22,9 +23,12 @@ export default async function PortalLayout({ children }: { children: React.React
     { href: "/portal/files", label: "Photos and files" },
   ];
   return (
+    <>
+    <PreviewBanner />
     <div className="shell portal-shell">
       <PortalNav brand={brand} items={items} who={profile.full_name || profile.email} />
       <main className="page">{children}</main>
     </div>
+    </>
   );
 }

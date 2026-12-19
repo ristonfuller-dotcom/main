@@ -5,6 +5,8 @@ import { PROJECT_STATUS_LABEL, money, type ProjectStatus } from "@/lib/format";
 import type { Client, Contact } from "@/lib/types";
 import { addContact, deleteContact, updateClientRecord } from "../actions";
 import { InviteOwner } from "./InviteOwner";
+import { ViewAsButton } from "@/components/ViewAsButton";
+import { requireStaff } from "@/lib/auth";
 
 export default async function ClientPage({
   params,
@@ -15,6 +17,7 @@ export default async function ClientPage({
 }) {
   const { id } = await params;
   const { saved, error } = await searchParams;
+  const me = await requireStaff();
   const supabase = await createClient();
   const { data } = await supabase.from("clients").select("*").eq("id", id).maybeSingle();
   if (!data) notFound();
@@ -46,9 +49,12 @@ export default async function ClientPage({
               : "Add an email so this client can sign in and sign estimates."}
           </p>
         </div>
-        <Link className="btn primary" href={`/projects/new?client=${c.id}`}>
-          New project for {c.name}
-        </Link>
+        <div className="row">
+          {me.role === "owner" && <ViewAsButton kind="client" id={c.id} label="See their owner portal" />}
+          <Link className="btn primary" href={`/projects/new?client=${c.id}`}>
+            New project for {c.name}
+          </Link>
+        </div>
       </div>
       {saved ? <p className="success">Saved.</p> : null}
       {error ? <p className="error">{error}</p> : null}

@@ -4,10 +4,14 @@
 import "server-only";
 import { cache } from "react";
 import { cookies } from "next/headers";
-import { asAdmin, asUser } from "./db";
+import { asAdmin, asPreview, asUser, type PreviewLogin } from "./db";
+import type { Transaction } from "@electric-sql/pglite";
+import { PREVIEW_COOKIE, previewLogin } from "./preview";
 import { SESSION_MAX_AGE, readSession, signSession } from "./session";
 
 export const LOCAL_COOKIE = "pm_local_uid";
+
+type Runner = <T>(fn: (tx: Transaction) => Promise<T>) => Promise<T>;
 
 type Result = { data: unknown; error: { message: string; code?: string } | null; count: number | null };
 
@@ -73,7 +77,7 @@ class Query implements PromiseLike<Result> {
   private limitN: number | null = null;
 
   constructor(
-    private uid: string | null,
+    private runner: Runner,
     private table: string,
   ) {
     ident(table);
@@ -192,7 +196,7 @@ class Query implements PromiseLike<Result> {
   async run(): Promise<Result> {
     try {
       const { sql, params } = this.build();
-      const res = await asUser(this.uid, (tx) => tx.query<Record<string, unknown>>(sql, params));
+      const res = await this.runner((tx) => tx.query<Record<string, unknown>>(sql, params));
       if (this.countOnly) return { data: null, error: null, count: Number(res.rows[0]?.count ?? 0) };
       const returnsRows = this.op === "select" || this.returning !== null;
       if (!returnsRows) return { data: null, error: null, count: null };
@@ -213,14 +217,14 @@ class Query implements PromiseLike<Result> {
   }
 }
 
-async function rpc(uid: string | null, fn: string, args: Record<string, unknown> = {}): Promise<Result> {
+async function rpc(runner: Runner, fn: string, args: Record<string, unknown> = {}): Promise<Result> {
   try {
     const params: unknown[] = [];
     const named = Object.entries(args).map(([k, v]) => {
       params.push(v);
       return `${ident(k)} => $${params.length}`;
     });
-    const res = await asUser(uid, (tx) =>
+    const res = await runner((tx) =>
       tx.query<Record<string, unknown>>(`select * from public.${ident(fn)}(${named.join(", ")})`, params),
     );
     const cols = res.fields.map((f) => f.name);
@@ -232,25 +236,43 @@ async function rpc(uid: string | null, fn: string, args: Record<string, unknown>
   }
 }
 
-/** Who is signed in. Looked up once per page view, not once per query helper. */
-const currentUser = cache(async (): Promise<{ id: string; email: string } | null> => {
+type Who = { id: string; email: string; preview: PreviewLogin | null };
+
+/**
+ * Who is signed in. Looked up once per page view, not once per query helper.
+ * While the owner is looking at a portal, this is the stand-in sub or client.
+ */
+const currentUser = cache(async (): Promise<Who | null> => {
   const store = await cookies();
   const uid = readSession(store.get(LOCAL_COOKIE)?.value);
   if (!uid) return null;
   const rows = await asAdmin((db) => db.query<{ id: string; email: string }>("select id, email from auth.users where id = $1", [uid]));
-  return rows.rows[0] ?? null;
+  const real = rows.rows[0];
+  if (!real) return null;
+  const pv = store.has(PREVIEW_COOKIE) ? await previewLogin(real.id, store.get(PREVIEW_COOKIE)?.value) : null;
+  return pv ? { id: pv.id, email: pv.email, preview: pv } : { ...real, preview: null };
 });
 
+/** The sub or client the owner is looking as right now, or null. */
+export async function localPreview(): Promise<PreviewLogin | null> {
+  return (await currentUser())?.preview ?? null;
+}
+
 export async function createLocalClient() {
-  const user = await currentUser();
-  const uid = user?.id ?? null;
+  const who = await currentUser();
+  const uid = who?.id ?? null;
+  const preview = who?.preview ?? null;
+  const runner: Runner = preview ? (fn) => asPreview(preview, fn) : (fn) => asUser(uid, fn);
+  const user = who ? { id: who.id, email: who.email } : null;
   return {
-    from: (table: string) => new Query(uid, table),
-    rpc: (fn: string, args?: Record<string, unknown>) => rpc(uid, fn, args),
+    from: (table: string) => new Query(runner, table),
+    rpc: (fn: string, args?: Record<string, unknown>) => rpc(runner, fn, args),
     auth: {
       getUser: async () => ({ data: { user: user ? { ...user, aud: "authenticated" } : null }, error: null }),
       signOut: async () => {
-        (await cookies()).delete(LOCAL_COOKIE);
+        const store = await cookies();
+        store.delete(LOCAL_COOKIE);
+        store.delete(PREVIEW_COOKIE);
         return { error: null };
       },
     },

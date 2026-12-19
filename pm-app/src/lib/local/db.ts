@@ -121,3 +121,33 @@ export async function restoreBackup(backup: Blob): Promise<{ keptAt: string }> {
   await getLocalDb(); // reopens and brings an older backup up to date
   return { keptAt: kept };
 }
+
+/** A made-up login used only while the owner looks at a portal (see lib/local/preview.ts). */
+export type PreviewLogin = { id: string; email: string; name: string; role: "sub" | "client"; subId: string | null; clientId: string | null };
+
+/**
+ * Run as a sub or owner (client) for the owner's "look at their portal" view.
+ * A stand-in login and profile are added inside the transaction, row-level
+ * security applies exactly as for that person, and then everything is rolled
+ * back, so nothing from the look-around is ever saved.
+ */
+export async function asPreview<T>(who: PreviewLogin, fn: (tx: Transaction) => Promise<T>): Promise<T> {
+  const db = await getLocalDb();
+  let out: T | undefined;
+  await db.transaction(async (tx) => {
+    // Skip the new-login trigger: it would guess a role from the email.
+    await tx.exec("set local session_replication_role = replica");
+    await tx.query("insert into auth.users (id, email) values ($1, $2) on conflict (id) do nothing", [who.id, who.email]);
+    await tx.query(
+      `insert into public.profiles (id, email, full_name, role, client_id, sub_id)
+       values ($1, $2, $3, $4::public.user_role, $5, $6) on conflict (id) do nothing`,
+      [who.id, who.email, who.name, who.role, who.clientId, who.subId],
+    );
+    await tx.exec("set local session_replication_role = origin");
+    await tx.exec("set local role authenticated");
+    await tx.query("select set_config('request.jwt.claim.sub', $1, true)", [who.id]);
+    out = await fn(tx);
+    await tx.rollback();
+  });
+  return out as T;
+}

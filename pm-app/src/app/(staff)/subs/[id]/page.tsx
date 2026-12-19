@@ -11,6 +11,8 @@ import { vendorKey } from "@/lib/vendors";
 import { loadScorecardData, scorecards } from "@/lib/scorecard";
 import { ScorecardCard } from "@/components/Scorecard";
 import { deleteSub, enterInvoice, makeSubLink, releaseRetainage, savePaperwork, saveSub, setAchStatus, setRetainage } from "../actions";
+import { ViewAsButton } from "@/components/ViewAsButton";
+import { requireStaff } from "@/lib/auth";
 import { achLabel, paysByAch, type SubPaySetup } from "@/lib/ach";
 
 export const metadata = { title: "Sub" };
@@ -19,6 +21,7 @@ export default async function SubPage({ params, searchParams }: { params: Promis
   const { id } = await params;
   const { error, ok, link } = await searchParams;
   const online = process.env.PM_LOCAL === "1" && process.env.PM_ONLINE === "1";
+  const me = await requireStaff();
   const supabase = await createClient();
   const { data: sub } = await supabase.from("subs").select("*").eq("id", id).maybeSingle();
   if (!sub) notFound();
@@ -75,6 +78,7 @@ export default async function SubPage({ params, searchParams }: { params: Promis
         <div className="row">
           <Link className="btn" href={`/vendors/${encodeURIComponent(vendorKey(sub.name as string))}`}>Ledger</Link>
           <Link className="btn" href={`/subs/${id}/statement`}>Statement</Link>
+          {me.role === "owner" && <ViewAsButton kind="sub" id={id} label="See their portal" />}
         </div>
       </div>
       {error && <p className="error">{error}</p>}

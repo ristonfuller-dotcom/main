@@ -5,6 +5,7 @@ import { requireStaff } from "@/lib/auth";
 import { ROLE_LABEL, todayLocal } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
 import { clientFeaturesOn } from "@/lib/settings";
+import { cookies } from "next/headers";
 
 export default async function StaffLayout({ children }: { children: React.ReactNode }) {
   const profile = await requireStaff();
@@ -40,10 +41,19 @@ export default async function StaffLayout({ children }: { children: React.ReactN
     { href: "/import", label: "Import from Yardi" },
     { href: "/settings", label: "Settings" },
   ];
+  // A leftover "look at their portal" cookie blocks buttons; offer to clear it.
+  const staleLook = (await cookies()).has("pm_view_as");
   return (
     <div className="shell">
       <SideNav brand={brand} main={main} more={more} who={who} />
-      <main className="page">{children}</main>
+      <main className="page">
+        {staleLook && (
+          <p className="error">
+            The portal look-only view is still on, so buttons won&apos;t save. <a href="/view-as/exit">Turn it off</a>
+          </p>
+        )}
+        {children}
+      </main>
       {profile.role === "owner" ? <MorningGreeting fullName={profile.full_name ?? null} /> : null}
     </div>
   );
