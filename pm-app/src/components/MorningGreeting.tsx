@@ -161,12 +161,30 @@ export async function playGreeting(lines: string[], sound: GreetSound = savedSou
   window.setTimeout(() => say(lines), wait * 1000);
 }
 
+/**
+ * Just the arrival sound picked in Settings (used before the morning briefing).
+ * Resolves when the sound has finished, so the voice can start right after.
+ */
+export async function playArrival(sound: GreetSound = savedSound()): Promise<void> {
+  const ctx = newContext();
+  const play = SOUNDS[sound];
+  if (!ctx || !play) return;
+  try {
+    if (ctx.state !== "running") await ctx.resume();
+    const wait = play(ctx);
+    window.setTimeout(() => ctx.close().catch(() => {}), 16000);
+    await new Promise((r) => window.setTimeout(r, wait * 1000));
+  } catch {}
+}
+
 /** Mounted in the staff layout for owners only. */
-export function MorningGreeting({ fullName, counts, audioUrl }: { fullName: string | null; counts: GreetCounts; audioUrl: string | null }) {
+export function MorningGreeting({ fullName, counts, audioUrl, briefingDue = false }: { fullName: string | null; counts: GreetCounts; audioUrl: string | null; briefingDue?: boolean }) {
   const [shown, setShown] = useState<string | null>(null);
   const { bills, waitingDue } = counts;
 
   useEffect(() => {
+    // The morning briefing (Jarvis) takes the place of the short greeting when it's due.
+    if (briefingDue) return;
     let store: Storage;
     try {
       store = window.localStorage;
@@ -201,7 +219,7 @@ export function MorningGreeting({ fullName, counts, audioUrl }: { fullName: stri
     // Some browsers fill the voice list late.
     window.speechSynthesis?.getVoices();
     return cleanup;
-  }, [fullName, bills, waitingDue, audioUrl]);
+  }, [fullName, bills, waitingDue, audioUrl, briefingDue]);
 
   if (!shown) return null;
   return (

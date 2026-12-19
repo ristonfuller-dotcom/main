@@ -12,7 +12,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { STOP_WORDS, sentences } from "@/lib/jarvis/speech";
-import { pickVoice } from "./MorningGreeting";
+import { pickVoice, playArrival } from "./MorningGreeting";
+import { WeatherCard } from "./WeatherCard";
+import type { BriefingFacts } from "@/lib/jarvis/briefing-text";
+
+type Brief = { day: string; script: string; facts: BriefingFacts; played: boolean; due: boolean };
+type BriefState = "none" | "loading" | "ready" | "playing" | "paused" | "done";
+const GOOD_MORNING = /^(?:good\s+)?morning[,.!]?\s+jarvis\b|^(?:run|start|play)\s+(?:the\s+|my\s+)?(?:morning\s+)?briefing\b/i;
 
 type Msg = { id: string; role: "user" | "assistant"; content: string; tools?: string[] };
 type Mode = "idle" | "listening" | "thinking" | "speaking";
@@ -42,7 +48,7 @@ const STATUS: Record<Mode, string> = {
   speaking: "Speaking. Tap the mic to cut in.",
 };
 
-export function Jarvis() {
+export function Jarvis({ briefingDue = false }: { briefingDue?: boolean }) {
   const path = usePathname();
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<Mode>("idle");
@@ -52,6 +58,9 @@ export function Jarvis() {
   const [status, setStatus] = useState<{ brain: boolean; voice: boolean } | null>(null);
   const [canHear, setCanHear] = useState(false);
   const [muted, setMuted] = useState(false);
+  const [brief, setBrief] = useState<Brief | null>(null);
+  const [briefState, setBriefState] = useState<BriefState>("none");
+  const [view, setView] = useState<"chat" | "briefing">("chat");
 
   const recRef = useRef<Recognition | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -62,6 +71,7 @@ export function Jarvis() {
   const heard = useRef("");
   const listRef = useRef<HTMLDivElement | null>(null);
   const mutedRef = useRef(false);
+  const pausedRef = useRef(false);
   const sendRef = useRef<(text: string) => Promise<void>>(async () => {});
   mutedRef.current = muted;
 
@@ -91,6 +101,7 @@ export function Jarvis() {
   /** Stop talking right now (and any sound still on its way). */
   const hush = useCallback(() => {
     talkId.current++;
+    pausedRef.current = false;
     aborts.current.forEach((a) => a.abort());
     aborts.current = [];
     const a = audioRef.current;
@@ -159,6 +170,7 @@ export function Jarvis() {
         for (let i = 0; i < parts.length; i++) {
           const url = await get(i);
           if (i + 1 < parts.length) get(i + 1).catch(() => {});
+          while (pausedRef.current && talkId.current === id) await new Promise((r) => window.setTimeout(r, 200));
           if (talkId.current !== id) return;
           await new Promise<void>((resolve) => {
             audio.onended = () => resolve();
@@ -178,6 +190,85 @@ export function Jarvis() {
     },
     [hush, status?.voice],
   );
+
+  const loadBrief = useCallback(async (fresh = false): Promise<Brief | null> => {
+    setBriefState("loading");
+    try {
+      const r = await fetch(`/jarvis/briefing${fresh ? "?fresh=1" : ""}`);
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error ?? "The briefing isn't available.");
+      setBrief(d);
+      setBriefState("ready");
+      return d as Brief;
+    } catch (e) {
+      setError((e as Error).message);
+      setBriefState("none");
+      return null;
+    }
+  }, []);
+
+  /** Play the morning briefing: the arrival sound, then Jarvis reads it out. */
+  const startBriefing = useCallback(
+    async (b: Brief | null) => {
+      if (!b) return;
+      stopListening();
+      hush();
+      setOpen(true);
+      setView("briefing");
+      setError(null);
+      setBriefState("playing");
+      if (!b.played) {
+        fetch("/jarvis/briefing", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).catch(() => {});
+        setBrief({ ...b, played: true });
+      }
+      if (!mutedRef.current) await playArrival();
+      await talk(b.script, () => {
+        setBriefState("done");
+        setMode("idle");
+      });
+    },
+    [hush, stopListening, talk],
+  );
+
+  const pauseBriefing = () => {
+    if (briefState === "playing") {
+      audioRef.current?.pause();
+      window.speechSynthesis?.pause();
+      pausedRef.current = true;
+      setBriefState("paused");
+    } else if (briefState === "paused") {
+      void audioRef.current?.play().catch(() => {});
+      window.speechSynthesis?.resume();
+      pausedRef.current = false;
+      setBriefState("playing");
+    }
+  };
+
+  const skipBriefing = () => {
+    hush();
+    setMode("idle");
+    setBriefState("done");
+    fetch("/jarvis/briefing", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ skipped: true }) }).catch(() => {});
+  };
+
+  // The first open of a workday morning: get the briefing ready. Browsers only allow sound
+  // after a tap, so it starts on its own only if this page already had one; otherwise the
+  // "Start morning briefing" button shows by the orb.
+  useEffect(() => {
+    if (!briefingDue) return;
+    let gone = false;
+    void (async () => {
+      const b = await loadBrief();
+      if (gone || !b || b.played) return;
+      const active = (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation?.hasBeenActive;
+      if (active) void startBriefing(b);
+    })();
+    return () => {
+      gone = true;
+    };
+    // Only on first load of the page.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [briefingDue]);
 
   const listen = useCallback(() => {
     hush();
@@ -229,6 +320,12 @@ export function Jarvis() {
     async (text: string) => {
       const q = text.trim();
       if (!q) return;
+      if (GOOD_MORNING.test(q)) {
+        setDraft("");
+        byVoice.current = false;
+        await startBriefing(brief ?? (await loadBrief()));
+        return;
+      }
       hush();
       stopListening();
       askAbort.current?.abort();
@@ -252,7 +349,7 @@ export function Jarvis() {
         setMode("idle");
       }
     },
-    [canHear, hush, listen, path, stopListening, talk],
+    [brief, canHear, hush, listen, loadBrief, path, startBriefing, stopListening, talk],
   );
 
   sendRef.current = send;
@@ -331,6 +428,19 @@ export function Jarvis() {
           <header className="jarvis-head">
             <strong>Jarvis</strong>
             <span className={`jarvis-state is-${mode}`}>{off ? "Not switched on yet" : STATUS[mode]}</span>
+            <button
+              type="button"
+              className={`jarvis-x${view === "briefing" ? " is-on" : ""}`}
+              onClick={() => {
+                const next = view === "briefing" ? "chat" : "briefing";
+                setView(next);
+                if (next === "briefing" && !brief && briefState !== "loading") void loadBrief();
+              }}
+              title="Morning briefing"
+              aria-label="Morning briefing"
+            >
+              ☀
+            </button>
             <button type="button" className="jarvis-x" onClick={toggleMute} title={muted ? "Turn voice on" : "Mute voice (text only)"} aria-label={muted ? "Turn voice on" : "Mute voice"}>
               {muted ? "🔇" : "🔊"}
             </button>
@@ -339,24 +449,53 @@ export function Jarvis() {
             </button>
           </header>
           <div className="jarvis-list" ref={listRef}>
-            {off ? (
+            {view === "briefing" ? (
+              <div className="jarvis-brief">
+                <div className="jarvis-brief-bar">
+                  <strong>Morning briefing</strong>
+                  {briefState === "loading" ? <span>Putting it together…</span> : null}
+                  {brief && (briefState === "playing" || briefState === "paused") ? (
+                    <>
+                      <button type="button" className="btn small" onClick={pauseBriefing}>
+                        {briefState === "paused" ? "Resume" : "Pause"}
+                      </button>
+                      <button type="button" className="btn small" onClick={skipBriefing}>
+                        Skip
+                      </button>
+                    </>
+                  ) : brief ? (
+                    <button type="button" className="btn small primary" onClick={() => void startBriefing(brief)}>
+                      {brief.played || briefState === "done" ? "Replay" : "Play"}
+                    </button>
+                  ) : null}
+                  {brief && briefState !== "playing" && briefState !== "paused" ? (
+                    <button type="button" className="btn small" onClick={() => void loadBrief(true)} title="Make a new briefing with the latest information">
+                      Refresh
+                    </button>
+                  ) : null}
+                </div>
+                {brief?.facts.weather ? <WeatherCard w={brief.facts.weather} concerns={brief.facts.weatherConcerns} /> : brief ? <p className="jarvis-note">The weather service couldn&rsquo;t be reached.</p> : null}
+                {brief ? <p className="jarvis-brief-text">{brief.script}</p> : null}
+              </div>
+            ) : null}
+            {view === "chat" && off ? (
               <p className="jarvis-note">
                 Jarvis needs an Anthropic API key before he can answer. Add <code>ANTHROPIC_API_KEY</code> in Railway &gt; main &gt; Variables. For his own
                 voice, also add <code>ELEVENLABS_API_KEY</code> and <code>ELEVENLABS_VOICE_ID</code>.
               </p>
             ) : null}
-            {!off && !msgs.length ? (
+            {view === "chat" && !off && !msgs.length ? (
               <p className="jarvis-note">
                 Ask about any job, in plain words. For example: &ldquo;What&rsquo;s Harbor View cost per square foot?&rdquo;, &ldquo;Which bills are waiting on me?&rdquo;, &ldquo;What&rsquo;s
                 late on the schedule?&rdquo; or &ldquo;Which subs are missing insurance?&rdquo;
               </p>
             ) : null}
-            {msgs.map((m) => (
+            {view === "chat" && msgs.map((m) => (
               <div key={m.id} className={`jarvis-msg is-${m.role}`}>
                 {m.content}
               </div>
             ))}
-            {mode === "thinking" ? <div className="jarvis-msg is-assistant is-wait">…</div> : null}
+            {view === "chat" && mode === "thinking" ? <div className="jarvis-msg is-assistant is-wait">…</div> : null}
           </div>
           {error ? <p className="jarvis-error">{error}</p> : null}
           <form
@@ -398,9 +537,19 @@ export function Jarvis() {
           </footer>
         </section>
       ) : null}
+      {!open && briefState === "ready" && brief && !brief.played ? (
+        <div className="jarvis-start" role="status">
+          <button type="button" className="btn primary" onClick={() => void startBriefing(brief)}>
+            ▶ Start morning briefing
+          </button>
+          <button type="button" className="jarvis-x" onClick={skipBriefing} aria-label="Skip today's briefing" title="Skip today's briefing">
+            ✕
+          </button>
+        </div>
+      ) : null}
       <button
         type="button"
-        className={`jarvis-orb is-${open ? mode : "idle"}${muted ? " is-muted" : ""}`}
+        className={`jarvis-orb is-${open ? mode : briefState === "ready" && brief && !brief.played ? "attention" : "idle"}${muted ? " is-muted" : ""}`}
         onClick={onOrb}
         aria-label={!open ? "Talk to Jarvis" : mode === "speaking" ? "Interrupt Jarvis and talk" : mode === "listening" ? "Stop listening" : "Talk to Jarvis"}
         title="Jarvis"

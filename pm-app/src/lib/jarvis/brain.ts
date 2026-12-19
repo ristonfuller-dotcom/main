@@ -14,6 +14,7 @@ import { asUser } from "@/lib/local/db";
 import { TOOLS, ToolInputError, type Tool } from "@/lib/mcp/tools";
 import { todayLocal } from "@/lib/format";
 import { readPage } from "./speech";
+import { getWeather, WASILLA, type Place } from "./weather";
 
 export const DEFAULT_MODEL = "claude-opus-5-5";
 const MAX_STEPS = 8; // lookups per question, so a confused question can't run up the bill
@@ -27,8 +28,25 @@ const effort = (): "low" | "medium" | "high" => {
   return e === "medium" || e === "high" ? e : "low";
 };
 
-/** The lookups Jarvis may use: read-only ones only. */
-export const JARVIS_TOOLS: Tool[] = TOOLS.filter((t) => !t.writes);
+const getWeatherTool: Tool = {
+  name: "get_weather",
+  title: "Weather",
+  description:
+    "Live weather from the National Weather Service for the company's location (Wasilla unless changed in Settings): current temperature and feels-like, today's high and low, wind and gusts, expected snow, when precipitation starts, sunrise, sunset and daylight gained or lost, active weather alerts, and the 7-day outlook. Temperatures in °F, wind in mph, snow in inches.",
+  inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  run: async (_a, ctx) => {
+    const s = await asUser(ctx.userId, async (tx) => (await tx.query<{ weather_place: string; weather_lat: number; weather_lon: number }>("select weather_place, weather_lat, weather_lon from public.company_settings limit 1")).rows[0]);
+    const place: Place = s ? { name: s.weather_place, lat: Number(s.weather_lat), lon: Number(s.weather_lon) } : WASILLA;
+    try {
+      return await getWeather(place);
+    } catch {
+      throw new ToolInputError("The weather service can't be reached just now.");
+    }
+  },
+};
+
+/** The lookups Jarvis may use: read-only ones only, plus the weather. */
+export const JARVIS_TOOLS: Tool[] = [...TOOLS.filter((t) => !t.writes), getWeatherTool];
 
 const SYSTEM = `You are JARVIS, a sophisticated executive assistant embedded within Job Manager, the construction management and real estate development platform of MARS Investments LLC in Alaska (Anchorage and Wasilla area). The user is the owner, Mr. Fuller.
 
@@ -42,7 +60,7 @@ You are heard, not read: your words are turned into speech.
 
 How the business works: MARS mostly builds its own projects. Nearly all work is bid out to subcontractors by trade (bid packages); subs bid in the sub portal, the best bid is awarded and becomes the budget. MARS does not self-perform. QuickBooks Online keeps the books; Job Manager runs the jobs and keeps job cost history (cost per square foot by job, trade and cost type). The "Waiting on" list tracks what outside parties need from us or owe us.
 
-Never fabricate information, completed actions, appointments, weather conditions or project status. Clearly distinguish confirmed facts from assumptions. Use the Job Manager tools for anything about jobs, money, bills, bids, subs, schedules, daily logs, the Today list, waiting-on items or what needs attention. If the tools don't have it, say so plainly. If a job name is unclear, ask which one or use list_jobs. Dates are Alaska time. You have no calendar or weather access yet.
+Never fabricate information, completed actions, appointments, weather conditions or project status. Clearly distinguish confirmed facts from assumptions. Use the Job Manager tools for anything about jobs, money, bills, bids, subs, schedules, daily logs, the Today list, waiting-on items or what needs attention. If the tools don't have it, say so plainly. If a job name is unclear, ask which one or use list_jobs. Use get_weather for weather; interpret it for the scheduled work (cold for concrete, wind for roofing and lifts, snow for site work). Dates are Alaska time. You have no calendar access yet.
 
 You can't change anything in Job Manager yet (no adding, editing, paying, approving or sending). If asked to, say that isn't switched on yet and tell him where in the app to do it.`;
 

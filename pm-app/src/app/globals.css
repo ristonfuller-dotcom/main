@@ -651,3 +651,29 @@ form[aria-busy="true"] button, form[aria-busy="true"] .btn { opacity: 0.6; curso
   .jarvis-panel { right: 0.5rem; left: 0.5rem; width: auto; bottom: calc(9.4rem + env(safe-area-inset-bottom, 0px)); max-height: calc(100vh - 11rem); }
 }
 @media print { .jarvis-orb, .jarvis-panel { display: none !important; } }
+.jarvis-orb.is-attention { background: radial-gradient(circle at 50% 45%, #ffe3a0 0%, #d9a520 50%, #4a3300 100%); animation: jarvis-amber 1.8s ease-in-out infinite; }
+@keyframes jarvis-amber { 0%, 100% { box-shadow: 0 0 0 2px rgba(217, 165, 32, 0.4), 0 6px 18px rgba(0, 0, 0, 0.3); } 50% { box-shadow: 0 0 0 6px rgba(217, 165, 32, 0.25), 0 0 26px 6px rgba(217, 165, 32, 0.45); } }
+.jarvis-x.is-on { color: var(--gold); }
+.jarvis-start { position: fixed; right: 5.6rem; bottom: 1.6rem; z-index: 60; display: flex; align-items: center; gap: 0.3rem; background: #111; border: 2px solid var(--gold); border-radius: 8px; padding: 0.35rem 0.4rem 0.35rem 0.5rem; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); }
+.jarvis-brief { display: flex; flex-direction: column; gap: 0.6rem; }
+.jarvis-brief-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+.jarvis-brief-bar strong { color: #ffd76a; margin-right: auto; }
+.jarvis-brief-bar span { color: #aaa; font-size: 0.85rem; }
+.jarvis-brief-bar .btn { background: #222; color: #fff; border-color: #444; }
+.jarvis-brief-bar .btn.primary { background: var(--gold); color: #111; border-color: var(--gold); }
+.jarvis-brief-text { margin: 0; line-height: 1.5; color: #e6e6e6; }
+.wx { background: #16202b; border: 1px solid #284a6e; border-radius: 8px; padding: 0.6rem; font-size: 0.86rem; display: flex; flex-direction: column; gap: 0.4rem; }
+.wx-now { display: flex; gap: 0.7rem; align-items: center; }
+.wx-temp { font-size: 2.1rem; font-weight: 800; color: #6fc3ff; line-height: 1; }
+.wx-sun { color: #bbb; }
+.wx-alert { margin: 0; color: #ffb4b4; font-weight: 700; }
+.wx-concern { margin: 0; padding-left: 0.5rem; border-left: 3px solid #6fc3ff; }
+.wx-concern.is-warning { border-left-color: #ff7a59; }
+.wx-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; text-align: center; }
+.wx-days > div { display: flex; flex-direction: column; background: #0f171f; border-radius: 4px; padding: 0.25rem 0; }
+.wx-days b { color: #6fc3ff; font-size: 0.75rem; }
+.wx-days span { font-size: 0.8rem; }
+.wx-days small { font-size: 0.66rem; color: #9ab; }
+@media (max-width: 760px) {
+  .jarvis-start { right: 4.6rem; bottom: calc(5.6rem + env(safe-area-inset-bottom, 0px)); }
+}
