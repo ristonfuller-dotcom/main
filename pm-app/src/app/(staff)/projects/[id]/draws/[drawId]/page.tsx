@@ -68,6 +68,25 @@ export default async function DrawPage({
         <p className="notice small no-print">Amounts are locked once a draw is submitted. Move it back to draft to change them.</p>
       ) : null}
 
+      {draw.status === "draft" && (() => {
+        // Lenders send back a draw that asks past a line's budget or ahead of what was spent.
+        const over = rows.filter((r) => r.current > 0 && r.budget > 0 && r.toDate > r.budget + 0.005);
+        const ahead = rows.filter((r) => r.current > 0 && r.toDate > r.actual + 0.005 && !over.includes(r));
+        if (!over.length && !ahead.length) return null;
+        return (
+          <div className="notice no-print" style={{ marginBottom: "1rem" }}>
+            <strong>Check before you send:</strong>
+            <ul style={{ margin: "0.25rem 0 0", paddingLeft: "1.2rem" }}>
+              {over.map((r) => (
+                <li key={r.id}>{r.label}: drawn to date {money(r.toDate)} is more than its budget {money(r.budget)}.</li>
+              ))}
+              {ahead.map((r) => (
+                <li key={r.id}>{r.label}: drawn to date {money(r.toDate)} is more than spent so far {money(r.actual)}.</li>
+              ))}
+            </ul>
+          </div>
+        );
+      })()}
       <form action={saveDraw}>
         {hidden}
         <section className="card table-wrap">

@@ -49,6 +49,10 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
   const docs = await docsForInvoices(supabase, inv.slice(0, 10).map((i) => i.id));
   const toSign = cs.filter(needsSignature);
   const open = cs.filter((c) => !needsSignature(c) && ledger([c], inv.filter((i) => i.subcontract_id === c.id)).remaining > 0);
+  // Bills sent back to the sub that they haven't replaced yet (a newer bill on the same contract counts).
+  const sentBack = inv.filter(
+    (i) => i.status === "rejected" && !inv.some((n) => n.subcontract_id === i.subcontract_id && n.status !== "rejected" && n.created_at > i.created_at),
+  );
   const openScopes = (scopes ?? []).filter((s) => s.status === "bidding" || myBid.has(s.id as string));
 
   const docsOf = (k: string) => ((myDocs ?? []) as { id: string; file_name: string; doc_kind: string }[]).filter((d) => d.doc_kind === k);
@@ -100,6 +104,19 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
               </Link>
             ))}
           </div>
+        </section>
+      )}
+      {sentBack.length > 0 && (
+        <section className="banner-bad">
+          <div className="banner-title">Sent back to you ({sentBack.length})</div>
+          {sentBack.map((i) => (
+            <div key={i.id} style={{ marginTop: 4 }}>
+              <Link href={`/sub/contracts/${i.subcontract_id}`}>
+                {jobName.get(i.project_id)}: invoice {i.invoice_no ? `#${i.invoice_no}` : ""} ({money(i.amount)})
+              </Link>
+              {i.reject_reason ? <>. Reason: {i.reject_reason}</> : null}. Fix it and send a new invoice.
+            </div>
+          ))}
         </section>
       )}
       <WaiversNeeded invoices={inv} back="/sub" action={sendWaiver} signAction={signWaiver} titles={new Map(cs.map((c) => [c.id, `${jobName.get(c.project_id) ?? ""}: ${c.title}`]))} />
@@ -210,7 +227,6 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
 
       <h2>Asked to bid</h2>
       <p className="small muted" style={{ marginTop: 0 }}>Open a package to see the plans and send your price.</p>
-      <PaperworkRule />
       <section className="card table-wrap">
         {openScopes.length === 0 ? (
           <p className="muted">Nothing to bid on right now.</p>

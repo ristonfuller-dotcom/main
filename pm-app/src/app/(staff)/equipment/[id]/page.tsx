@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { date, todayLocal } from "@/lib/format";
-import { EQUIPMENT_CATEGORIES, EQUIPMENT_COLUMNS, EQUIPMENT_STATUS_LABEL, daysSince, type Equipment } from "@/lib/equipment";
+import { EQUIPMENT_CATEGORIES, EQUIPMENT_COLUMNS, EQUIPMENT_STATUS_LABEL, daysSince, daysText, type Equipment } from "@/lib/equipment";
 import { deleteEquipment, deleteEquipmentPhoto, duplicateEquipment, moveEquipment, saveEquipment, uploadEquipmentPhotos } from "../actions";
 
 export const metadata = { title: "Equipment" };
@@ -60,7 +60,7 @@ export default async function EquipmentItemPage({
         </h2>
         <p className="muted" style={{ marginTop: 0 }}>
           Since {date(e.since)}
-          {e.project_id ? ` (${daysSince(e.since, today)} days)` : ""}
+          {e.project_id ? ` (${daysText(daysSince(e.since, today))})` : ""}
         </p>
         {e.status !== "retired" && (
           <form action={moveEquipment} className="row">
