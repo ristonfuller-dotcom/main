@@ -171,4 +171,5 @@ export type CompanySettings = {
   waiver_unconditional_text?: string;
   retainage_enabled?: boolean;
   client_features?: boolean;
+  owner_contract_terms?: string;
 };

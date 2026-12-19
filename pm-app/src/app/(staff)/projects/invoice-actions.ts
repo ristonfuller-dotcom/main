@@ -6,7 +6,9 @@ import { requireStaff } from "@/lib/auth";
 import { num, text } from "@/lib/form";
 import { round2 } from "@/lib/estimate-math";
 import { createClient } from "@/lib/supabase/server";
-import { todayLocal } from "@/lib/format";
+import { emailOwner } from "@/lib/notify";
+import { requestOrigin } from "@/lib/origin";
+import { money, todayLocal } from "@/lib/format";
 
 const go = (projectId: string, invId?: string, error?: string): never => {
   const path = `/projects/${projectId}/invoices${invId ? `/${invId}` : ""}`;
@@ -91,7 +93,26 @@ export async function setInvoiceStatus(fd: FormData) {
   const supabase = await createClient();
   const patch: Record<string, unknown> = { status: to };
   if (to === "sent") patch.sent_at = new Date().toISOString();
+  const { data: before } = await supabase.from("client_invoices").select("status, number").eq("id", invId).maybeSingle();
   const { error } = await supabase.from("client_invoices").update(patch).eq("id", invId);
+  if (!error && to === "sent" && before && before.status === "draft") {
+    const { data: project } = await supabase.from("projects").select("name, client_id").eq("id", projectId).maybeSingle();
+    const { data: lines } = await supabase.from("client_invoice_lines").select("amount").eq("invoice_id", invId);
+    const total = (lines ?? []).reduce((s, l) => s + Number(l.amount), 0);
+    if (project?.client_id) {
+      await emailOwner(
+        {
+          kind: "owner_invoice",
+          projectId,
+          subject: `Invoice #${before.number} for ${project.name}`,
+          body: `Invoice #${before.number} for ${project.name} is ready: ${money(total)}. You can see it, and how to pay, in your owner portal.`,
+          linkPath: `/portal/invoices/${invId}`,
+          dedupeKey: `owner_invoice:${invId}`,
+        },
+        await requestOrigin(),
+      );
+    }
+  }
   go(projectId, invId, error?.message);
 }
 

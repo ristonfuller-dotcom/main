@@ -5,6 +5,9 @@ import { redirect } from "next/navigation";
 import { requireStaff } from "@/lib/auth";
 import { num, text } from "@/lib/form";
 import { createClient } from "@/lib/supabase/server";
+import { emailOwner } from "@/lib/notify";
+import { requestOrigin } from "@/lib/origin";
+import { money } from "@/lib/format";
 
 const go = (projectId: string, coId?: string, error?: string): never => {
   const path = `/projects/${projectId}/change-orders${coId ? `/${coId}` : ""}`;
@@ -48,11 +51,32 @@ export async function sendChangeOrder(fd: FormData) {
   const projectId = text(fd, "project_id")!;
   const id = text(fd, "id")!;
   const supabase = await createClient();
-  const { error } = await supabase
+  const { data: co, error } = await supabase
     .from("change_orders")
     .update({ status: "sent", sent_at: new Date().toISOString() })
     .eq("id", id)
-    .eq("status", "draft");
+    .eq("status", "draft")
+    .select("number, title, price_change, days_change")
+    .maybeSingle();
+  if (co) {
+    const { data: project } = await supabase.from("projects").select("name, client_id").eq("id", projectId).maybeSingle();
+    if (project?.client_id) {
+      const price = Number(co.price_change);
+      const days = Number(co.days_change) ? ` and ${Number(co.days_change) > 0 ? "adds" : "takes off"} ${Math.abs(Number(co.days_change))} days` : "";
+      await emailOwner(
+        {
+          kind: "owner_change_order",
+          projectId,
+          subject: `Change order #${co.number} for ${project.name}: ${co.title}`,
+          body:
+            `Change order #${co.number} (${co.title}) for ${project.name} is ready for your approval. ` +
+            `It ${price >= 0 ? "adds" : "takes off"} ${money(Math.abs(price))}${days}.`,
+          linkPath: `/portal/change-orders/${id}`,
+        },
+        await requestOrigin(),
+      );
+    }
+  }
   go(projectId, id, error?.message);
 }
 

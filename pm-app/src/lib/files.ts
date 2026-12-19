@@ -71,10 +71,16 @@ export async function attachToDailyLog(supabase: DB, file: File, log: { id: stri
   return attachDocument(supabase, file, { project_id: log.project_id, daily_log_id: log.id, doc_kind: "photo" });
 }
 
+/** A file staff share with the job's owner in the owner portal (plans, photos, reports). */
+export async function attachOwnerFile(supabase: DB, file: File, projectId: string) {
+  const kind = file.type.startsWith("image/") ? "photo" : "file";
+  return attachDocument(supabase, file, { project_id: projectId, doc_kind: kind, shared_with_client: true });
+}
+
 async function attachDocument(
   supabase: DB,
   file: File,
-  link: { project_id: string | null; sub_invoice_id?: string; daily_log_id?: string; sub_id?: string; scope_id?: string; sub_bid_id?: string; equipment_id?: string; doc_kind: string },
+  link: { project_id: string | null; sub_invoice_id?: string; daily_log_id?: string; sub_id?: string; scope_id?: string; sub_bid_id?: string; equipment_id?: string; doc_kind: string; shared_with_client?: boolean },
 ) {
   const safe = file.name.replace(/[^\w.\- ]+/g, "_").slice(-80) || "invoice.pdf";
   const folder = link.project_id ?? (link.equipment_id ? `equipment/${link.equipment_id}` : `subs/${link.sub_id}`);

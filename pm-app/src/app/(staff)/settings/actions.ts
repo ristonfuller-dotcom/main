@@ -26,6 +26,7 @@ export async function saveCompany(fd: FormData) {
       require_paperwork: fd.get("require_paperwork") === "on",
       retainage_enabled: fd.get("retainage_enabled") === "on",
       client_features: fd.get("client_features") === "on",
+      ...(fd.has("owner_contract_terms") ? { owner_contract_terms: text(fd, "owner_contract_terms") ?? "" } : {}),
     })
     .eq("id", true);
   revalidatePath("/settings");

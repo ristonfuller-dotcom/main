@@ -26,7 +26,7 @@ export default async function ClientSelections({ params, searchParams }: { param
 
   return (
     <>
-      <div className="crumbs"><Link href="/portal">My projects</Link> / {project.name as string}</div>
+      <div className="crumbs"><Link href="/portal/selections">Selections</Link> / {project.name as string}</div>
       <h1>Selections</h1>
       {error && <p className="error">{error}</p>}
       {saved && <p className="success">Saved. We&apos;ll confirm your pick.</p>}

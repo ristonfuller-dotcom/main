@@ -1031,6 +1031,62 @@ d("database rules", () => {
     });
   });
 
+  describe("owner portal", () => {
+    let job: string, contract: string;
+
+    it("hides a draft owner contract, then lets only its owner sign it, setting the price and locking it", async () => {
+      [{ id: job }] = await as<{ id: string }>(crew, "insert into projects (name, client_id, status) values ('Owner portal job', $1, 'bidding') returning id", [clientId]);
+      // An approved change order from before the contract counts on top of it.
+      const [co] = await as<{ id: string }>(crew, "insert into change_orders (project_id, title, price_change) values ($1, 'Early add', 1000) returning id", [job]);
+      await as(crew, "select approve_change_order($1, 'Crew (approved in house)')", [co.id]);
+      [{ id: contract }] = await as<{ id: string }>(crew, "insert into owner_contracts (project_id, kind, amount, scope_of_work) values ($1, 'fixed_price', 500000, 'Build it') returning id", [job]);
+      const [t] = await admin<{ terms: string }>("select terms from owner_contracts where id = $1", [contract]);
+      expect(t.terms).toMatch(/Payment/); // standard terms copied from Settings
+      expect(await as(clientUser, "select id from owner_contracts")).toHaveLength(0); // draft
+      await expect(as(clientUser, "select sign_owner_contract($1, 'Jane', null, null)", [contract])).rejects.toThrow(/not found/);
+      await as(crew, "update owner_contracts set sent_at = now() where id = $1", [contract]);
+      expect(await as(clientUser, "select id from owner_contracts")).toHaveLength(1);
+      expect(await as(otherClientUser, "select id from owner_contracts")).toHaveLength(0);
+      await expect(as(otherClientUser, "select sign_owner_contract($1, 'Bob', null, null)", [contract])).rejects.toThrow(/not found/);
+      await expect(as(clientUser, "select sign_owner_contract($1, '  ', null, null)", [contract])).rejects.toThrow(/full name/);
+      await expect(as(clientUser, "update owner_contracts set amount = 1 where id = $1 returning id", [contract])).resolves.toHaveLength(0);
+      await as(clientUser, "select sign_owner_contract($1, 'Jane Smith', '1.2.3.4', 'phone')", [contract]);
+      const [c] = await admin<{ signed_name: string; signed_how: string; signed_ip: string }>("select signed_name, signed_how, signed_ip from owner_contracts where id = $1", [contract]);
+      expect(c).toEqual({ signed_name: "Jane Smith", signed_how: "portal", signed_ip: "1.2.3.4" });
+      const [p] = await admin<{ contract_price: string; status: string }>("select contract_price, status from projects where id = $1", [job]);
+      expect(p).toEqual({ contract_price: "501000.00", status: "signed" });
+      await expect(as(crew, "update owner_contracts set amount = 1 where id = $1", [contract])).rejects.toThrow(/locked/);
+      await expect(as(clientUser, "select sign_owner_contract($1, 'Jane Smith', null, null)", [contract])).rejects.toThrow(/already signed/);
+    });
+
+    it("keeps the IP when the owner approves a change order in the portal", async () => {
+      const [co] = await as<{ id: string }>(crew, "insert into change_orders (project_id, title, price_change, status) values ($1, 'Heated floor', 2500, 'sent') returning id", [job]);
+      await expect(as(otherClientUser, "select client_approve_change_order($1, 'Bob', null, null)", [co.id])).rejects.toThrow(/not found/);
+      await as(clientUser, "select client_approve_change_order($1, 'Jane Smith', '5.6.7.8', 'browser')", [co.id]);
+      const [r] = await admin<{ status: string; approved_ip: string }>("select status, approved_ip from change_orders where id = $1", [co.id]);
+      expect(r).toEqual({ status: "approved", approved_ip: "5.6.7.8" });
+      const [p] = await admin<{ contract_price: string }>("select contract_price from projects where id = $1", [job]);
+      expect(p.contract_price).toBe("503500.00");
+    });
+
+    it("lets an owner ask for a change on their own job only, and staff answer it", async () => {
+      await as(clientUser, "insert into owner_requests (project_id, title, created_by) values ($1, 'Bigger windows', $2)", [job, clientUser]);
+      await expect(as(otherClientUser, "insert into owner_requests (project_id, title, created_by) values ($1, 'Mine', $2)", [job, otherClientUser])).rejects.toThrow();
+      await expect(as(clientUser, "insert into owner_requests (project_id, title, created_by, status) values ($1, 'Done already', $2, 'done')", [job, clientUser])).rejects.toThrow();
+      expect(await as(otherClientUser, "select id from owner_requests")).toHaveLength(0);
+      expect(await as(clientUser, "update owner_requests set status = 'done' returning id")).toHaveLength(0);
+      expect(await as(crew, "update owner_requests set status = 'done', staff_note = 'Included' where project_id = $1 returning id", [job])).toHaveLength(1);
+    });
+
+    it("shows the owner only files shared with them", async () => {
+      await as(crew, "insert into documents (project_id, file_name, content_type, size_bytes, storage_path, doc_kind) values ($1, 'private.pdf', 'application/pdf', 10, 'op/private.pdf', 'file')", [job]);
+      await as(crew, "insert into documents (project_id, file_name, content_type, size_bytes, storage_path, doc_kind, shared_with_client) values ($1, 'plans.pdf', 'application/pdf', 10, 'op/plans.pdf', 'file', true)", [job]);
+      const seen = await as<{ file_name: string }>(clientUser, "select file_name from documents");
+      expect(seen.map((d) => d.file_name)).toEqual(["plans.pdf"]);
+      expect(await as(otherClientUser, "select file_name from documents")).toHaveLength(0);
+    });
+  });
+
   it("anonymous visitors get nothing", async () => {
     await db.query("begin");
     await db.query("set local role anon");
