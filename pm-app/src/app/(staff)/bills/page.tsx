@@ -7,6 +7,7 @@ import { docsForInvoices } from "@/lib/files";
 import { payBlockers } from "@/lib/pay-check";
 import { getProfile } from "@/lib/auth";
 import { gatherBills } from "@/lib/qbo-sync";
+import { paysByAch, type SubPaySetup } from "@/lib/ach";
 import { enterInvoice } from "../subs/actions";
 import { markExportedAsSent, sendToQuickBooks } from "../settings/qbo-actions";
 
@@ -26,7 +27,7 @@ export default async function BillsPage({
   if (job) invQuery = invQuery.eq("project_id", job);
   const [{ data: invoices }, { data: subs }, { data: contracts }, { data: projects }, toQbo, { data: qboStatus }] = await Promise.all([
     invQuery,
-    supabase.from("subs").select("id, name"),
+    supabase.from("subs").select("id, name, pay_method, ach_status"),
     supabase.from("subcontracts").select("id, sub_id, project_id, title, amount"),
     supabase.from("projects").select("id, name"),
     gatherBills(supabase, true),
@@ -36,6 +37,8 @@ export default async function BillsPage({
   const inv = (invoices ?? []) as SubInvoice[];
   const cs = (contracts ?? []) as Subcontract[];
   const subName = new Map((subs ?? []).map((s) => [s.id as string, s.name as string]));
+  const achSubs = new Set((subs ?? []).filter((s) => paysByAch(s as unknown as SubPaySetup)).map((s) => s.id as string));
+  const achAsked = (subs ?? []).filter((s) => s.pay_method === "ach" && s.ach_status === "asked");
   const jobName = new Map((projects ?? []).map((p) => [p.id as string, p.name as string]));
   const contractTitle = new Map(cs.map((c) => [c.id, c.title]));
   const rows = inv.map((i) => ({ ...i, subName: subName.get(i.sub_id), jobName: jobName.get(i.project_id), contractTitle: contractTitle.get(i.subcontract_id) }));
@@ -103,8 +106,21 @@ export default async function BillsPage({
 
       <h2 id="pay">2. Approved: pay these</h2>
       <p className="small muted" style={{ marginTop: 0 }}>
-        Pay the sub the way you always do (check or QuickBooks), then press Mark paid so the job and the sub&apos;s statement show it.
+        Pay the sub the way you always do (check, or ACH in QuickBooks Bill Pay for subs marked <span className="badge signed">ACH</span>), then press Mark paid so the
+        job and the sub&apos;s statement show it. With QuickBooks connected, bills paid there get marked paid here by themselves.
       </p>
+      {achAsked.length > 0 && (
+        <p className="notice small">
+          <strong>Want direct deposit:</strong>{" "}
+          {achAsked.map((s, n) => (
+            <span key={s.id as string}>
+              {n > 0 ? ", " : ""}
+              <Link href={`/subs/${s.id}#pay`}>{s.name as string}</Link>
+            </span>
+          ))}
+          . Send each one QuickBooks&apos; bank form (Vendors → the sub → Ask for payment info).
+        </p>
+      )}
       {isOwner && (toQbo.length > 0 || qboConnected) && (
         <details className="card">
           <summary>Pay through QuickBooks ({toQbo.length} waiting to go over)</summary>
@@ -147,7 +163,7 @@ export default async function BillsPage({
                 paper? Add it under Lien waiver.
               </p>
             )}
-            <SubInvoiceTable invoices={toPay} back={back} docs={docs} showSub showJob={!job} bulk formKey="pay" blockers={blockers} />
+            <SubInvoiceTable invoices={toPay} back={back} docs={docs} showSub showJob={!job} bulk formKey="pay" blockers={blockers} achSubs={achSubs} />
           </>
         )}
       </section>
@@ -158,7 +174,7 @@ export default async function BillsPage({
           <p className="muted" style={{ margin: 0 }}>Nothing paid yet.</p>
         ) : (
           <>
-            <SubInvoiceTable invoices={paid} back={back} docs={docs} showSub showJob={!job} />
+            <SubInvoiceTable invoices={paid} back={back} docs={docs} showSub showJob={!job} achSubs={achSubs} />
             {paidAll.length > paid.length && (
               <p className="small" style={{ marginBottom: 0 }}>
                 <Link href={`${back}${back.includes("?") ? "&" : "?"}show=all#paid`}>Show all {paidAll.length} paid</Link>

@@ -6,12 +6,14 @@ import { docsForInvoices } from "@/lib/files";
 import { DocLinks } from "@/components/DocLinks";
 import { WaiversNeeded } from "@/components/WaiversNeeded";
 import { sendInvoice, sendWaiver, signWaiver } from "../actions";
+import { PayMethodCard } from "@/components/PayMethodCard";
+import { achArrivesBy } from "@/lib/ach";
 
 export const metadata = { title: "Money" };
 
 /** Lien waivers to sign, send an invoice, and every invoice with where it stands. */
-export default async function SubMoneyPage({ searchParams }: { searchParams: Promise<{ error?: string; sent?: string; waiver?: string }> }) {
-  const { error, sent, waiver } = await searchParams;
+export default async function SubMoneyPage({ searchParams }: { searchParams: Promise<{ error?: string; sent?: string; waiver?: string; pay?: string }> }) {
+  const { error, sent, waiver, pay } = await searchParams;
   const p = await loadPortal();
   const docs = await docsForInvoices(p.supabase, p.invoices.slice(0, 50).map((i) => i.id));
   const t = p.totals;
@@ -21,6 +23,9 @@ export default async function SubMoneyPage({ searchParams }: { searchParams: Pro
       {error && <p className="error">{error}</p>}
       {sent && <p className="success">Invoice sent. Now sign the lien waiver we filled in from it (just below) so it can be paid.</p>}
       {waiver && <p className="success">Thanks, your lien waiver is in.</p>}
+      {pay === "ach" && <p className="success">Got it: direct deposit. Watch your email for a secure form from QuickBooks (Intuit) to add your bank.</p>}
+      {pay === "check" && <p className="success">Got it: you&apos;ll be paid by check.</p>}
+      {pay === "ready" && <p className="success">Thanks. Your next payment goes straight to your bank.</p>}
 
       <div className="stats" style={{ marginBottom: "1rem" }}>
         <div className="stat"><div className="label">Contracts</div><div className="value">{money(t.contract)}</div></div>
@@ -79,6 +84,8 @@ export default async function SubMoneyPage({ searchParams }: { searchParams: Pro
         )}
       </section>
 
+      <PayMethodCard me={p.pay} />
+
       <h2>My invoices</h2>
       {p.invoices.length === 0 ? (
         <section className="card"><p className="muted" style={{ margin: 0 }}>No invoices yet.</p></section>
@@ -95,7 +102,12 @@ export default async function SubMoneyPage({ searchParams }: { searchParams: Pro
               </div>
               <div className="item-facts small">
                 <span>Amount <strong>{money(i.amount)}</strong></span>
-                {i.status === "paid" && <span>Paid {date(i.paid_date)}{i.paid_ref ? ` (${i.paid_ref})` : ""}</span>}
+                {i.status === "paid" &&
+                  (i.paid_method === "ach" && i.paid_date ? (
+                    <span>Direct deposit {date(i.paid_date)} · in your bank by {date(achArrivesBy(i.paid_date))}</span>
+                  ) : (
+                    <span>Paid {date(i.paid_date)}{i.paid_ref ? ` (${i.paid_ref})` : ""}</span>
+                  ))}
                 {i.status === "rejected" && i.reject_reason && <span className="late">Sent back: {i.reject_reason}</span>}
                 <DocLinks docs={docs.get(i.id)} />
               </div>
