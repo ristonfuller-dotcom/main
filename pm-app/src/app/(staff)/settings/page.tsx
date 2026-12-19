@@ -9,6 +9,7 @@ import { cookies } from "next/headers";
 import { LOOK_COOKIE, LOOKS, lookFor } from "@/lib/look";
 import { PasswordLinkButton } from "./PasswordLinkButton";
 import { InviteForm } from "./InviteForm";
+import { GreetingSetting } from "./GreetingSetting";
 import { emailReady } from "@/lib/notify";
 import { date } from "@/lib/format";
 
@@ -78,6 +79,8 @@ export default async function SettingsPage({
           ))}
         </div>
       </form>
+
+      {isOwner ? <GreetingSetting fullName={me.full_name ?? null} /> : null}
 
       {online ? (
         <form action={changeMyPassword} className="card stack" id="password">
