@@ -134,6 +134,20 @@ export async function readStoredFile(supabase: DB, storagePath: string): Promise
   return Buffer.from(await data.arrayBuffer());
 }
 
+/** Deletes stored files (after their document rows are gone). Throws if any couldn't be deleted. */
+export async function removeStoredFiles(supabase: DB, storagePaths: string[]): Promise<void> {
+  if (!storagePaths.length) return;
+  if (isLocalMode()) {
+    const fs = await import("fs/promises");
+    for (const p of storagePaths) {
+      await fs.rm(await localPath(p), { force: true }); // already gone is fine
+    }
+    return;
+  }
+  const { error } = await supabase.storage.from("documents").remove(storagePaths);
+  if (error) throw new Error(error.message);
+}
+
 /** href is set for things that aren't uploaded files, like a waiver signed in the portal. */
 export type DocLink = { id: string; file_name: string; sub_invoice_id: string | null; doc_kind?: string; href?: string };
 

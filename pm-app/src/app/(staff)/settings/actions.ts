@@ -218,10 +218,10 @@ export async function uploadGreetingAudio(fd: FormData) {
   const { attachGreetingAudio } = await import("@/lib/files");
   let err: string | null = null;
   try {
-    const { data: old } = await supabase.from("documents").select("id").eq("doc_kind", "greeting_audio");
+    const { data: old, error } = await supabase.from("documents").select("id, storage_path").eq("doc_kind", "greeting_audio");
+    if (error) throw new Error(error.message);
     await attachGreetingAudio(supabase, fd);
-    const ids = (old ?? []).map((d) => d.id as string);
-    if (ids.length) await supabase.from("documents").delete().in("id", ids);
+    await deleteGreetingDocs(supabase, (old ?? []) as GreetingDoc[]);
   } catch (e) {
     err = e instanceof Error ? e.message : "Could not save that file.";
   }
@@ -229,11 +229,30 @@ export async function uploadGreetingAudio(fd: FormData) {
   redirect(err ? `/settings?error=${encodeURIComponent(err)}#greeting` : "/settings?saved=1#greeting");
 }
 
-/** Settings > Jarvis greeting: go back to the built-in sound and voice. */
+/** Settings > Jarvis greeting: go back to the built-in sound. */
 export async function removeGreetingAudio() {
   await requireOwner();
   const supabase = await createClient();
-  await supabase.from("documents").delete().eq("doc_kind", "greeting_audio");
+  let err: string | null = null;
+  try {
+    const { data: old, error } = await supabase.from("documents").select("id, storage_path").eq("doc_kind", "greeting_audio");
+    if (error) throw new Error(error.message);
+    await deleteGreetingDocs(supabase, (old ?? []) as GreetingDoc[]);
+  } catch (e) {
+    err = e instanceof Error ? e.message : "Could not remove that file.";
+  }
   revalidatePath("/", "layout");
-  redirect("/settings?saved=1#greeting");
+  redirect(err ? `/settings?error=${encodeURIComponent(err)}#greeting` : "/settings?saved=1#greeting");
+}
+
+type GreetingDoc = { id: string; storage_path: string };
+
+/** Deletes old greeting audio: the document rows, then the stored files, so nothing is left behind on disk. */
+async function deleteGreetingDocs(supabase: Awaited<ReturnType<typeof createClient>>, docs: GreetingDoc[]) {
+  if (!docs.length) return;
+  const { error } = await supabase.from("documents").delete().in("id", docs.map((d) => d.id));
+  if (error) throw new Error(error.message);
+  const { removeStoredFiles } = await import("@/lib/files");
+  // The rows are gone, so the greeting is already removed; a file that won't delete is only logged.
+  await removeStoredFiles(supabase, docs.map((d) => d.storage_path)).catch((e) => console.error("[greeting] couldn't delete old audio file", e));
 }

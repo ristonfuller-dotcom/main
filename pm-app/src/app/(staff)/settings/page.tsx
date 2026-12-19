@@ -12,7 +12,7 @@ import { PasswordLinkButton } from "./PasswordLinkButton";
 import { InviteForm } from "./InviteForm";
 import { GreetingSetting } from "./GreetingSetting";
 import { emailReady } from "@/lib/notify";
-import { date, todayLocal } from "@/lib/format";
+import { date } from "@/lib/format";
 
 export const metadata = { title: "Settings" };
 
@@ -44,14 +44,9 @@ export default async function SettingsPage({
   const subName = new Map((subNames ?? []).map((x) => [x.id as string, x.name as string]));
   const online = process.env.PM_LOCAL === "1" && process.env.PM_ONLINE === "1";
   const hasPw = online ? await (await import("@/lib/local/online")).hasPassword(me.email) : false;
-  const [{ count: billCount }, { count: dueCount }, { data: greetDoc }] = isOwner
-    ? await Promise.all([
-        supabase.from("sub_invoices").select("id", { count: "exact", head: true }).eq("status", "submitted"),
-        supabase.from("waiting_items").select("id", { count: "exact", head: true }).is("done_at", null).lte("due_date", todayLocal()),
-        supabase.from("documents").select("id, file_name").eq("doc_kind", "greeting_audio").order("created_at", { ascending: false }).limit(1).maybeSingle(),
-      ])
-    : [{ count: 0 }, { count: 0 }, { data: null }];
-  const greetCounts = { bills: billCount ?? 0, waitingDue: dueCount ?? 0 };
+  const { data: greetDoc } = isOwner
+    ? await supabase.from("documents").select("id, file_name").eq("doc_kind", "greeting_audio").is("project_id", null).is("sub_invoice_id", null).order("created_at", { ascending: false }).limit(1).maybeSingle()
+    : { data: null };
   const greetAudio = greetDoc ? { id: greetDoc.id as string, file_name: greetDoc.file_name as string } : null;
   const look = lookFor((await cookies()).get(LOOK_COOKIE)?.value);
   const MAIL_STATUS: Record<string, string> = { sent: "Sent", not_sent: "Not sent", failed: "Failed" };
@@ -92,7 +87,7 @@ export default async function SettingsPage({
         </div>
       </form>
 
-      {isOwner ? <GreetingSetting fullName={me.full_name ?? null} counts={greetCounts} audio={greetAudio} /> : null}
+      {isOwner ? <GreetingSetting fullName={me.full_name ?? null} audio={greetAudio} /> : null}
 
       {online ? (
         <form action={changeMyPassword} className="card stack" id="password">

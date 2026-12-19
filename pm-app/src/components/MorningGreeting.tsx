@@ -7,11 +7,11 @@ import {
   GREET_DAY_KEY,
   GREET_OFF_KEY,
   GREET_SOUND_KEY,
-  type GreetCounts,
   type GreetSound,
   alaskaDay,
   alaskaHour,
-  greetingScript,
+  greetingLine,
+  isMorning,
   soundFor,
 } from "@/lib/greeting";
 
@@ -33,19 +33,24 @@ export function savedSound(): GreetSound {
 }
 
 /*
- * Jarvis: the first time the owner opens Job Manager each day (Alaska time), play a short
- * original "arrival" sound made right here in the browser (no recording, no movie clip),
- * then, once it has finished, Jarvis greets Mr. Fuller in the best British voice the browser has,
- * with today's real counts (bills to approve, waiting-on items due).
+ * Jarvis: on a morning (4 AM to noon, Alaska time), the first time the owner opens Job Manager,
+ * play the owner's own uploaded clip (or the built-in sound picked in Settings), and once it has
+ * finished, Jarvis says "Good morning, Mr. Fuller." in the best British voice the browser has.
+ * At the evening shutdown the owner presses Good night and Jarvis says "Good night, Mr. Fuller."
  * Browsers don't let a page make sound until you tap or click it once, so if sound is still
- * blocked the greeting waits for the first tap or key press, then plays.
+ * blocked the morning greeting waits for the first click on the page (not on a form field).
+ * "Already greeted today" is only marked once something actually starts playing.
  */
 
 type Ctx = AudioContext;
 
 function newContext(): Ctx | null {
   const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  return AC ? new AC() : null;
+  try {
+    return AC ? new AC() : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -83,130 +88,252 @@ export function pickVoice(): SpeechSynthesisVoice | null {
   return gb[0] ?? en[0] ?? null;
 }
 
-/** Speak the lines one after another, with a short butler's pause between them. */
-export function say(lines: string[]) {
-  const s = window.speechSynthesis;
-  if (!s) return;
-  s.cancel();
-  const v = pickVoice();
-  const natural = !!v && /Natural|Online/i.test(v.name);
-  let i = 0;
-  const next = () => {
-    if (i >= lines.length) return;
-    const u = new SpeechSynthesisUtterance(lines[i++]);
+/** The owner's own uploaded greeting audio, fetched ahead of time so it starts instantly. A failed fetch is forgotten so the next try fetches again. */
+const audioCache = new Map<string, Promise<ArrayBuffer>>();
+export function preloadAudio(url: string) {
+  let p = audioCache.get(url);
+  if (!p) {
+    p = fetch(url, { credentials: "same-origin" }).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error("missing"))));
+    p.catch(() => audioCache.delete(url));
+    audioCache.set(url, p);
+  }
+  return p;
+}
+
+/** Whatever is playing right now, so a second play, Stop, or switching the greeting off can end it. */
+let current: { stop: () => void } | null = null;
+
+/** Stops the greeting that is playing, if any. */
+export function stopGreeting() {
+  current?.stop();
+}
+
+/** Waits (up to 3 seconds) for sound to be allowed; true once the audio context is running. */
+async function awake(ctx: Ctx, resumed: Promise<unknown>): Promise<boolean> {
+  if (ctx.state === "running") return true;
+  await Promise.race([resumed.catch(() => {}), new Promise((r) => window.setTimeout(r, 3000))]);
+  return (ctx.state as string) === "running";
+}
+
+export type GreetingPlan = { line: string; sound: GreetSound; audioUrl?: string | null };
+
+/**
+ * Plays the owner's clip (if uploaded) or the built-in sound, then Jarvis says the line.
+ * Call it from a click, or once the browser already allows sound. Stops anything already playing.
+ * Resolves true as soon as something is actually playing, false if nothing could play.
+ * onEnd runs once when it has all finished, failed, or been stopped.
+ */
+export function playGreeting(plan: GreetingPlan, opts: { ctx?: Ctx | null; onEnd?: () => void } = {}): Promise<boolean> {
+  stopGreeting();
+  const ctx = opts.ctx === undefined ? newContext() : opts.ctx;
+  const synth = typeof window !== "undefined" ? window.speechSynthesis : undefined;
+  const timers: number[] = [];
+  let source: AudioBufferSourceNode | null = null;
+  let el: HTMLAudioElement | null = null;
+  let stopped = false;
+  let settled = false;
+  let resolveStarted: (ok: boolean) => void = () => {};
+  const started = new Promise<boolean>((r) => (resolveStarted = r));
+  const markStarted = () => {
+    if (!settled) {
+      settled = true;
+      resolveStarted(true);
+    }
+  };
+
+  const finish = () => {
+    if (stopped) return;
+    stopped = true;
+    timers.forEach((t) => window.clearTimeout(t));
+    try {
+      source?.stop();
+    } catch {}
+    el?.pause();
+    ctx?.close().catch(() => {});
+    if (current === me) current = null;
+    if (!settled) {
+      settled = true;
+      resolveStarted(false);
+    }
+    opts.onEnd?.();
+  };
+  const me = {
+    stop: () => {
+      if (stopped) return;
+      synth?.cancel();
+      finish();
+    },
+  };
+  current = me;
+
+  // Both of these have to start during the click itself on some phones.
+  const resumed = ctx && ctx.state !== "running" ? ctx.resume() : Promise.resolve();
+  try {
+    if (synth) {
+      const warm = new SpeechSynthesisUtterance(" ");
+      warm.volume = 0;
+      synth.speak(warm);
+      synth.getVoices();
+    }
+  } catch {}
+
+  const speak = () => {
+    if (stopped) return;
+    if (!synth) return finish();
+    synth.cancel();
+    const v = pickVoice();
+    const natural = !!v && /Natural|Online/i.test(v.name);
+    const u = new SpeechSynthesisUtterance(plan.line);
     if (v) u.voice = v;
     u.lang = v?.lang ?? "en-GB";
     u.volume = 1; // loudest the browser voice allows
     // Neural voices already sound right at normal speed; older ones sound better a touch slower and lower.
     u.rate = natural ? 0.98 : 0.9;
     u.pitch = natural ? 1 : 0.92;
-    u.onend = () => window.setTimeout(next, 380);
-    u.onerror = () => window.setTimeout(next, 380);
-    s.speak(u);
+    u.onstart = markStarted;
+    u.onend = finish;
+    u.onerror = finish;
+    synth.speak(u);
+    timers.push(window.setTimeout(finish, 15000)); // some browsers never report the end of blocked speech
   };
-  next();
-}
+  const speakIn = (seconds: number) => timers.push(window.setTimeout(speak, seconds * 1000));
 
-/** Play the whole greeting. Call it from a tap, or once the browser already allows sound. */
-/** The owner's own uploaded greeting audio, fetched ahead of time so it starts instantly. */
-const audioCache = new Map<string, Promise<ArrayBuffer>>();
-export function preloadAudio(url: string) {
-  if (!audioCache.has(url)) audioCache.set(url, fetch(url, { credentials: "same-origin" }).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error("missing")))));
-  return audioCache.get(url)!;
-}
-
-/** Plays the uploaded file at full volume. False if it couldn't (then the built-in greeting plays). */
-async function playOwnAudio(url: string, ctx: Ctx | null): Promise<boolean> {
-  try {
-    if (ctx) {
-      if (ctx.state !== "running") await ctx.resume();
-      const buf = await ctx.decodeAudioData((await preloadAudio(url)).slice(0));
-      const src = ctx.createBufferSource();
-      src.buffer = buf;
-      src.connect(ctx.destination);
-      src.start();
-      src.onended = () => ctx.close().catch(() => {});
-      return true;
+  void (async () => {
+    // 1. The owner's own clip, then the voice once it ends.
+    if (plan.audioUrl) {
+      try {
+        if (ctx) {
+          if (!(await awake(ctx, resumed))) throw new Error("blocked");
+          const buf = await ctx.decodeAudioData((await preloadAudio(plan.audioUrl)).slice(0));
+          if (stopped) return;
+          source = ctx.createBufferSource();
+          source.buffer = buf;
+          source.connect(ctx.destination);
+          source.onended = () => speakIn(0.4);
+          source.start();
+        } else {
+          el = new Audio(plan.audioUrl);
+          el.volume = 1;
+          el.onended = () => speakIn(0.4);
+          await el.play();
+          if (stopped) return el.pause();
+        }
+        markStarted();
+        return;
+      } catch {
+        source = null;
+        el = null; // fall back to the built-in sound
+      }
     }
-    const el = new Audio(url);
-    el.volume = 1;
-    await el.play();
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export async function playGreeting(lines: string[], sound: GreetSound = savedSound(), ctx: Ctx | null = newContext(), audioUrl: string | null = null) {
-  if (audioUrl && (await playOwnAudio(audioUrl, ctx))) return;
-  // Some phones only allow speech that starts during the tap itself, so start a silent line now.
-  try {
-    const s = window.speechSynthesis;
-    if (s) {
-      const warm = new SpeechSynthesisUtterance(" ");
-      warm.volume = 0;
-      s.speak(warm);
-      s.getVoices();
+    if (stopped) return;
+    // 2. The built-in sound; the voice starts once it has finished.
+    const play = SOUNDS[plan.sound];
+    if (ctx && play && (await awake(ctx, resumed))) {
+      try {
+        const wait = play(ctx);
+        markStarted();
+        speakIn(wait);
+        return;
+      } catch {}
     }
-  } catch {}
-  let wait = 0.3;
-  const play = SOUNDS[sound];
-  if (ctx && play) {
-    try {
-      if (ctx.state !== "running") await ctx.resume();
-      wait = play(ctx); // the voice starts only once the sound has finished
-      window.setTimeout(() => ctx.close().catch(() => {}), 16000);
-    } catch {}
-  }
-  window.setTimeout(() => say(lines), wait * 1000);
+    // 3. Voice only.
+    speakIn(0.3);
+  })();
+
+  return started;
 }
 
 /** Mounted in the staff layout for owners only. */
-export function MorningGreeting({ fullName, counts, audioUrl }: { fullName: string | null; counts: GreetCounts; audioUrl: string | null }) {
+export function MorningGreeting({ fullName, audioUrl }: { fullName: string | null; audioUrl: string | null }) {
   const [shown, setShown] = useState<string | null>(null);
-  const { bills, waitingDue } = counts;
 
   useEffect(() => {
     let store: Storage;
     try {
       store = window.localStorage;
-      if (store.getItem(GREET_OFF_KEY) === "1") return;
-      if (store.getItem(GREET_DAY_KEY) === alaskaDay()) return;
     } catch {
       return;
     }
-    let done = false;
-    const go = () => {
-      if (done) return;
-      done = true;
-      cleanup();
-      const lines = greetingScript(fullName, alaskaHour(), { bills, waitingDue });
-      try {
-        store.setItem(GREET_DAY_KEY, alaskaDay());
-      } catch {}
-      setShown(lines[0]);
-      window.setTimeout(() => setShown(null), 16000);
-      void playGreeting(lines, savedSound(), ctx, audioUrl);
+    const off = () => store.getItem(GREET_OFF_KEY) === "1";
+    // Rechecked at the moment of playing, so a second tab that already greeted stays quiet.
+    const due = () => !off() && store.getItem(GREET_DAY_KEY) !== alaskaDay() && isMorning(alaskaHour());
+    if (!due()) return;
+
+    let tries = 0;
+    let busy = false;
+    let gone = false;
+    const start = (ctx: Ctx | null) => {
+      if (busy || gone) return void ctx?.close().catch(() => {});
+      if (!due()) {
+        cleanup();
+        return void ctx?.close().catch(() => {});
+      }
+      busy = true;
+      tries++;
+      const line = greetingLine(fullName, "morning");
+      setShown(line);
+      void playGreeting({ line, sound: savedSound(), audioUrl }, { ctx, onEnd: () => setShown(null) }).then((ok) => {
+        busy = false;
+        if (ok || tries >= 3) {
+          // Only now is today used up. If nothing could play, the next click tries again (up to 3 times).
+          try {
+            store.setItem(GREET_DAY_KEY, alaskaDay());
+          } catch {}
+          cleanup();
+        }
+      });
     };
-    const events = ["pointerdown", "keydown", "touchend"] as const;
-    const cleanup = () => events.forEach((e) => window.removeEventListener(e, go, true));
+    // A click on the page, but not on a form field or a Jarvis control (so the Off switch can't start it).
+    const onClick = (e: Event) => {
+      const t = e.target instanceof Element ? e.target : null;
+      if (t?.closest("input, select, textarea, label, [contenteditable='true'], [data-jarvis-ignore]")) return;
+      start(newContext());
+    };
+    const cleanup = () => window.removeEventListener("click", onClick, true);
+
     if (audioUrl) void preloadAudio(audioUrl).catch(() => {});
-    const ctx = newContext();
+    window.speechSynthesis?.getVoices(); // some browsers fill the voice list late
+    const probe = newContext();
     const active = (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation?.hasBeenActive;
-    if (ctx && ctx.state === "running" && active) {
-      go(); // this browser already allows sound here
+    if (probe && probe.state === "running" && active) {
+      start(probe); // this browser already allows sound here
     } else {
-      events.forEach((e) => window.addEventListener(e, go, true)); // wait for the first tap or key press
+      probe?.close().catch(() => {});
+      window.addEventListener("click", onClick, true); // wait for the first click
     }
-    // Some browsers fill the voice list late.
-    window.speechSynthesis?.getVoices();
-    return cleanup;
-  }, [fullName, bills, waitingDue, audioUrl]);
+    return () => {
+      gone = true;
+      cleanup();
+    };
+  }, [fullName, audioUrl]);
 
   if (!shown) return null;
   return (
-    <div className="jarvis-hello" role="status" aria-live="polite">
+    <div className="jarvis-hello" role="status" aria-live="polite" data-jarvis-ignore>
       <span className="jarvis-name">Jarvis</span> {shown}
+      <button type="button" className="jarvis-stop" onClick={stopGreeting} aria-label="Stop the greeting">
+        Stop
+      </button>
     </div>
+  );
+}
+
+/** Today page, owners only: press it at the evening shutdown and Jarvis says good night. */
+export function GoodNightButton({ fullName }: { fullName: string | null }) {
+  const [playing, setPlaying] = useState(false);
+  return (
+    <button
+      type="button"
+      className="btn"
+      data-jarvis-ignore
+      title="Evening shutdown: Jarvis says good night"
+      onClick={() => {
+        if (playing) return stopGreeting();
+        setPlaying(true);
+        void playGreeting({ line: greetingLine(fullName, "night"), sound: "none" }, { onEnd: () => setPlaying(false) });
+      }}
+    >
+      {playing ? "Stop" : "Good night"}
+    </button>
   );
 }

@@ -6,6 +6,7 @@ import { clientFeaturesOn } from "@/lib/settings";
 import { date, localDate, money, PROJECT_STATUS_LABEL, todayLocal, type ProjectStatus } from "@/lib/format";
 import { JobPicker } from "@/components/JobPicker";
 import { WaitingCard } from "@/components/WaitingCard";
+import { GoodNightButton } from "@/components/MorningGreeting";
 import { guessJob } from "@/lib/guess-job";
 import { dueBy, myList, needsAttention } from "@/lib/today";
 import { loadBudget } from "@/lib/budget";
@@ -170,6 +171,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
           <h1>Today</h1>
           <p className="muted small" style={{ margin: "0.25rem 0 0" }}>{new Date(`${today}T12:00:00`).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })} · {me.full_name || me.email}</p>
         </div>
+        {me.role === "owner" ? <GoodNightButton fullName={me.full_name ?? null} /> : null}
       </div>
       {noCompanyName && (
         <p className="notice small">

@@ -19,7 +19,7 @@ export default async function StaffLayout({ children }: { children: React.ReactN
     supabase.from("waiting_items").select("id", { count: "exact", head: true }).is("done_at", null).lte("due_date", todayLocal()),
     // The owner's own greeting audio, if one was uploaded in Settings.
     isOwner
-      ? supabase.from("documents").select("id").eq("doc_kind", "greeting_audio").order("created_at", { ascending: false }).limit(1).maybeSingle()
+      ? supabase.from("documents").select("id").eq("doc_kind", "greeting_audio").is("project_id", null).is("sub_invoice_id", null).order("created_at", { ascending: false }).limit(1).maybeSingle()
       : Promise.resolve({ data: null }),
   ]);
   const cname = (company?.name as string | undefined)?.trim();
@@ -50,11 +50,7 @@ export default async function StaffLayout({ children }: { children: React.ReactN
       <SideNav brand={brand} main={main} more={more} who={who} />
       <main className="page">{children}</main>
       {isOwner ? (
-        <MorningGreeting
-          fullName={profile.full_name ?? null}
-          counts={{ bills: waiting, waitingDue: lateCount ?? 0 }}
-          audioUrl={greetAudio?.id ? `/files/${greetAudio.id as string}` : null}
-        />
+        <MorningGreeting fullName={profile.full_name ?? null} audioUrl={greetAudio?.id ? `/files/${greetAudio.id as string}` : null} />
       ) : null}
     </div>
   );
