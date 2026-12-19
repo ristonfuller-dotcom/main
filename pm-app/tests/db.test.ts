@@ -1092,6 +1092,16 @@ d("database rules", () => {
     await admin("delete from subs where id = $1", [s.id]);
   });
 
+  it("keeps who-owns-it notes for staff only", async () => {
+    const [j] = await as<{ id: string }>(crew, "insert into projects (name) values ('Map job') returning id");
+    await as(crew, "insert into scope_map_owners (project_id, item_key, handled_by) values ($1, 'temp power', 'Us')", [j.id]);
+    expect(await as(crew, "select handled_by from scope_map_owners where project_id = $1", [j.id])).toEqual([{ handled_by: "Us" }]);
+    expect(await as(stranger, "select * from scope_map_owners")).toEqual([]);
+    await expect(as(stranger, "insert into scope_map_owners (project_id, item_key, handled_by) values ($1, 'x', 'Me')", [j.id])).rejects.toThrow();
+    await expect(as(crew, "insert into scope_map_owners (project_id, item_key, handled_by) values ($1, 'y', '  ')", [j.id])).rejects.toThrow();
+    await admin("delete from projects where id = $1", [j.id]);
+  });
+
   it("anonymous visitors get nothing", async () => {
     await db.query("begin");
     await db.query("set local role anon");
