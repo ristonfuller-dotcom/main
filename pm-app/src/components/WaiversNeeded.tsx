@@ -1,5 +1,5 @@
 import { date, money } from "@/lib/format";
-import type { SubInvoice } from "@/lib/subs";
+import { waiversToSign, type SubInvoice } from "@/lib/subs";
 import { createClient } from "@/lib/supabase/server";
 
 /**
@@ -22,16 +22,14 @@ export async function WaiversNeeded({
   signAction: (fd: FormData) => Promise<void>;
   titles: Map<string, string>;
 }) {
-  const need = invoices
-    .filter((i) => !i.is_retainage_release)
-    .map((i) =>
-      i.status === "paid" && i.waiver_status !== "unconditional"
-        ? { i, kind: "unconditional" as const, why: `Paid${i.paid_date ? ` ${date(i.paid_date)}` : ""}${i.paid_ref ? ` (${i.paid_ref})` : ""}. Sign the unconditional waiver for this payment.` }
-        : (i.status === "approved" || i.status === "submitted") && (i.waiver_status ?? "none") === "none"
-          ? { i, kind: "conditional" as const, why: "Sign the conditional waiver for this invoice so it can be paid." }
-          : null,
-    )
-    .filter((x): x is NonNullable<typeof x> => !!x);
+  const need = waiversToSign(invoices).map(({ i, kind }) => ({
+    i,
+    kind,
+    why:
+      kind === "unconditional"
+        ? `Paid${i.paid_date ? ` ${date(i.paid_date)}` : ""}${i.paid_ref ? ` (${i.paid_ref})` : ""}. Sign the unconditional waiver for this payment.`
+        : "Sign the conditional waiver for this invoice so it can be paid.",
+  }));
   if (!need.length) return null;
   const supabase = await createClient();
   const texts = await Promise.all(
@@ -59,7 +57,8 @@ export async function WaiversNeeded({
               <span className={`badge ${kind === "unconditional" ? "punch_list" : "sent"}`}>{kind === "unconditional" ? "Unconditional" : "Conditional"}</span>
             </div>
             {body && (
-              <>
+              <details className="waiver-open" open={n === 0}>
+                <summary className="btn">Read and sign</summary>
                 <div className="waiver-preview" style={{ background: "#fff", color: "#111", border: "1px solid #ccc", borderRadius: 6, padding: "0.75rem 1rem", maxHeight: "22rem", overflowY: "auto" }}>
                   <div style={{ fontWeight: 700, textAlign: "center", marginBottom: "0.5rem" }}>{heading}</div>
                   {paras.map((p, k) => (
@@ -82,7 +81,7 @@ export async function WaiversNeeded({
                   </div>
                   <div><button className="btn primary">Sign waiver</button></div>
                 </form>
-              </>
+              </details>
             )}
             <details>
               <summary className="small">Signed one on paper instead? Upload it</summary>

@@ -36,6 +36,8 @@ export type NeedsInput = {
   subName: Map<string, string>;
   subsLate: { project_id: string | null }[];
   subInvoices?: R[] | null;
+  /** Approved bills that can't be paid yet (waiver, paperwork or contract missing). Unknown = all ready. */
+  notReadyToPay?: Set<string>;
   selections?: R[] | null;
   scopes?: R[] | null;
   bids?: R[] | null;
@@ -54,7 +56,11 @@ export function needsAttention(i: NeedsInput): Need[] {
   const toApprove = invs.filter((v) => v.status === "submitted");
   const toPay = invs.filter((v) => v.status === "approved");
   if (toApprove.length) needs.push({ text: `${toApprove.length} sub invoice${toApprove.length > 1 ? "s" : ""} to approve (${money(toApprove.reduce((s, v) => s + Number(v.amount), 0))})`, href: "/bills#approve" });
-  if (toPay.length) needs.push({ text: `${toPay.length} approved invoice${toPay.length > 1 ? "s" : ""} to pay (${money(toPay.reduce((s, v) => s + Number(v.amount), 0))})`, href: "/bills#pay" });
+  const held = toPay.filter((v) => i.notReadyToPay?.has(v.id as string));
+  const ready = toPay.filter((v) => !held.includes(v));
+  const sum = (l: R[]) => money(l.reduce((s, v) => s + Number(v.amount), 0));
+  if (ready.length) needs.push({ text: `${ready.length} approved invoice${ready.length > 1 ? "s" : ""} to pay (${sum(ready)})`, href: "/bills#pay" });
+  if (held.length) needs.push({ text: `${held.length} approved invoice${held.length > 1 ? "s" : ""} (${sum(held)}) can't be paid yet: waiting on the sub (lien waiver, paperwork or contract)`, href: "/bills#pay" });
   for (const s of i.clientsOn ? ((i.selections ?? []) as R[]) : []) {
     if (s.status === "chosen") needs.push({ text: `Approve the client's pick: ${s.item} (${jobName.get(s.project_id as string)})`, href: `/projects/${s.project_id}/selections` });
     else if (s.due_date && (s.due_date as string) <= in3) needs.push({ text: `Client still needs to pick ${s.item}, due ${date(s.due_date as string)} (${jobName.get(s.project_id as string)})`, href: `/projects/${s.project_id}/selections`, tone: (s.due_date as string) < today ? "bad" : undefined });

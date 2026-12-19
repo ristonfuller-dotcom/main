@@ -1,5 +1,6 @@
 import { runDailyChecksSoon } from "@/lib/sub-emails";
 import { SideNav } from "@/components/SideNav";
+import { MorningGreeting } from "@/components/MorningGreeting";
 import { requireStaff } from "@/lib/auth";
 import { ROLE_LABEL, todayLocal } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
@@ -31,6 +32,7 @@ export default async function StaffLayout({ children }: { children: React.ReactN
   ];
   const more = [
     ...(clients ? [{ href: "/clients", label: "Clients" }, { href: "/catalog", label: "Price list" }] : []),
+    { href: "/cost-history", label: "Cost history ($/sf by job)" },
     { href: "/bid-helper", label: "Bid helper ($/sf)" },
     { href: "/vendors", label: "Vendor ledgers" },
     { href: "/schedule/history", label: "Schedule history" },
@@ -42,6 +44,7 @@ export default async function StaffLayout({ children }: { children: React.ReactN
     <div className="shell">
       <SideNav brand={brand} main={main} more={more} who={who} />
       <main className="page">{children}</main>
+      {profile.role === "owner" ? <MorningGreeting fullName={profile.full_name ?? null} /> : null}
     </div>
   );
 }

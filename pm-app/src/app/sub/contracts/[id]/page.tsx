@@ -1,3 +1,4 @@
+import { ContractChanges, changesTotal, type ContractChange } from "@/components/ContractChanges";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
@@ -40,12 +41,14 @@ export default async function SubContractPage({
   const me = await requireSub();
   const paper = await paperworkStatus(supabase, me.sub_id);
   const view = await loadContract(supabase, id);
+  const { data: changeRows } = await supabase.rpc("sub_contract_changes", { p_contract: id });
+  const changes = (changeRows ?? []) as ContractChange[];
   const unsigned = needsSignature(contract);
   let running = 0;
 
   return (
     <>
-      <div className="crumbs"><Link href="/sub">My work</Link></div>
+      <div className="crumbs"><Link href="/sub/jobs">Jobs</Link></div>
       <h1>{contract.title}</h1>
       <p className="muted" style={{ marginTop: 0 }}>{job?.name}{job?.address ? ` · ${job.address}` : ""}</p>
       {error && <p className="error">{error}</p>}
@@ -57,6 +60,7 @@ export default async function SubContractPage({
         <div className="banner-bad">
           <div className="banner-title">Please sign your contract</div>
           <div>Read it below and sign at the bottom. You can send invoices once it&apos;s signed.</div>
+          <a className="btn primary" href="#sign">Go to the signature</a>
         </div>
       )}
       <WaiversNeeded invoices={inv} back={`/sub/contracts/${id}`} action={sendWaiver} signAction={signWaiver} titles={new Map([[contract.id, contract.title]])} />
@@ -65,7 +69,7 @@ export default async function SubContractPage({
         <div className="stat"><div className="label">Contract</div><div className="value">{money(l.contract)}</div></div>
         <div className="stat"><div className="label">Billed</div><div className="value">{money(l.billed)}</div></div>
         <div className="stat"><div className="label">Paid to you</div><div className="value">{money(l.paid)}</div></div>
-        <div className="stat"><div className="label">Waiting</div><div className="value">{money(l.waiting)}</div></div>
+        <div className="stat"><div className="label">Not paid yet</div><div className="value">{money(l.unpaid)}</div></div>
         <div className="stat"><div className="label">Left to bill</div><div className="value">{money(l.remaining)}</div></div>
       </div>
 
@@ -101,7 +105,8 @@ export default async function SubContractPage({
         )}
       </section>
 
-      {view && <ContractDoc c={view} />}
+      <ContractChanges amount={Number(contract.amount)} rows={changes} />
+      {view && <ContractDoc c={{ ...view, amount: Math.round((view.amount - changesTotal(changes)) * 100) / 100 }} />}
       {unsigned && (
         <form action={signContract} className="card stack" id="sign">
           <h2 style={{ margin: 0 }}>Sign this contract</h2>
@@ -116,7 +121,7 @@ export default async function SubContractPage({
         <div className="banner-bad">
           <div className="banner-title">Send an invoice: locked</div>
           <div>Your paperwork isn&apos;t complete yet ({paper.missing.join("; ")}). Update it and this form opens right away.</div>
-          <a className="btn primary" href="/sub#paperwork">Update my paperwork</a>
+          <a className="btn primary" href="/sub/paperwork">Update my paperwork</a>
         </div>
       )}
       {l.remaining > 0 && !unsigned && !paper.blocked && (

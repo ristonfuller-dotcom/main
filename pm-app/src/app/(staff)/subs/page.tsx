@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
-import { money } from "@/lib/format";
+import { money, todayLocal } from "@/lib/format";
+import { loadScorecardData, scorecards } from "@/lib/scorecard";
+import { Grade } from "@/components/Scorecard";
 import { ledger, type SubInvoice, type Subcontract } from "@/lib/subs";
 import { saveSub } from "./actions";
 
@@ -11,12 +13,14 @@ type Sub = { id: string; name: string; trade: string | null; contact_name: strin
 export default async function SubsPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   const { error } = await searchParams;
   const supabase = await createClient();
-  const [{ data: subs }, { data: contracts }, { data: invoices }, { data: logins }] = await Promise.all([
+  const [{ data: subs }, { data: contracts }, { data: invoices }, { data: logins }, scData] = await Promise.all([
     supabase.from("subs").select("id, name, trade, contact_name, email, phone").order("name"),
     supabase.from("subcontracts").select("id, sub_id, project_id, title, amount"),
     supabase.from("sub_invoices").select("*").order("invoice_date", { ascending: false }),
     supabase.from("profiles").select("sub_id").eq("role", "sub"),
+    loadScorecardData(supabase),
   ]);
+  const cards = new Map(scorecards(scData, todayLocal(), todayLocal(30)).map((c) => [c.sub.id, c]));
   const list = (subs ?? []) as Sub[];
   const cs = (contracts ?? []) as Subcontract[];
   const inv = (invoices ?? []) as SubInvoice[];
@@ -30,7 +34,10 @@ export default async function SubsPage({ searchParams }: { searchParams: Promise
           <h1>Subs</h1>
           <div className="small muted">Your subs, what they&apos;re owed, and their paperwork. Invoices are on Bills.</div>
         </div>
-        <Link className="btn" href="/subs/paperwork">Paperwork report</Link>
+        <div className="row">
+          <Link className="btn primary" href="/subs/scorecard">Scorecard by trade</Link>
+          <Link className="btn" href="/subs/paperwork">Paperwork report</Link>
+        </div>
       </div>
       {error && <p className="error">{error}</p>}
 
@@ -49,6 +56,7 @@ export default async function SubsPage({ searchParams }: { searchParams: Promise
           <table>
             <thead>
               <tr>
+                <th>Grade</th>
                 <th>Name</th>
                 <th>Trade</th>
                 <th>Contact</th>
@@ -66,6 +74,7 @@ export default async function SubsPage({ searchParams }: { searchParams: Promise
                 );
                 return (
                   <tr key={s.id}>
+                    <td>{cards.get(s.id) ? <Link href={`/subs/${s.id}`} aria-label="Scorecard"><Grade s={cards.get(s.id)!} small /></Link> : null}</td>
                     <td>
                       <Link href={`/subs/${s.id}`}>{s.name}</Link>
                       {loggedIn.has(s.id) && <span className="small muted"> · has logged in</span>}

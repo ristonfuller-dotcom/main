@@ -8,6 +8,7 @@ import { docsForInvoices } from "@/lib/files";
 import { addPackages, copyPackages, deleteBidDoc, uploadBidDocs } from "../../bid-actions";
 import { TRADES } from "@/lib/trades";
 import { ProjectTabs } from "../ProjectTabs";
+import { loadScopeMap } from "@/lib/scope-map-load";
 
 export const metadata = { title: "Bids" };
 
@@ -63,6 +64,10 @@ export default async function ScopesPage({ params, searchParams }: { params: Pro
   });
   const projected = rows.reduce((t, r) => t + (r.number ?? 0), 0);
   const priced = rows.filter((r) => r.number != null).length;
+  // Gaps between trades and doubles on the awarded packages: see Who owns it.
+  const mapRows = awardedAny(rows) ? (await loadScopeMap(supabase, id)).rows : [];
+  const gaps = mapRows.filter((r) => r.state === "gap").length;
+  const doubles = mapRows.filter((r) => r.state === "double" || r.state === "extra").length;
 
   return (
     <>
@@ -81,6 +86,15 @@ export default async function ScopesPage({ params, searchParams }: { params: Pro
       <ProjectTabs id={id} active="scopes" />
       {error && <p className="error">{error}</p>}
       {ok && <p className="success">{ok}</p>}
+      {gaps + doubles > 0 && (
+        <p className={gaps ? "error" : "notice"}>
+          <Link href={`/projects/${id}/scope-map`}>
+            Who owns it: {gaps ? `${gaps} item${gaps === 1 ? "" : "s"} no awarded sub carries` : ""}
+            {gaps && doubles ? ", " : ""}
+            {doubles ? `${doubles} carried twice or only priced extra` : ""}
+          </Link>
+        </p>
+      )}
       <ol className="notice small" style={{ margin: "0 0 1rem", paddingLeft: "1.75rem" }}>
         <li className={scopeList.length ? "muted" : ""}><a href="#add">Add the trades</a> you need bids for. They start as drafts: nothing is sent.</li>
         <li className={(jobDocs ?? []).length ? "muted" : ""}>Upload the plans for the whole job (below). Every invited sub will see them.</li>
@@ -268,4 +282,8 @@ export default async function ScopesPage({ params, searchParams }: { params: Pro
       </section>
     </>
   );
+}
+
+function awardedAny(rows: { awarded: unknown }[]) {
+  return rows.some((r) => Boolean(r.awarded));
 }

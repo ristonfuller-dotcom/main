@@ -94,3 +94,48 @@ export async function deleteProject(fd: FormData) {
   revalidatePath("/projects");
   redirect("/projects");
 }
+
+/** Start a new job from a past one: packages, schedule and a starting budget, in one step. */
+export async function startJobLike(fd: FormData) {
+  await requireStaff();
+  const from = text(fd, "from");
+  const back = (msg: string): never => redirect(`/projects/new/like?${String(fd.get("query") ?? "")}&error=${encodeURIComponent(msg)}`);
+  if (!from) back("Pick the job to start from.");
+  const name = text(fd, "name");
+  if (!name) back("Give the new job a name.");
+  const sf = num(fd, "square_feet");
+  const units = num(fd, "units");
+  const start = text(fd, "start");
+  const schedule = bool(fd, "schedule");
+  const packages = bool(fd, "packages");
+  const supabase = await createClient();
+  const { planStartLike, pickGroups } = await import("@/lib/start-like-load");
+  // Worked out again here, from the database, rather than trusting the preview.
+  const plan = await planStartLike(supabase, {
+    from: from!,
+    squareFeet: sf > 0 ? sf : null,
+    start: start && /^\d{4}-\d{2}-\d{2}$/.test(start) ? start : null,
+    schedule,
+    groups: bool(fd, "budget") ? pickGroups(fd.getAll("groups").map(String)) : [],
+  });
+  if (!plan) back("The job to copy from was not found.");
+  const { data: id, error } = await supabase.rpc("start_job_like", {
+    p_source: from,
+    p_name: name,
+    p_square_feet: sf > 0 ? sf : null,
+    p_units: units > 0 ? Math.round(units) : null,
+    p_packages: packages,
+    p_invite_same_subs: packages && bool(fd, "invite"),
+    p_bid_due: text(fd, "bid_due"),
+    p_tasks: schedule ? plan!.tasks : [],
+    p_budget: plan!.budget.lines.map((l) => ({ category: l.category, amount: l.amount })),
+  });
+  if (error || !id) back(error?.message ?? "Could not start the job.");
+  revalidatePath("/projects");
+  const made = [
+    packages && plan!.packages.length ? `${plan!.packages.length} bid package${plan!.packages.length === 1 ? "" : "s"} (drafts, nothing sent)` : null,
+    schedule && plan!.tasks.length ? `${plan!.tasks.length} schedule task${plan!.tasks.length === 1 ? "" : "s"}` : null,
+    plan!.budget.lines.length ? `a starting budget of ${plan!.budget.lines.length} line${plan!.budget.lines.length === 1 ? "" : "s"}` : null,
+  ].filter(Boolean);
+  redirect(`/projects/${id}?ok=${encodeURIComponent(`Started from ${plan!.source.name}${made.length ? ": " + made.join(", ") : ""}. Check the packages before you send them.`)}`);
+}

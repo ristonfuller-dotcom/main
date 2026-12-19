@@ -76,7 +76,7 @@ export const BID_STATUS_LABEL: Record<string, string> = {
   withdrawn: "Withdrawn",
 };
 
-export type Ledger = { contract: number; billed: number; approved: number; paid: number; waiting: number; remaining: number; retainageHeld: number };
+export type Ledger = { contract: number; billed: number; approved: number; paid: number; waiting: number; unpaid: number; remaining: number; retainageHeld: number };
 
 export type LedgerInvoice = Pick<SubInvoice, "amount" | "status"> & Partial<Pick<SubInvoice, "retainage_held" | "is_retainage_release">>;
 
@@ -100,7 +100,26 @@ export function ledger(contracts: Pick<Subcontract, "amount">[], invoices: Ledge
     approved: sum(work, (i) => i.status === "approved" || i.status === "paid"),
     paid: round2(sum(work, (i) => i.status === "paid", net) + sum(releases, (i) => i.status === "paid")),
     waiting: sum(work, (i) => i.status === "submitted"),
+    // Billed but not paid yet: waiting for approval, or approved and waiting on a check.
+    unpaid: sum(work, (i) => i.status === "submitted" || i.status === "approved", net),
     remaining: round2(contract - billed),
     retainageHeld: round2(held - sum(releases, () => true)),
   };
+}
+
+/**
+ * The lien waivers a sub still owes: a conditional one for each invoice sent
+ * or approved, and an unconditional one for each payment made.
+ */
+export function waiversToSign<T extends Pick<SubInvoice, "status" | "waiver_status" | "is_retainage_release">>(invoices: T[]) {
+  return invoices
+    .filter((i) => !i.is_retainage_release)
+    .map((i) =>
+      i.status === "paid" && i.waiver_status !== "unconditional"
+        ? { i, kind: "unconditional" as const }
+        : (i.status === "approved" || i.status === "submitted") && (i.waiver_status ?? "none") === "none"
+          ? { i, kind: "conditional" as const }
+          : null,
+    )
+    .filter((x): x is NonNullable<typeof x> => !!x);
 }
