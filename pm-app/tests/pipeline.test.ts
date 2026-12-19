@@ -62,4 +62,12 @@ describe("jobPipeline", () => {
     ]);
     expect(rows[0].next?.href).toBe("/projects/j/contracts/k1");
   });
+
+  it("doesn't offer Pay when the pay checklist holds the bill", () => {
+    const contracts = [{ id: "k1", scope_id: null, sub_id: "s1", title: "Drywall", amount: 9000 }];
+    const held = jobPipeline("j", [], [], new Map(), contracts, [{ subcontract_id: "k1", amount: 3000, status: "approved", held: true }], subs);
+    expect([held[0].stage, held[0].next?.label]).toEqual(["Approved, waiting on sub", "What's missing"]);
+    const ready = jobPipeline("j", [], [], new Map(), contracts, [{ subcontract_id: "k1", amount: 3000, status: "approved" }], subs);
+    expect([ready[0].stage, ready[0].next?.label]).toEqual(["Approved, to pay", "Pay"]);
+  });
 });

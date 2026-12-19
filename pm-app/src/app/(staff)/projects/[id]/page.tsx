@@ -15,6 +15,7 @@ import { ProjectTabs } from "./ProjectTabs";
 import { clientFeaturesOn } from "@/lib/settings";
 import { ExpandRow } from "@/components/ExpandRow";
 import { WaitingCard } from "@/components/WaitingCard";
+import { payBlockers } from "@/lib/pay-check";
 import { jobPipeline, pipelineTotals, type PipeBid, type PipeContract, type PipeInvoice, type PipeScope } from "@/lib/pipeline";
 
 export default async function ProjectPage({
@@ -57,13 +58,15 @@ export default async function ProjectPage({
     : [{ data: [] }, { data: [] }];
   const invitedCount = new Map<string, number>();
   for (const i of invites ?? []) invitedCount.set(i.scope_id as string, (invitedCount.get(i.scope_id as string) ?? 0) + 1);
+  const approvedIds = ((subInv ?? []) as { id: string; status: string }[]).filter((i) => i.status === "approved").map((i) => i.id);
+  const held = approvedIds.length ? await payBlockers(supabase, approvedIds) : new Map<string, string[]>();
   const pipe = jobPipeline(
     id,
     scopeRows,
     (bids ?? []) as PipeBid[],
     invitedCount,
     (contracts ?? []) as PipeContract[],
-    (subInv ?? []) as PipeInvoice[],
+    ((subInv ?? []) as PipeInvoice[]).map((i) => ({ ...i, held: (held.get((i as unknown as { id: string }).id)?.length ?? 0) > 0 })),
     new Map((subs ?? []).map((x) => [x.id as string, x.name as string])),
   );
   const pt = pipelineTotals(pipe);

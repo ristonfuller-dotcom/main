@@ -8,6 +8,7 @@ import { JobPicker } from "@/components/JobPicker";
 import { WaitingCard } from "@/components/WaitingCard";
 import { guessJob } from "@/lib/guess-job";
 import { dueBy, myList, needsAttention } from "@/lib/today";
+import { payBlockers } from "@/lib/pay-check";
 import { carryAll, deleteItem, moveItem, quickAdd, setDone, setJob } from "./actions";
 
 export const metadata = { title: "Today" };
@@ -61,8 +62,14 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   const starting = allTasks.filter((t) => t.start_date > today && t.start_date <= in3);
   const late = allTasks.filter((t) => t.end_date < today);
 
+  // Approved bills the pay checklist still holds back (waiver, paperwork, contract).
+  const approvedIds = ((subInv.data ?? []) as R[]).filter((v) => v.status === "approved").map((v) => v.id as string);
+  const blockers = approvedIds.length ? await payBlockers(supabase, approvedIds) : new Map<string, string[]>();
+  const notReadyToPay = new Set([...blockers].filter(([, b]) => b.length > 0).map(([id]) => id));
+
   // Things waiting on you, built from the jobs themselves (src/lib/today.ts).
   const needs = needsAttention({
+    notReadyToPay,
     today, in3, in30, jobName, subName, subsLate,
     clientsOn: await clientFeaturesOn(),
     subInvoices: subInv.data as R[] | null, selections: sels.data as R[] | null, scopes: scopes.data as R[] | null,
