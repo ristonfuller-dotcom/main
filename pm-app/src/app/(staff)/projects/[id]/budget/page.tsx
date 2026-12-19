@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { costsByRow, loadBudget, rowKey } from "@/lib/budget";
 import { ExpandRow } from "@/components/ExpandRow";
-import { date, money } from "@/lib/format";
+import { date, money, todayLocal } from "@/lib/format";
 import { round2 } from "@/lib/estimate-math";
 import { COST_GROUPS, GROUP_HELP, SUGGESTED_CATEGORIES, costGroup } from "@/lib/cost-groups";
 import { addCost, deleteBudgetLine, deleteCost, saveBudgetLine, setVendorCategory } from "../../budget-actions";
@@ -291,11 +291,11 @@ export default async function BudgetPage({
                               <input name="name" defaultValue={r.label} aria-label="Category" />
                               <label>
                                 Budget
-                                <input name="budgeted_cost" type="number" step="0.01" defaultValue={r.budget} />
+                                <input name="budgeted_cost" inputMode="decimal" defaultValue={r.budget} />
                               </label>
                               <label>
                                 Committed
-                                <input name="committed_cost" type="number" step="0.01" defaultValue={r.committed} />
+                                <input name="committed_cost" inputMode="decimal" defaultValue={r.committed} />
                               </label>
                               <input type="hidden" name="has_finished" value="1" />
                               <label className="row" style={{ gap: 6 }}>
@@ -341,11 +341,10 @@ export default async function BudgetPage({
         <form action={saveBudgetLine} className="row" style={{ marginTop: "0.75rem" }}>
           <input type="hidden" name="project_id" value={id} />
           <input name="name" placeholder="New category, e.g. Framing labor" required style={{ flex: "2 1 200px" }} />
-          <input name="budgeted_cost" type="number" step="0.01" placeholder="Budget" style={{ flex: "1 1 110px" }} />
+          <input name="budgeted_cost" inputMode="decimal" placeholder="Budget" style={{ flex: "1 1 110px" }} />
           <input
             name="committed_cost"
-            type="number"
-            step="0.01"
+            inputMode="decimal"
             placeholder="Committed"
             style={{ flex: "1 1 110px" }}
           />
@@ -359,7 +358,7 @@ export default async function BudgetPage({
           <input type="hidden" name="project_id" value={id} />
           <label>
             Date
-            <input name="entry_date" type="date" />
+            <input name="entry_date" type="date" defaultValue={todayLocal()} />
           </label>
           <label>
             Vendor
@@ -394,7 +393,7 @@ export default async function BudgetPage({
           </label>
           <label>
             Amount ($)
-            <input name="amount" type="number" step="0.01" required />
+            <input name="amount" inputMode="decimal" required />
           </label>
           <div style={{ alignSelf: "end" }}>
             <button className="btn primary">Add cost</button>

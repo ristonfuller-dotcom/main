@@ -49,7 +49,10 @@ export const loadPortal = cache(async () => {
     .map((c) => ({ c, left: ledger([c], invOf(c)).remaining }))
     .filter((x) => x.left > 0);
   const waivers = waiversToSign(inv);
-  const rejected = inv.filter((i) => i.status === "rejected");
+  // Bills sent back that the sub hasn't replaced yet (a newer bill on the same contract counts).
+  const rejected = inv.filter(
+    (i) => i.status === "rejected" && !inv.some((n) => n.subcontract_id === i.subcontract_id && n.status !== "rejected" && n.created_at > i.created_at),
+  );
   const contractTitle = new Map(cs.map((c) => [c.id, `${jobName.get(c.project_id) ?? ""}: ${c.title}`]));
   return {
     me,
