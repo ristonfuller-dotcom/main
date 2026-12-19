@@ -149,6 +149,9 @@ export default async function ProjectPage({
           </div>
         </div>
         <div className="row">
+          <Link className="btn" href={`/projects/new/like?from=${p.id}`} title="New job with this job's bid packages, schedule and a starting budget">
+            Start a job like this
+          </Link>
           {c ? (
             <form action={createEstimate}>
               <input type="hidden" name="project_id" value={p.id} />
