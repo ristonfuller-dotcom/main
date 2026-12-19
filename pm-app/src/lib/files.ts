@@ -80,14 +80,38 @@ export async function attachOwnerFile(supabase: DB, file: File, projectId: strin
 const AUDIO = new Set(["audio/mpeg", "audio/mp3", "audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave", "audio/mp4", "audio/x-m4a", "audio/aac", "audio/ogg", "audio/webm"]);
 const AUDIO_EXT = /\.(mp3|wav|m4a|aac|ogg|webm)$/i;
 
+/** The greeting files (Settings > Jarvis greeting): the opening music, and Jarvis's recorded morning and good night voice. */
+export const GREETING_KINDS = ["greeting_audio", "greeting_voice", "greeting_night"] as const;
+export type GreetingKind = (typeof GREETING_KINDS)[number];
+export const isGreetingKind = (k: unknown): k is GreetingKind => GREETING_KINDS.includes(k as GreetingKind);
+
+export type GreetingFile = { id: string; file_name: string };
+
+/** The newest company-level file of each greeting kind (null when none was uploaded). */
+export async function greetingFiles(supabase: DB): Promise<Record<GreetingKind, GreetingFile | null>> {
+  const { data } = await supabase
+    .from("documents")
+    .select("id, file_name, doc_kind")
+    .in("doc_kind", [...GREETING_KINDS])
+    .is("project_id", null)
+    .is("sub_invoice_id", null)
+    .order("created_at", { ascending: false });
+  const rows = (data ?? []) as (GreetingFile & { doc_kind: string })[];
+  const pick = (k: GreetingKind) => {
+    const r = rows.find((d) => d.doc_kind === k);
+    return r ? { id: r.id, file_name: r.file_name } : null;
+  };
+  return { greeting_audio: pick("greeting_audio"), greeting_voice: pick("greeting_voice"), greeting_night: pick("greeting_night") };
+}
+
 /** The owner's own greeting sound (Settings > Jarvis greeting). MP3, WAV, M4A or OGG, up to 15 MB. */
-export async function attachGreetingAudio(supabase: DB, fd: FormData, key = "audio") {
+export async function attachGreetingAudio(supabase: DB, fd: FormData, kind: GreetingKind, key = "audio") {
   const f = fd.get(key);
   if (!(f instanceof File) || f.size === 0) throw new Error("Pick a sound file first.");
   if (f.size > MAX_UPLOAD_BYTES) throw new Error(`That file is over ${MAX_UPLOAD_BYTES / 1024 / 1024} MB. Save a shorter or smaller copy and try again.`);
   if (!AUDIO.has(f.type) && !AUDIO_EXT.test(f.name)) throw new Error("Pick a sound file: MP3, WAV, M4A or OGG.");
   const typed = AUDIO.has(f.type) ? f : new File([f], f.name, { type: /\.wav$/i.test(f.name) ? "audio/wav" : /\.m4a$/i.test(f.name) ? "audio/mp4" : "audio/mpeg" });
-  return attachDocument(supabase, typed, { project_id: null, doc_kind: "greeting_audio" });
+  return attachDocument(supabase, typed, { project_id: null, doc_kind: kind });
 }
 
 async function attachDocument(
@@ -97,7 +121,7 @@ async function attachDocument(
 ) {
   const safe = file.name.replace(/[^\w.\- ]+/g, "_").slice(-80) || "invoice.pdf";
   const folder =
-    link.project_id ?? (link.equipment_id ? `equipment/${link.equipment_id}` : link.doc_kind === "greeting_audio" ? "company/greeting" : `subs/${link.sub_id}`);
+    link.project_id ?? (link.equipment_id ? `equipment/${link.equipment_id}` : isGreetingKind(link.doc_kind) ? "company/greeting" : `subs/${link.sub_id}`);
   const storagePath = `${folder}/${randomUUID()}-${safe}`;
   const bytes = Buffer.from(await file.arrayBuffer());
 
@@ -121,7 +145,11 @@ async function attachDocument(
     storage_path: storagePath,
     uploaded_by: me.user?.id ?? null,
   });
-  if (error) throw new Error(error.message);
+  if (error) {
+    // The row was refused, so nothing points at the file: delete it rather than leave it stranded.
+    await removeStoredFiles(supabase, [storagePath]).catch(() => {});
+    throw new Error(error.message);
+  }
 }
 
 export async function readStoredFile(supabase: DB, storagePath: string): Promise<Buffer> {
@@ -132,6 +160,26 @@ export async function readStoredFile(supabase: DB, storagePath: string): Promise
   const { data, error } = await supabase.storage.from("documents").download(storagePath);
   if (error || !data) throw new Error(error?.message ?? "File not found");
   return Buffer.from(await data.arrayBuffer());
+}
+
+/** Deletes stored files. Tries every one; throws afterwards if any couldn't be deleted. Already gone is fine. */
+export async function removeStoredFiles(supabase: DB, storagePaths: string[]): Promise<void> {
+  if (!storagePaths.length) return;
+  if (isLocalMode()) {
+    const fs = await import("fs/promises");
+    const failed: string[] = [];
+    for (const p of storagePaths) {
+      try {
+        await fs.rm(await localPath(p), { force: true });
+      } catch {
+        failed.push(p);
+      }
+    }
+    if (failed.length) throw new Error(`Couldn't delete ${failed.length === 1 ? "a stored file" : `${failed.length} stored files`}.`);
+    return;
+  }
+  const { error } = await supabase.storage.from("documents").remove(storagePaths);
+  if (error) throw new Error(error.message);
 }
 
 /** href is set for things that aren't uploaded files, like a waiver signed in the portal. */
