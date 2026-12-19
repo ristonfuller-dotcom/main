@@ -1,0 +1,216 @@
+import { round2 } from "./estimate-math";
+import { date as fmtDate, money } from "./format";
+import { jobProgress, estCompletion } from "./schedule";
+import type { createClient } from "./supabase/server";
+
+type DB = Awaited<ReturnType<typeof createClient>>;
+
+export type OwnerContractKind = "fixed_price" | "cost_plus" | "gmp";
+
+export type OwnerContract = {
+  id: string;
+  project_id: string;
+  kind: OwnerContractKind;
+  amount: number;
+  fee_percent: number | null;
+  scope_of_work: string | null;
+  exclusions: string | null;
+  payment_terms: string | null;
+  start_date: string | null;
+  finish_date: string | null;
+  special_terms: string | null;
+  terms: string | null;
+  sent_at: string | null;
+  signed_at: string | null;
+  signed_name: string | null;
+  signed_how: "portal" | "paper" | null;
+  signed_ip: string | null;
+  created_at: string;
+};
+
+export const KIND_LABEL: Record<OwnerContractKind, string> = {
+  fixed_price: "Fixed price",
+  cost_plus: "Cost plus fee",
+  gmp: "Cost plus fee, not to exceed (GMP)",
+};
+
+/** What the money line on a contract is called, by contract type. */
+export const AMOUNT_LABEL: Record<OwnerContractKind, string> = {
+  fixed_price: "Contract price",
+  cost_plus: "Estimated total (cost plus fee)",
+  gmp: "Guaranteed maximum price",
+};
+
+export type PortalCO = {
+  id: string; project_id: string; number: number; title: string; description: string | null; price_change: number;
+  days_change: number; status: "sent" | "approved" | "declined" | "void"; sent_at: string | null; approved_at: string | null;
+  approved_by_name: string | null;
+};
+
+export type OwnerRequest = {
+  id: string; project_id: string; title: string; details: string | null; created_at: string;
+  status: "open" | "done"; change_order_id: string | null; staff_note: string | null;
+};
+
+export type MoneyBox = {
+  original: number | null;
+  approvedChanges: number;
+  approvedCount: number;
+  current: number | null;
+  pending: number;
+  pendingCount: number;
+  billed: number;
+  paid: number;
+  balance: number;
+};
+
+/**
+ * Contract money as the owner sees it. "Contract today" is the job's contract
+ * price (which signing and each approved change order keep up to date); the
+ * original is that minus approved changes.
+ */
+export function moneyBox(
+  contractPrice: number | null,
+  cos: Pick<PortalCO, "price_change" | "status">[],
+  invoices: { total: number; paid: number; status: string }[],
+): MoneyBox {
+  const approved = cos.filter((c) => c.status === "approved");
+  const pending = cos.filter((c) => c.status === "sent");
+  const approvedChanges = round2(approved.reduce((s, c) => s + Number(c.price_change), 0));
+  const current = contractPrice == null ? null : round2(Number(contractPrice));
+  const live = invoices.filter((i) => i.status !== "void" && i.status !== "draft");
+  const billed = round2(live.reduce((s, i) => s + i.total, 0));
+  const paid = round2(live.reduce((s, i) => s + i.paid, 0));
+  return {
+    original: current == null ? null : round2(current - approvedChanges),
+    approvedChanges,
+    approvedCount: approved.length,
+    current,
+    pending: round2(pending.reduce((s, c) => s + Number(c.price_change), 0)),
+    pendingCount: pending.length,
+    billed,
+    paid,
+    balance: round2(billed - paid),
+  };
+}
+
+/** Running contract total for each change order, in number order (approved ones only move it). */
+export function runningTotals(original: number | null, cos: Pick<PortalCO, "id" | "number" | "price_change" | "status">[]) {
+  const out = new Map<string, { before: number | null; after: number | null }>();
+  let total = original;
+  for (const c of [...cos].sort((a, b) => a.number - b.number)) {
+    const after = total == null ? null : round2(total + Number(c.price_change));
+    out.set(c.id, { before: total, after });
+    if (c.status === "approved") total = after;
+  }
+  return out;
+}
+
+export type NeedsYou = { key: string; label: string; detail: string; href: string; button: string; projectId: string };
+
+export type OwnerJob = {
+  id: string;
+  name: string;
+  address: string | null;
+  status: string;
+  contract_price: number | null;
+  target_date: string | null;
+  contract: OwnerContract | null;
+  estimates: { id: string; title: string; version: number; status: string; sent_at: string | null }[];
+  cos: PortalCO[];
+  invoices: { id: string; number: number; invoice_date: string; due_date: string | null; status: string; total: number; paid: number; balance: number }[];
+  requests: OwnerRequest[];
+  tasks: { id: string; name: string; start_date: string | null; end_date: string | null; status: string; percent_complete: number | null }[];
+  openSelections: number;
+  selections: number;
+  money: MoneyBox;
+  progress: number | null;
+  finish: string | null;
+  needs: NeedsYou[];
+};
+
+/** Everything the signed-in owner sees, one entry per job. Row-level security keeps it to their own jobs. */
+export async function loadOwnerJobs(supabase: DB): Promise<OwnerJob[]> {
+  const [{ data: projData }, { data: coData }, { data: invData }, { data: selData }, { data: taskData }, { data: conData }, { data: reqData }] =
+    await Promise.all([
+      supabase
+        .from("projects")
+        .select("id, name, address, status, contract_price, target_date, estimates(id, title, version, status, sent_at)")
+        .order("created_at", { ascending: false }),
+      supabase.rpc("client_change_orders"),
+      supabase.from("client_invoices").select("id, project_id, number, invoice_date, due_date, status").order("number"),
+      supabase.from("selections").select("project_id, status"),
+      supabase.from("schedule_tasks").select("id, project_id, name, start_date, end_date, status, percent_complete, planned_days").order("start_date"),
+      supabase.from("owner_contracts").select("*"),
+      supabase.from("owner_requests").select("*").order("created_at", { ascending: false }),
+    ]);
+  const invs = (invData ?? []) as { id: string; project_id: string; number: number; invoice_date: string; due_date: string | null; status: string }[];
+  const invIds = invs.map((i) => i.id);
+  const [{ data: lines }, { data: pays }] = invIds.length
+    ? await Promise.all([
+        supabase.from("client_invoice_lines").select("invoice_id, amount").in("invoice_id", invIds),
+        supabase.from("client_payments").select("invoice_id, amount").in("invoice_id", invIds),
+      ])
+    : [{ data: [] }, { data: [] }];
+  const sum = (rows: { invoice_id: string; amount: number }[] | null, id: string) =>
+    round2((rows ?? []).filter((r) => r.invoice_id === id).reduce((s, r) => s + Number(r.amount), 0));
+  const cos = ((coData as PortalCO[] | null) ?? []).filter((c) => (c.status as string) !== "draft");
+  const sels = (selData ?? []) as { project_id: string; status: string }[];
+  const tasks = (taskData ?? []) as (OwnerJob["tasks"][number] & { project_id: string; planned_days: number | null })[];
+  const contracts = (conData ?? []) as OwnerContract[];
+  const reqs = (reqData ?? []) as OwnerRequest[];
+
+  return ((projData ?? []) as Omit<OwnerJob, "contract" | "cos" | "invoices" | "requests" | "tasks" | "openSelections" | "selections" | "money" | "progress" | "finish" | "needs">[]).map((p) => {
+    const myCos = cos.filter((c) => c.project_id === p.id);
+    const myInvs = invs
+      .filter((i) => i.project_id === p.id && i.status !== "draft")
+      .map((i) => {
+        const total = sum(lines as never, i.id);
+        const paid = sum(pays as never, i.id);
+        return { ...i, total, paid, balance: round2(total - paid) };
+      });
+    const myTasks = tasks.filter((t) => t.project_id === p.id);
+    const contract = contracts.find((c) => c.project_id === p.id) ?? null;
+    const mySels = sels.filter((s) => s.project_id === p.id);
+    const openSelections = mySels.filter((s) => s.status === "open").length;
+    const est = estCompletion(myTasks, p.target_date);
+
+    const needs: NeedsYou[] = [];
+    if (contract && contract.sent_at && !contract.signed_at) {
+      needs.push({ key: `c-${contract.id}`, projectId: p.id, label: "Your contract is ready to sign", detail: `${KIND_LABEL[contract.kind]}${contract.amount > 0 ? `, ${fmt(contract.amount)}` : ""}`, href: `/portal/contract/${contract.id}`, button: "Read and sign" });
+    }
+    for (const e of p.estimates ?? []) {
+      if (e.status === "sent" || e.status === "viewed") {
+        needs.push({ key: `e-${e.id}`, projectId: p.id, label: `Proposal: ${e.title}`, detail: "Ready for your signature", href: `/portal/estimates/${e.id}`, button: "Review and sign" });
+      }
+    }
+    for (const c of myCos.filter((c) => c.status === "sent")) {
+      const days = c.days_change ? `, ${c.days_change > 0 ? "+" : ""}${c.days_change} days` : "";
+      needs.push({ key: `co-${c.id}`, projectId: p.id, label: `Change order #${c.number}: ${c.title}`, detail: `${c.price_change >= 0 ? "+" : ""}${fmt(c.price_change)}${days}`, href: `/portal/change-orders/${c.id}`, button: "Review and sign" });
+    }
+    for (const i of myInvs.filter((i) => i.status === "sent" && i.balance > 0)) {
+      needs.push({ key: `i-${i.id}`, projectId: p.id, label: `Invoice #${i.number}`, detail: `${fmt(i.balance)} due${i.due_date ? ` ${shortDate(i.due_date)}` : ""}`, href: `/portal/invoices/${i.id}`, button: "View invoice" });
+    }
+    if (openSelections) {
+      needs.push({ key: `s-${p.id}`, projectId: p.id, label: `${openSelections} selection${openSelections === 1 ? "" : "s"} to pick`, detail: "Finishes and fixtures", href: `/portal/selections/${p.id}`, button: "Pick" });
+    }
+
+    return {
+      ...p,
+      contract,
+      cos: myCos,
+      invoices: myInvs,
+      requests: reqs.filter((r) => r.project_id === p.id),
+      tasks: myTasks,
+      openSelections,
+      selections: mySels.length,
+      money: moneyBox(p.contract_price, myCos, myInvs),
+      progress: jobProgress(myTasks),
+      finish: est?.date ?? null,
+      needs,
+    };
+  });
+}
+
+const fmt = (n: number) => money(n);
+const shortDate = (d: string) => fmtDate(d);

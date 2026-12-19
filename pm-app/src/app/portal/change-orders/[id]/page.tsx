@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { PrintButton } from "@/components/PrintButton";
 import { createClient } from "@/lib/supabase/server";
 import { date, money } from "@/lib/format";
+import { moneyBox, runningTotals, type PortalCO } from "@/lib/owner-portal";
 import { clientApproveChangeOrder, clientDeclineChangeOrder } from "../../actions";
 
 export const metadata = { title: "Change order" };
@@ -23,11 +24,14 @@ export default async function PortalChangeOrder({ params, searchParams }: { para
   const co = ((list as CO[] | null) ?? []).find((c) => c.id === id);
   if (!co) notFound();
   const { data: project } = await supabase.from("projects").select("name, address, contract_price").eq("id", co.project_id).maybeSingle();
+  const jobCos = ((list as PortalCO[] | null) ?? []).filter((c) => c.project_id === co.project_id);
+  const m = moneyBox((project?.contract_price as number | null) ?? null, jobCos, []);
+  const run = runningTotals(m.original, jobCos).get(co.id);
 
   return (
     <>
       <div className="row no-print" style={{ marginBottom: "0.75rem" }}>
-        <Link href="/portal">← My projects</Link>
+        <Link href="/portal/change-orders">← Change orders</Link>
         <span className="spacer" />
         <PrintButton />
       </div>
@@ -40,11 +44,14 @@ export default async function PortalChangeOrder({ params, searchParams }: { para
         {co.description && <p style={{ whiteSpace: "pre-wrap" }}>{co.description}</p>}
         <table>
           <tbody>
-            <tr><td>Change to your contract price</td><td className="right"><strong>{money(co.price_change)}</strong></td></tr>
-            {co.days_change ? <tr><td>Change to the schedule</td><td className="right">{co.days_change} days</td></tr> : null}
-            {project?.contract_price != null && co.status === "approved" && (
-              <tr><td>Contract price now</td><td className="right">{money(project.contract_price as number)}</td></tr>
-            )}
+            {run?.before != null && (co.status === "sent" || co.status === "approved") ? (
+              <tr><td>Contract before this change</td><td className="right">{money(run.before)}</td></tr>
+            ) : null}
+            <tr><td>This change</td><td className="right"><strong>{co.price_change >= 0 ? "+ " : "- "}{money(Math.abs(co.price_change))}</strong></td></tr>
+            {run?.after != null && (co.status === "sent" || co.status === "approved") ? (
+              <tr><td><strong>Contract {co.status === "approved" ? "after" : "if you approve"}</strong></td><td className="right"><strong>{money(run.after)}</strong></td></tr>
+            ) : null}
+            {co.days_change ? <tr><td>Change to the schedule</td><td className="right">{co.days_change > 0 ? "+" : ""}{co.days_change} days</td></tr> : null}
           </tbody>
         </table>
         {co.status === "approved" && <p className="success" style={{ margin: 0 }}>Approved by {co.approved_by_name} on {date(co.approved_at)}.</p>}
@@ -58,8 +65,8 @@ export default async function PortalChangeOrder({ params, searchParams }: { para
             <h2 style={{ margin: 0 }}>Approve</h2>
             <input type="hidden" name="id" value={co.id} />
             <label>Your full name<input name="signer_name" required autoComplete="name" /></label>
-            <label className="row small" style={{ flexDirection: "row", fontWeight: 400 }}>
-              <input type="checkbox" name="agree" required /> I approve this change and the new contract price.
+            <label className="check small">
+              <input type="checkbox" name="agree" required /> I approve this change and the new contract price. Typing my name is my signature.
             </label>
             <div><button className="btn primary">Approve change order</button></div>
           </form>

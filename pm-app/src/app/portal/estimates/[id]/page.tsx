@@ -27,7 +27,7 @@ export default async function PortalEstimate({
   return (
     <>
       <div className="row no-print" style={{ marginBottom: "0.75rem" }}>
-        <Link href="/portal">← My projects</Link>
+        <Link href="/portal/contract">← Contract</Link>
         <span className="spacer" />
         <PrintButton />
       </div>

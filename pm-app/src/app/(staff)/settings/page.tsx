@@ -172,9 +172,15 @@ export default async function SettingsPage({
             </label>
             <label className="wide row" style={{ flexDirection: "row", fontWeight: 400 }}>
               <input type="checkbox" name="client_features" defaultChecked={!!c.client_features} />
-              Show client features: clients, client estimates and price list, client invoices, change orders and selections. Off keeps
-              the app to your own jobs. Nothing is deleted when it&apos;s off.
+              Show client features and the owner portal: clients (building owners), owner contracts, change orders, client invoices,
+              estimates, price list and selections. Off keeps the app to your own jobs. Nothing is deleted when it&apos;s off.
             </label>
+            {c.client_features ? (
+              <label className="wide" id="owner-contract">
+                Owner contract: standard terms and conditions (each new owner contract starts with these; plain draft, have your attorney review)
+                <textarea name="owner_contract_terms" rows={8} defaultValue={c.owner_contract_terms ?? ""} />
+              </label>
+            ) : null}
           </div>
           {!ro ? (
             <div style={{ marginTop: "0.75rem" }}>

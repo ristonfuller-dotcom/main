@@ -22,7 +22,7 @@ export default async function PortalInvoice({ params }: { params: Promise<{ id: 
   return (
     <>
       <div className="row no-print" style={{ marginBottom: "0.75rem" }}>
-        <Link href="/portal">← My projects</Link>
+        <Link href="/portal/invoices">← Invoices</Link>
         <span className="spacer" />
         <PrintButton />
       </div>

@@ -1,26 +1,30 @@
-import Link from "next/link";
 import { requireClient } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
+import { PortalNav } from "@/components/PortalNav";
+import { loadOwnerJobs } from "@/lib/owner-portal";
 
 export default async function PortalLayout({ children }: { children: React.ReactNode }) {
   const profile = await requireClient();
   const supabase = await createClient();
-  const { data: company } = await supabase.from("company_settings").select("name").single();
+  const [{ data: company }, jobs] = await Promise.all([supabase.from("company_settings").select("name").single(), loadOwnerJobs(supabase)]);
+  const cname = (company?.name as string | undefined)?.trim();
+  const brand = cname && cname !== "Your Company" ? cname : "Your projects";
+  const needs = jobs.reduce((s, j) => s + j.needs.length, 0);
+  const cosWaiting = jobs.reduce((s, j) => s + j.cos.filter((c) => c.status === "sent").length, 0);
+  const contractWaiting = jobs.filter((j) => j.contract?.sent_at && !j.contract.signed_at).length;
+  const items = [
+    { href: "/portal", label: "Home", count: needs },
+    { href: "/portal/contract", label: "Contract", count: contractWaiting },
+    { href: "/portal/change-orders", label: "Change orders", short: "Changes", count: cosWaiting },
+    { href: "/portal/invoices", label: "Invoices" },
+    { href: "/portal/schedule", label: "Schedule" },
+    ...(jobs.some((j) => j.selections > 0) ? [{ href: "/portal/selections", label: "Selections" }] : []),
+    { href: "/portal/files", label: "Photos and files" },
+  ];
   return (
-    <>
-      <header className="topbar no-print">
-        <Link href="/portal" className="brand">
-          {company?.name ?? "Your projects"}
-        </Link>
-        <nav>
-          <Link href="/portal">My projects</Link>
-        </nav>
-        <form action="/auth/signout" method="post" className="who">
-          <span className="hide-sm">{profile.email}</span>
-          <button type="submit">Sign out</button>
-        </form>
-      </header>
+    <div className="shell portal-shell">
+      <PortalNav brand={brand} items={items} who={profile.full_name || profile.email} />
       <main className="page">{children}</main>
-    </>
+    </div>
   );
 }

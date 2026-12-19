@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { PROJECT_STATUS_LABEL, money, type ProjectStatus } from "@/lib/format";
 import type { Client, Contact } from "@/lib/types";
 import { addContact, deleteContact, updateClientRecord } from "../actions";
+import { InviteOwner } from "./InviteOwner";
 
 export default async function ClientPage({
   params,
@@ -51,6 +52,15 @@ export default async function ClientPage({
       </div>
       {saved ? <p className="success">Saved.</p> : null}
       {error ? <p className="error">{error}</p> : null}
+
+      <section className="card stack">
+        <h2 style={{ margin: 0 }}>Owner portal</h2>
+        <p className="small muted" style={{ margin: 0 }}>
+          Where {c.name} signs their contract and change orders, and sees invoices, the schedule, selections and the files you share.
+          Never your costs, subs or sub prices.
+        </p>
+        <InviteOwner clientId={c.id} again={hasLogin} />
+      </section>
 
       <section className="card">
         <h2>Projects</h2>
