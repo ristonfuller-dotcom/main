@@ -135,6 +135,8 @@ input:focus, select:focus, textarea:focus { outline: 3px solid var(--gold); outl
 .btn.danger { color: var(--bad); }
 .btn.small { padding: 0.2rem 0.5rem; font-size: 0.85rem; }
 .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+/* Phones: a long button label wraps instead of pushing the page sideways. */
+@media (max-width: 600px) { .btn { white-space: normal; max-width: 100%; } }
 .linkish { background: none; border: none; color: var(--link); cursor: pointer; padding: 0; font: inherit; }
 
 .notice { background: #eef4ff; border: 1px solid #c9dafc; padding: 0.6rem 0.8rem; border-radius: 6px; }
@@ -278,7 +280,7 @@ details summary { cursor: pointer; font-weight: 600; }
 .sched-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 1rem; align-items: start; }
 .sched-wrap > .card { margin-top: 0; margin-bottom: 0; }
 .sched-wrap { margin-bottom: 1rem; }
-@media (max-width: 1000px) { .sched-wrap { grid-template-columns: 1fr; } .sched-cal { max-width: 320px; } }
+@media (max-width: 1000px) { .sched-wrap { grid-template-columns: minmax(0, 1fr); } .sched-cal { max-width: 320px; } }
 .print-title { margin-bottom: 0.75rem; padding-bottom: 0.5rem; border-bottom: 3px solid var(--gold); }
 .print-table { width: 100%; margin-top: 0.5rem; }
 .print-sheet { background: #fff; padding: 1rem; border: 2px solid #111; }
@@ -476,3 +478,5 @@ input, select, textarea { border: 1.5px solid #9a9993; border-radius: 3px; }
 .look-sw-d { background: #0d3b66 repeating-linear-gradient(90deg, rgba(255,255,255,.35) 0 1px, transparent 1px 12px); }
 .look-sw-e { background: repeating-linear-gradient(-45deg, #ff5a1f 0 10px, #111 10px 20px); }
 .look-sw-f { background: linear-gradient(90deg, #070b1a, #7a5cff, #47c8ff, #5cf2b0); }
+/* A form whose save is running (SubmitGuard): its buttons wait. */
+form[aria-busy="true"] button, form[aria-busy="true"] .btn { opacity: 0.6; cursor: progress; }

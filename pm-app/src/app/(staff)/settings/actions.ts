@@ -46,6 +46,11 @@ export async function setRole(fd: FormData) {
   const role = text(fd, "role");
   if (!id || !role || !["owner", "crew", "pending", "sub"].includes(role)) return;
   const supabase = await createClient();
+  // A sub or client login can't be turned into staff from the Team list by mistake.
+  const { data: current } = await supabase.from("profiles").select("role").eq("id", id).maybeSingle();
+  if (current && (current.role === "sub" || current.role === "client") && role !== current.role) {
+    redirect(`/settings?error=${encodeURIComponent("That's a sub or client login. Change it on the Subs page instead.")}#team`);
+  }
   const { error } = await supabase.from("profiles").update({ role, client_id: null }).eq("id", id);
   revalidatePath("/settings");
   redirect(error ? `/settings?error=${encodeURIComponent(error.message)}` : "/settings?saved=1");
@@ -111,10 +116,11 @@ export async function inviteUser(_prev: InviteState, fd: FormData): Promise<Invi
   const base = publicUrl(await requestOrigin());
   const link = await makeLoginLink(email, "/", base, 24 * 7);
   const { data: company } = await supabase.from("company_settings").select("name").single();
-  const from = (company?.name as string | undefined) || "Job Manager";
-  const subject = `You're invited to ${from}'s Job Manager`;
+  const named = (company?.name as string | undefined)?.trim();
+  const from = named && named !== "Your Company" ? `${named}'s Job Manager` : "Job Manager";
+  const subject = `You're invited to ${from}`;
   const body =
-    `${me.full_name ?? me.email} added you to ${from}'s Job Manager as ${roleName}.\n\n` +
+    `${me.full_name ?? me.email} added you to ${from} as ${roleName}.\n\n` +
     `Open this link to pick your password and sign in (good for 7 days, works once):\n${link}\n\n` +
     `After that, sign in any time at ${base}/login with this email and your password.\n`;
   let status: "sent" | "failed" = "sent";

@@ -8,6 +8,7 @@ import { JobPicker } from "@/components/JobPicker";
 import { WaitingCard } from "@/components/WaitingCard";
 import { guessJob } from "@/lib/guess-job";
 import { dueBy, myList, needsAttention } from "@/lib/today";
+import { payBlockers } from "@/lib/pay-check";
 import { carryAll, deleteItem, moveItem, quickAdd, setDone, setJob } from "./actions";
 
 export const metadata = { title: "Today" };
@@ -61,8 +62,14 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   const starting = allTasks.filter((t) => t.start_date > today && t.start_date <= in3);
   const late = allTasks.filter((t) => t.end_date < today);
 
+  // Approved bills the pay checklist still holds back (waiver, paperwork, contract).
+  const approvedIds = ((subInv.data ?? []) as R[]).filter((v) => v.status === "approved").map((v) => v.id as string);
+  const blockers = approvedIds.length ? await payBlockers(supabase, approvedIds) : new Map<string, string[]>();
+  const notReadyToPay = new Set([...blockers].filter(([, b]) => b.length > 0).map(([id]) => id));
+
   // Things waiting on you, built from the jobs themselves (src/lib/today.ts).
   const needs = needsAttention({
+    notReadyToPay,
     today, in3, in30, jobName, subName, subsLate,
     clientsOn: await clientFeaturesOn(),
     subInvoices: subInv.data as R[] | null, selections: sels.data as R[] | null, scopes: scopes.data as R[] | null,
@@ -102,6 +109,10 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   };
   const all = activeJobs.reduce((a, j) => { const m = moneyOf(j.id); return { total: a.total + m.total, billed: a.billed + m.billed }; }, { total: 0, billed: 0 });
   const allPct = all.total ? Math.round((all.billed / all.total) * 100) : null;
+
+  // Owner only: the company name goes on contracts, lien waivers, invites and sub emails.
+  const { data: company } = me.role === "owner" ? await supabase.from("company_settings").select("name").maybeSingle() : { data: null };
+  const noCompanyName = me.role === "owner" && (!company?.name?.trim() || company.name.trim() === "Your Company");
 
   // Jobs you can put an item on (plus whatever job an item is already on).
   const pickJobs = jobs.filter((j) => j.status !== "done" && j.status !== "lost");
@@ -149,6 +160,12 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
           <p className="muted small" style={{ margin: "0.25rem 0 0" }}>{new Date(`${today}T12:00:00`).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })} · {me.full_name || me.email}</p>
         </div>
       </div>
+      {noCompanyName && (
+        <p className="notice small">
+          Add your company name in <Link href="/settings">Settings</Link>. Until then contracts say &ldquo;The Contractor&rdquo;,
+          lien waivers can say &ldquo;Owner&rdquo;, and invites and sub emails leave the name out.
+        </p>
+      )}
       {error && <p className="error">{error}</p>}
 
       {activeJobs.length > 0 && (
@@ -275,7 +292,16 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
 
       <h2>Every job</h2>
       <section className="card table-wrap">
-        {activeJobs.length === 0 ? <p className="muted">No active jobs yet. Start one on <Link href="/projects/new">Jobs → New job</Link>.</p> : (
+        {activeJobs.length === 0 ? (
+          jobs.length === 0 ? (
+            <p className="muted">No jobs yet. Start one on <Link href="/projects/new">Jobs → New job</Link>.</p>
+          ) : (
+            <p className="muted">
+              No job is set to Ready to build, Building or Punch list yet. Open a job on <Link href="/projects">Jobs</Link>{" "}
+              and change its status to show it here.
+            </p>
+          )
+        ) : (
           <table>
             <thead>
               <tr><th>Job</th><th>Status</th><th>Schedule</th><th className="right">Open items</th><th>Last daily log</th></tr>

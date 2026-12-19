@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireStaff } from "@/lib/auth";
 import { num, text } from "@/lib/form";
+import { todayLocal } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
 
 function back(projectId: string, error?: string | null, ok?: string): never {
@@ -60,7 +61,8 @@ export async function addCost(fd: FormData) {
     project_id: projectId,
     budget_line_id: lineId,
     category,
-    entry_date: text(fd, "entry_date"),
+    // Undated costs drop out of date-based reviews: default to today (Alaska).
+    entry_date: text(fd, "entry_date") ?? todayLocal(),
     vendor: text(fd, "vendor"),
     invoice_no: text(fd, "invoice_no"),
     description: text(fd, "description"),
