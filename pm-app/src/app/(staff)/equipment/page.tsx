@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { date, todayLocal } from "@/lib/format";
-import { EQUIPMENT_CATEGORIES, EQUIPMENT_COLUMNS, EQUIPMENT_STATUS_LABEL, daysSince, type Equipment } from "@/lib/equipment";
+import { EQUIPMENT_CATEGORIES, EQUIPMENT_COLUMNS, EQUIPMENT_STATUS_LABEL, daysSince, daysText, type Equipment } from "@/lib/equipment";
 import { addEquipment, moveEquipment } from "./actions";
 
 export const metadata = { title: "Equipment" };
@@ -142,7 +142,7 @@ export default async function EquipmentPage({
                           <td className="right">{e.quantity}</td>
                           <td className="nowrap small">
                             {date(e.since)}
-                            {e.project_id ? <span className="muted"> · {daysSince(e.since, today)} days</span> : null}
+                            {e.project_id ? <span className="muted"> · {daysText(daysSince(e.since, today))}</span> : null}
                           </td>
                           <td>
                             <span className={e.status === "repair" ? "late" : e.status === "retired" ? "muted" : ""}>{EQUIPMENT_STATUS_LABEL[e.status]}</span>

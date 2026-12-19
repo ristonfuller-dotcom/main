@@ -38,3 +38,6 @@ export const EQUIPMENT_CATEGORIES = [
 export function daysSince(since: string, today: string): number {
   return Math.max(0, Math.round((Date.parse(today) - Date.parse(since)) / 86400000));
 }
+
+/** "1 day", "5 days". */
+export const daysText = (n: number) => `${n} day${n === 1 ? "" : "s"}`;

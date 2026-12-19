@@ -87,7 +87,7 @@ export default async function SelectionsPage({ params, searchParams }: { params:
               <form action={addOption} className="row">
                 {hid({ selection_id: s.id })}
                 <input name="name" required placeholder="Option, e.g. Quartz, white" aria-label="Option" />
-                <input name="price" type="number" step="0.01" required placeholder="Price" style={{ width: 110 }} aria-label="Price" />
+                <input name="price" inputMode="decimal" required placeholder="Price" style={{ width: 110 }} aria-label="Price" />
                 <input name="notes" placeholder="Notes" aria-label="Notes" />
                 <input name="link" type="url" placeholder="https://… (optional)" aria-label="Link" />
                 <button className="btn small">Add option</button>
@@ -132,7 +132,7 @@ export default async function SelectionsPage({ params, searchParams }: { params:
         <div className="row">
           <label>Category<input name="category" required placeholder="Countertops" /></label>
           <label>Item<input name="item" required placeholder="Kitchen counters" /></label>
-          <label>Allowance<input name="allowance" type="number" step="0.01" placeholder="0" style={{ width: 120 }} /></label>
+          <label>Allowance<input name="allowance" inputMode="decimal" placeholder="0" style={{ width: 120 }} /></label>
           <label>Pick by<input name="due_date" type="date" /></label>
         </div>
         <div><button className="btn primary">Add selection</button></div>

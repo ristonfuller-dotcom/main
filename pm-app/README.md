@@ -117,3 +117,8 @@ callback, list it in `MCP_EXTRA_REDIRECT_URIS` (comma-separated).
 - `npm run test:db` starts a throwaway local Postgres, applies the migration and seed, and checks logins, roles,
   row-level security, signing, the budget and the lock (needs Postgres server binaries installed).
 - `npm run typecheck`, `npm run lint`, `npm run build`.
+- `npm run test:smoke` (after `npm run build`) starts the app on an empty throwaway database and uses a real
+  browser to walk the whole sub flow: bid package, two bids, award, contract, sign, two invoices, waivers, approve,
+  pay both with one check, unconditional waivers, a change order, crew access. Then it opens every page it can reach
+  as owner, crew and sub, on a computer screen and a phone screen, and fails on any crash, server error or page that
+  scrolls sideways on a phone. Needs Playwright with Chromium installed (it isn't an app dependency). About 2 minutes.

@@ -38,6 +38,7 @@ export function SubInvoiceTable({
   const toApprove = invoices.filter((i) => i.status === "submitted");
   const toPay = invoices.filter((i) => i.status === "approved");
   const blocked = (i: SubInvoice) => i.status === "approved" && (blockers?.get(i.id)?.length ?? 0) > 0;
+  const payable = toPay.filter((i) => !blocked(i));
   const hidden = (id: string) => (
     <>
       <input type="hidden" name="invoice_id" value={id} />
@@ -199,7 +200,7 @@ export function SubInvoiceTable({
           </tbody>
         </table>
       </div>
-      {bulk && (toApprove.length > 0 || toPay.length > 0) && (
+      {bulk && (toApprove.length > 0 || payable.length > 0) && (
         <form id={formId} className="row no-print" style={{ marginTop: "0.75rem" }}>
           <input type="hidden" name="back" value={back} />
           {toApprove.length > 0 && (
@@ -207,7 +208,7 @@ export function SubInvoiceTable({
               Approve ticked invoices
             </button>
           )}
-          {toPay.length > 0 && (
+          {payable.length > 0 && (
             <>
               <button className={`btn${toApprove.length ? "" : " primary"}`} formAction={payInvoices}>
                 Mark ticked invoices paid
