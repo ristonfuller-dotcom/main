@@ -210,6 +210,18 @@ try {
   check(/Contract now\s*\$40,750\.00/.test(await o.page.innerText("main")), "change order should raise the contract to $40,750");
   step("unconditional waivers signed, change order added");
 
+  // A double click saves once.
+  await o.go(`/projects/${job}/budget`);
+  const cost = o.page.locator('form:has(button:has-text("Add cost"))');
+  await cost.locator("input[name=vendor]").fill("Double Click Lumber");
+  await cost.locator("input[name=amount]").fill("$1,234.56");
+  await cost.locator('button:has-text("Add cost")').dblclick();
+  await o.page.waitForTimeout(2500);
+  await o.go(`/projects/${job}/budget`);
+  const copies = ((await o.page.innerText("main")).match(/Double Click Lumber/g) ?? []).length;
+  check(copies === 1, `double-clicking Add cost saved it ${copies} times`);
+  step("double click on Add cost saved once");
+
   // 7. Crew login.
   const c = await as("crew@smoke.test");
   check(c.page.url().endsWith("/pending"), "a stranger should wait for access");
