@@ -206,7 +206,7 @@ function wind(ctx: Ctx, out: AudioNode, t: number, dur: number, amp: number) {
   n.stop(t + dur);
 }
 
-/** Plays "Awakening". Returns seconds until the voice should start (as the big chord lands). */
+/** Plays "Awakening". Returns seconds until the voice should start (after the big chord has rung out). */
 export function playAwakening(ctx: Ctx): number {
   const t = ctx.currentTime + 0.05;
   const out = bus(ctx, 1.3);
@@ -225,5 +225,5 @@ export function playAwakening(ctx: Ctx): number {
   choir(ctx, out, [50, 57, 62, 65, 69], h, 0.5, 0.9, 1.4, 3.2, "ah");
   strings(ctx, out, [38, 50, 57, 62, 65, 69], h, 0.4, 0.8, 1.4, 3.2, 2600);
   brass(ctx, out, [26, 38, 45], h, 0.3, 0.8, 1.2, 3.0);
-  return 3.1;
+  return 7.0;
 }
