@@ -178,6 +178,77 @@ describe("the MCP server", () => {
     expect(one.structuredContent.subs[0].sub).toBe("Drip Co");
   });
 
+  it("answers money, bid, sub and bill questions, read-only", async () => {
+    const out = async (name: string, args: Record<string, unknown> = {}) => {
+      const r = (await call("tools/call", { name, arguments: args }))!.result as { isError: boolean; structuredContent: Record<string, unknown>; content: { text: string }[] };
+      if (r.isError) throw new Error(`${name}: ${r.content[0].text}`);
+      return r.structuredContent;
+    };
+    const ids = await asAdmin(async (db) => {
+      const one = async (sql: string, p: unknown[] = []) => (await db.query<{ id: string }>(sql, p)).rows[0].id;
+      const hv = await one("insert into public.projects (name, status, square_feet, use_for_pricing) values ('Harbor Money', 'done', 16000, true) returning id");
+      const small = await one("insert into public.projects (name, status, square_feet, use_for_pricing) values ('Small Money', 'done', 4000, true) returning id");
+      await one("insert into public.projects (name, status, use_for_pricing) values ('No Sf Money', 'done', true) returning id");
+      await db.query("insert into public.budget_lines (project_id, name, category, budgeted_cost, price, source) values ($1, 'Drywall', 'Drywall', 200000, 200000, 'manual')", [hv]);
+      await db.query(
+        `insert into public.cost_entries (project_id, category, amount, vendor) values
+           ($1, 'Drywall', 160000, 'Glacier Drywall'), ($1, 'Drywall', 40000, 'Glacier Drywall'), ($1, 'Land & Closing', 400000, 'Title Co'),
+           ($1, 'Loan Interest', 80000, 'Northrim'), ($2, 'Drywall', 60000, 'Glacier Drywall')`,
+        [hv, small],
+      );
+      const good = await one("insert into public.subs (name, trade, w9_received, insurance_expires, workers_comp_exempt) values ('Glacier Drywall', 'Drywall', true, current_date + 400, true) returning id");
+      const bad = await one("insert into public.subs (name, trade, w9_received, insurance_expires, workers_comp_exempt) values ('Late Paper Drywall', 'Drywall', false, current_date - 3, true) returning id");
+      const sc = await one("insert into public.scopes (project_id, title, trade, status) values ($1, 'Drywall hang and finish', 'Drywall', 'awarded') returning id", [hv]);
+      const item = await one("insert into public.scope_items (scope_id, label) values ($1, 'Texture') returning id", [sc]);
+      await db.query("insert into public.scope_invites (scope_id, sub_id, response) values ($1, $2, 'will_bid'), ($1, $3, null)", [sc, good, bad]);
+      const b1 = await one("insert into public.sub_bids (scope_id, sub_id, amount, status) values ($1, $2, 190000, 'awarded') returning id", [sc, good]);
+      await one("insert into public.sub_bids (scope_id, sub_id, amount, status) values ($1, $2, 175000, 'not_selected') returning id", [sc, bad]);
+      await db.query("insert into public.bid_item_answers (bid_id, item_id, answer) values ($1, $2, 'out')", [b1, item]);
+      const c = await one("insert into public.subcontracts (project_id, scope_id, sub_id, title, amount, sign_required) values ($1, $2, $3, 'Drywall', 190000, false) returning id", [hv, sc, good]);
+      await db.query("insert into public.sub_invoices (subcontract_id, sub_id, project_id, invoice_no, amount, status) values ($1, $2, $3, 'G-1', 50000, 'submitted')", [c, good, hv]);
+      return { hv };
+    });
+
+    const costs = await out("get_job_costs", { job: "Harbor Money" });
+    expect(costs.totals).toMatchObject({ budget: 200000, spent: 680000, spent_per_sf: 42.5 });
+    const types = costs.by_cost_type as { cost_type: string; spent: number }[];
+    expect(types.find((t) => t.cost_type === "Construction")!.spent).toBe(200000);
+    expect(types.find((t) => t.cost_type === "Land")!.spent).toBe(400000);
+    expect(types.find((t) => t.cost_type === "Loan and financing")!.spent).toBe(80000);
+    expect((costs.categories as { category: string; spent_per_sf: number }[]).find((c) => c.category === "Drywall")!.spent_per_sf).toBe(12.5);
+    expect((costs.top_vendors as { vendor: string; total: number; bills: number }[])[0]).toEqual({ vendor: "Title Co", total: 400000, bills: 1 });
+
+    const cmp = await out("compare_costs", { category: "dry" });
+    const rows = cmp.jobs as { job: string; category_per_sf: number }[];
+    expect(rows.find((r) => r.job.endsWith("Harbor Money"))!.category_per_sf).toBe(12.5);
+    expect(rows.find((r) => r.job.endsWith("Small Money"))!.category_per_sf).toBe(15);
+    expect(cmp.average_category_per_sf).toBe(13.75);
+    expect((cmp.jobs_missing_square_feet as string[]).some((j) => j.endsWith("No Sf Money"))).toBe(true);
+    const construction = await out("compare_costs", { cost_type: "Construction" });
+    expect((construction.jobs as { job: string; total: number }[]).find((r) => r.job.endsWith("Harbor Money"))!.total).toBe(200000);
+
+    const bids = await out("get_bids", { job: "Harbor Money", trade: "dry" });
+    const pkg = (bids.packages as Record<string, unknown>[])[0];
+    expect(pkg.spread).toEqual({ low: 175000, high: 190000 });
+    expect((pkg.bids as { sub: string; left_out: string[]; per_sf: number }[]).find((b) => b.sub === "Glacier Drywall")).toMatchObject({ left_out: ["Texture"], per_sf: 11.88 });
+    expect(pkg.awarded).toEqual([{ sub: "Glacier Drywall", contract: 190000, signed: false }]);
+    expect((pkg.invited as { sub: string; answer: string | null }[]).find((i) => i.sub === "Glacier Drywall")!.answer).toBe("Will bid");
+
+    const subs = await out("get_subs", { trade: "drywall", problems_only: true });
+    expect((subs.subs as { name: string }[]).map((s) => s.name)).toEqual(["Late Paper Drywall"]);
+    expect(((subs.subs as { paperwork_missing: string[] }[])[0].paperwork_missing).join(" ")).toMatch(/expired.*W-9/);
+    const glacier = ((await out("get_subs", { name: "glacier" })).subs as Record<string, unknown>[])[0];
+    expect(glacier).toMatchObject({ contracts: 190000, billed: 50000, paid: 0, waiting_to_be_paid: 50000, jobs: 1 });
+
+    const bills = await out("get_bills", { status: "to_approve", job: "Harbor Money" });
+    expect(bills).toMatchObject({ count: 1, total: 50000 });
+    expect((bills.bills as { status: string; invoice_no: string }[])[0]).toMatchObject({ status: "To approve", invoice_no: "G-1" });
+    expect((await out("get_bills", { status: "paid" })).count).toBe(0);
+    const bad = (await call("tools/call", { name: "get_bills", arguments: { status: "nope" } }))!.result as { isError: boolean };
+    expect(bad.isError).toBe(true);
+    void ids;
+  });
+
   it("explains a bad job name instead of failing", async () => {
     const r = (await call("tools/call", { name: "get_job", arguments: { job: "no such job" } }))!.result as { isError: boolean; content: { text: string }[] };
     expect(r.isError).toBe(true);
