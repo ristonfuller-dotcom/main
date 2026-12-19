@@ -1,4 +1,5 @@
 import type { Client, Project } from "@/lib/types";
+import { BUILDING_TYPES } from "@/lib/cost-history";
 import { CONTRACT_TYPE_LABEL, PROJECT_STATUSES, PROJECT_STATUS_LABEL } from "@/lib/format";
 
 export function ProjectFields({
@@ -116,10 +117,10 @@ export function ProjectFields({
         <input name="units" type="number" step="1" min="0" defaultValue={project?.units ?? ""} />
       </label>
       <label>
-        Type of job
-        <input name="project_type" list="project-types" defaultValue={project?.project_type ?? ""} placeholder="4-plex, single family, shop…" />
+        Building type
+        <input name="project_type" list="project-types" defaultValue={project?.project_type ?? ""} placeholder="Pick or type your own" />
         <datalist id="project-types">
-          {["Single family", "Duplex", "4-plex", "Multifamily", "Industrial building", "Commercial building", "Site work", "Remodel", "Addition", "Garage / shop"].map((t) => (
+          {BUILDING_TYPES.map((t) => (
             <option key={t} value={t} />
           ))}
         </datalist>

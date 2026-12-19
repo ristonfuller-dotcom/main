@@ -1,0 +1,99 @@
+import { describe, expect, it } from "vitest";
+import { rowAmount, summarizeJob, tradeOf, tradeRows, typeAverages, NO_TYPE, type HistoryJob } from "@/lib/cost-history";
+
+const job = (id: string, sf: number | null, type: string | null, rows: Record<string, number>, status = "done"): HistoryJob => ({
+  id,
+  name: id,
+  status,
+  buildingType: type,
+  squareFeet: sf,
+  units: null,
+  rows: Object.entries(rows).map(([label, amount]) => ({ label, amount })),
+});
+
+describe("tradeOf", () => {
+  it("lines up the Yardi and bid package names under one trade", () => {
+    expect(tradeOf("Plumbing & HVAC").trade).toBe("Plumbing and HVAC");
+    expect(tradeOf("Well & Septic")).toEqual({ trade: "Well and septic", section: "Site and land development" });
+    expect(tradeOf("Septic system").trade).toBe("Septic");
+    expect(tradeOf("Water well drilling").trade).toBe("Well");
+    expect(tradeOf("Permits, Engineering & Inspections").section).toBe("Soft costs");
+    expect(tradeOf("Architect fees").trade).toBe("Architecture and design");
+    expect(tradeOf("Excavation & Sitework").trade).toBe("Excavation and site work");
+    expect(tradeOf("Site work").trade).toBe("Excavation and site work");
+    expect(tradeOf("Lumber & Building Materials").trade).toBe("Lumber and materials");
+    expect(tradeOf("Supplies, Tools & Small Materials").trade).toBe("Supplies and small tools");
+    expect(tradeOf("Interior Finishes").trade).toBe("Interior finishes");
+    expect(tradeOf("Fire Safety & Access").trade).toBe("Fire protection");
+    expect(tradeOf("Something new")).toEqual({ trade: "Something new", section: "Building" });
+  });
+
+  it("maps every trade name back to itself and its section", () => {
+    for (const name of ["Well", "Septic", "Engineering", "Survey", "Land development", "Concrete and foundation", "Drywall and paint"]) {
+      expect(tradeOf(name).trade).toBe(name);
+    }
+  });
+});
+
+describe("summarizeJob", () => {
+  it("splits costs into cost types, leaves After move-in out of build cost, and trades only from construction", () => {
+    const s = summarizeJob(
+      job("hv", 16000, "Multifamily", { Framing: 100000, "Plumbing & HVAC": 50000, "Loan Interest": 20000, "Land & Closing": 150000, "After move-in utilities": 5000 }),
+    );
+    expect(s.byGroup.Construction).toBe(150000);
+    expect(s.byGroup["Loan and financing"]).toBe(20000);
+    expect(s.byGroup.Land).toBe(150000);
+    expect(s.byGroup["After move-in"]).toBe(5000);
+    expect(s.buildCost).toBe(320000);
+    expect([...s.byTrade.keys()].sort()).toEqual(["Framing", "Plumbing and HVAC"]);
+  });
+
+  it("treats blank type and zero square feet as missing", () => {
+    const s = summarizeJob(job("x", 0, "  ", { Framing: 1 }));
+    expect(s.buildingType).toBe(NO_TYPE);
+    expect(s.squareFeet).toBeNull();
+  });
+});
+
+describe("averages", () => {
+  const a = summarizeJob(job("a", 1000, "Multifamily", { Framing: 20000, Well: 10000 }));
+  const b = summarizeJob(job("b", 3000, "Multifamily", { Framing: 30000 }));
+  const c = summarizeJob(job("c", null, "Multifamily", { Framing: 99999 }));
+
+  it("weights $/sf by size and leaves jobs without square feet out", () => {
+    const [m] = typeAverages([a, b, c]);
+    expect(m.jobs).toBe(3);
+    expect(m.jobsWithSf).toBe(2);
+    expect(m.squareFeet).toBe(4000);
+    expect(m.perSf.Construction).toBe(15); // (30,000 + 30,000) / 4,000
+    expect(m.buildPerSf).toBe(15);
+    expect(m.buildCost).toBe(159999);
+  });
+
+  it("averages each trade only over the jobs that had it", () => {
+    const rows = tradeRows([a, b, c]);
+    const well = rows.find((r) => r.trade === "Well")!;
+    expect(well.perSf).toBe(10);
+    expect(well.jobsWithIt).toBe(1);
+    const framing = rows.find((r) => r.trade === "Framing")!;
+    expect(framing.perSf).toBe(12.5);
+    expect([framing.low, framing.high]).toEqual([10, 20]);
+    expect(framing.jobsWithIt).toBe(3);
+    expect(rows[0].section).toBe("Site and land development");
+  });
+
+  it("puts jobs without a type last", () => {
+    const n = summarizeJob(job("n", 100, null, { Framing: 1 }));
+    const o = summarizeJob(job("o", 100, "Commercial office", { Framing: 1 }));
+    expect(typeAverages([n, o]).map((t) => t.buildingType)).toEqual(["Commercial office", NO_TYPE]);
+  });
+});
+
+describe("rowAmount", () => {
+  it("uses spent for finished jobs and the higher of budget and spent for jobs still building when asked", () => {
+    expect(rowAmount({ budget: 100, actual: 40 }, true, true)).toBe(40);
+    expect(rowAmount({ budget: 100, actual: 40 }, false, false)).toBe(40);
+    expect(rowAmount({ budget: 100, actual: 40 }, false, true)).toBe(100);
+    expect(rowAmount({ budget: 100, actual: 140 }, false, true)).toBe(140);
+  });
+});
