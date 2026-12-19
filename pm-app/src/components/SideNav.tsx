@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-type Item = { href: string; label: string; count?: number };
+type Item = { href: string; label: string; count?: number; short?: string };
 
 /** Left menu on a PC, bottom tabs on a phone. Same links as before, only placed differently. */
 export function SideNav({ brand, main, more, who, home = "/today", moreLabel = "More" }: { brand: string; main: Item[]; more: Item[]; who: string; home?: string; moreLabel?: string }) {
@@ -15,7 +15,14 @@ export function SideNav({ brand, main, more, who, home = "/today", moreLabel = "
   const on = (href: string) => href === active;
   const link = (m: Item) => (
     <Link key={m.href} href={m.href} className={on(m.href) ? "on" : undefined} aria-current={on(m.href) ? "page" : undefined}>
-      <span>{m.label}</span>
+      {m.short ? (
+        <span>
+          <span className="long-label">{m.label}</span>
+          <span className="short-label">{m.short}</span>
+        </span>
+      ) : (
+        <span>{m.label}</span>
+      )}
       {m.count ? <span className="nav-count">{m.count}</span> : null}
     </Link>
   );

@@ -23,7 +23,7 @@ export default async function StaffLayout({ children }: { children: React.ReactN
   const who = `${profile.full_name || profile.email} · ${ROLE_LABEL[profile.role]}`;
   const main = [
     { href: "/today", label: "Today" },
-    { href: "/waiting", label: "Waiting on", count: lateCount ?? 0 },
+    { href: "/waiting", label: "Waiting on", short: "Waiting", count: lateCount ?? 0 },
     { href: "/projects", label: "Jobs" },
     { href: "/bills", label: "Bills", count: waiting },
     { href: "/schedule", label: "Schedule" },
