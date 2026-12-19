@@ -55,7 +55,7 @@ function ItemForm({
         </label>
         <label>
           Your cost per unit ($)
-          <input name="unit_cost" type="number" step="0.01" min="0" defaultValue={item?.unit_cost ?? 0} />
+          <input name="unit_cost" inputMode="decimal" defaultValue={item?.unit_cost ?? 0} />
         </label>
         <label>
           Markup %

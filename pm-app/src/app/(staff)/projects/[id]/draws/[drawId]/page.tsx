@@ -178,7 +178,7 @@ export default async function DrawPage({
             <form action={setDrawStatus} className="row">
               {hidden}
               <input type="hidden" name="to" value="funded" />
-              <input name="funded_amount" type="number" step="0.01" defaultValue={round2(t("current") - retainage)} aria-label="Amount funded" style={{ width: 140 }} />
+              <input name="funded_amount" inputMode="decimal" defaultValue={round2(t("current") - retainage)} aria-label="Amount funded" style={{ width: 140 }} />
               <input name="funded_date" type="date" aria-label="Date funded" />
               <button className="btn primary">Mark funded</button>
             </form>
