@@ -9,6 +9,7 @@ import { asUser } from "@/lib/local/db";
 import { todayLocal, PROJECT_STATUS_LABEL, type ProjectStatus } from "@/lib/format";
 import { jobProgress, type ProgressTask } from "@/lib/schedule";
 import { myList, needsAttention } from "@/lib/today";
+import { buildBudget } from "@/lib/budget";
 
 export const MAX_ROWS = 200;
 
@@ -234,7 +235,7 @@ const getJob: Tool = {
   name: "get_job",
   title: "Job details",
   description:
-    "One job in detail: its facts and money totals, schedule tasks that are late, happening now or starting soon, open to-dos and punch items, and the last few daily logs.",
+    "One job in detail: its facts and money totals (with projected final cost: spent + left on sub contracts + budget for trades not awarded yet), schedule tasks that are late, happening now or starting soon, open to-dos and punch items, and the last few daily logs.",
   inputSchema: {
     type: "object",
     properties: { job: { type: "string", description: "Job number (12 or #12), id, or part of its name or address." } },
@@ -278,9 +279,34 @@ const getJob: Tool = {
         "select log_date, weather, temp_f, crew_count, work_done, issues from public.daily_logs where project_id = $1 order by log_date desc limit 5",
         [id],
       );
+      // Projected final cost, the same math as the app's Budget page.
+      const budget = buildBudget({
+        lines: await rows(tx, "select id, name, category, sort, budgeted_cost, committed_cost, source, finished from public.budget_lines where project_id = $1 order by sort, created_at", [id]),
+        costs: await rows(tx, "select budget_line_id, category, amount from public.cost_entries where project_id = $1", [id]),
+        drawLines: await rows(
+          tx,
+          "select dl.budget_line_id, dl.amount from public.draw_lines dl join public.draws d on d.id = dl.draw_id where d.project_id = $1 and d.status in ('submitted', 'funded')",
+          [id],
+        ),
+        contracts: await rows(tx, "select id, budget_line_id, amount from public.subcontracts where project_id = $1", [id]),
+        billedInvoices: await rows(tx, "select subcontract_id, amount from public.sub_invoices where project_id = $1 and status in ('approved', 'paid')", [id]),
+        jobDone: job.status === "done",
+      });
+      const f = budget.forecast;
       return {
         today,
         job: { ...job, status: PROJECT_STATUS_LABEL[job.status as ProjectStatus] ?? job.status, link: link(ctx, `/projects/${id}`) },
+        projected_final_cost: {
+          projected: f.projected,
+          budget: f.budget,
+          spent: f.spent,
+          still_to_come: f.toCome,
+          over_budget_by: f.variance < 0 ? -f.variance : 0,
+          under_budget_by: f.variance > 0 ? f.variance : 0,
+          spent_with_no_budget_line: f.unbudgeted,
+          lines_running_over: f.overLines.slice(0, 10),
+          how: "Spent + what's left on sub contracts + full budget for trades not awarded yet. Lines marked finished count only what's spent.",
+        },
         schedule: {
           percent_done: jobProgress(tasks),
           late: open.filter((t) => t.end_date && t.end_date < today),

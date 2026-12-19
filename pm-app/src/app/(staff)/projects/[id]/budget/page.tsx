@@ -8,6 +8,8 @@ import { round2 } from "@/lib/estimate-math";
 import { COST_GROUPS, GROUP_HELP, SUGGESTED_CATEGORIES, costGroup } from "@/lib/cost-groups";
 import { addCost, deleteBudgetLine, deleteCost, saveBudgetLine, setVendorCategory } from "../../budget-actions";
 import { ProjectTabs } from "../ProjectTabs";
+import { ProjectedFinal } from "@/components/ProjectedFinal";
+import { BASIS_HELP } from "@/lib/forecast";
 
 export const metadata = { title: "Budget and costs" };
 
@@ -135,6 +137,8 @@ export default async function BudgetPage({
         </div>
       </div>
 
+      <ProjectedFinal f={budget.forecast} jobDone={budget.jobDone} sf={sf} />
+
       {unsorted.size ? (
         <section className="card">
           <h2>Sort these vendors</h2>
@@ -210,16 +214,20 @@ export default async function BudgetPage({
 
       <section className="card table-wrap">
         <h2>Budget</h2>
-        <p className="small muted">Click a line to see every bill that makes it up.</p>
+        <p className="small muted">
+          Click a line to see every bill that makes it up. <strong>Projected</strong> is what the line will cost when
+          it&apos;s done. When a trade is finished and no more bills are coming, open Edit and tick &quot;Finished&quot;.
+        </p>
         <table>
           <thead>
             <tr>
               <th>Category</th>
               <th className="num">Budget</th>
-              <th className="num">Committed</th>
+              <th className="num hide-sm">Committed</th>
               <th className="num">Spent</th>
-              <th className="num">% spent</th>
-              <th className="num">Left in budget</th>
+              <th className="num hide-sm">% spent</th>
+              <th className="num hide-sm">Left in budget</th>
+              <th className="num">Projected</th>
               <th className="num hide-sm">Drawn</th>
               <th />
             </tr>
@@ -231,24 +239,46 @@ export default async function BudgetPage({
                 <ExpandRow
                   key={rowKey(r)}
                   className={r.id ? "" : "dim"}
-                  colSpan={8}
+                  colSpan={9}
                   disabled={!bills.length}
                   label={
                     <>
                       {r.label}
                       {bills.length ? <span className="small muted"> ({bills.length})</span> : null}
-                      {!r.id ? <div className="small muted">Spent, but not in the budget</div> : null}
+                      {!r.id ? (
+                        <div className="small muted">
+                          {r.openOnContracts !== null ? "Left to bill on contracts made without a budget line" : "Spent, but not in the budget"}
+                        </div>
+                      ) : null}
                     </>
                   }
                   detail={<BillsBreakdown bills={bills} docs={docsByCost} />}
                   cells={
                     <>
                       <td className="num">{money(r.budget)}</td>
-                      <td className="num">{money(r.committed)}</td>
+                      <td className="num hide-sm">{money(r.committed)}</td>
                       <td className="num">{money(r.actual)}</td>
-                      <td className="num">{pctOf(r.actual, r.budget)}</td>
-                      <td className="num" style={r.remaining < 0 ? { color: "var(--bad)" } : undefined}>
+                      <td className="num hide-sm">{pctOf(r.actual, r.budget)}</td>
+                      <td className="num hide-sm" style={r.remaining < 0 ? { color: "var(--bad)" } : undefined}>
                         {money(r.remaining)}
+                      </td>
+                      <td
+                        className="num"
+                        title={BASIS_HELP[r.basis]}
+                        style={r.budget > 0 && r.projected - r.budget >= 1 ? { color: "var(--bad)", fontWeight: 700 } : undefined}
+                      >
+                        {money(r.projected)}
+                        <span className="basis">
+                          {r.basis === "finished"
+                            ? budget.jobDone
+                              ? "job done"
+                              : "finished"
+                            : r.toCome >= 1
+                              ? `${money(r.toCome)} to come`
+                              : r.basis === "contract"
+                                ? "contract billed"
+                                : ""}
+                        </span>
                       </td>
                       <td className="num hide-sm">{money(r.drawn)}</td>
                       <td className="nowrap">
@@ -267,6 +297,11 @@ export default async function BudgetPage({
                                 Committed
                                 <input name="committed_cost" type="number" step="0.01" defaultValue={r.committed} />
                               </label>
+                              <input type="hidden" name="has_finished" value="1" />
+                              <label className="row" style={{ gap: 6 }}>
+                                <input type="checkbox" name="finished" defaultChecked={r.finished} style={{ width: "auto" }} />
+                                Finished: no more bills coming
+                              </label>
                               <button className="btn small">Save</button>
                             </form>
                             <form action={deleteBudgetLine} style={{ marginTop: 6 }}>
@@ -275,7 +310,7 @@ export default async function BudgetPage({
                               <button className="btn small danger">Delete line</button>
                             </form>
                           </details>
-                        ) : (
+                        ) : r.openOnContracts !== null ? null : (
                           <form action={saveBudgetLine}>
                             <input type="hidden" name="project_id" value={id} />
                             <input type="hidden" name="name" value={r.label} />
@@ -293,10 +328,11 @@ export default async function BudgetPage({
             <tr>
               <td>Total</td>
               <td className="num">{money(budget.totals.budget)}</td>
-              <td className="num">{money(budget.totals.committed)}</td>
+              <td className="num hide-sm">{money(budget.totals.committed)}</td>
               <td className="num">{money(budget.totals.actual)}</td>
-              <td className="num">{pctOf(budget.totals.actual, budget.totals.budget)}</td>
-              <td className="num">{money(budget.totals.remaining)}</td>
+              <td className="num hide-sm">{pctOf(budget.totals.actual, budget.totals.budget)}</td>
+              <td className="num hide-sm">{money(budget.totals.remaining)}</td>
+              <td className="num">{money(budget.totals.projected)}</td>
               <td className="num hide-sm">{money(budget.totals.drawn)}</td>
               <td />
             </tr>
