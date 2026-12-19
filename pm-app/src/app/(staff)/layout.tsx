@@ -31,6 +31,7 @@ export default async function StaffLayout({ children }: { children: React.ReactN
   ];
   const more = [
     ...(clients ? [{ href: "/clients", label: "Clients" }, { href: "/catalog", label: "Price list" }] : []),
+    { href: "/cost-history", label: "Cost history ($/sf by job)" },
     { href: "/bid-helper", label: "Bid helper ($/sf)" },
     { href: "/vendors", label: "Vendor ledgers" },
     { href: "/schedule/history", label: "Schedule history" },
