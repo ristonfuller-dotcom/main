@@ -5,7 +5,7 @@
  * Both the on/off switch and "already greeted today" live in this device's browser storage.
  */
 export const GREET_OFF_KEY = "jm_greet_off"; // "1" = switched off on this device
-export const GREET_DAY_KEY = "jm_greet_day2"; // renamed 2026-12-19 so it plays once more today for a video // Alaska date (YYYY-MM-DD) of the last greeting
+export const GREET_DAY_KEY = "jm_greet_day3"; // renamed when the sound changes, so the next open plays it once // Alaska date (YYYY-MM-DD) of the last greeting
 
 const TZ = "America/Anchorage";
 
