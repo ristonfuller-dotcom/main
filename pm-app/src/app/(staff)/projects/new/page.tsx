@@ -25,6 +25,10 @@ export default async function NewProjectPage({
       </div>
       <h1>New job</h1>
       {error ? <p className="error">{error}</p> : null}
+      <p className="card row" style={{ justifyContent: "space-between" }}>
+        <span>Building something like a past job? Start from it: packages, schedule and a starting budget come along.</span>
+        <Link className="btn" href="/projects/new/like">Start from a past job</Link>
+      </p>
       <form action={createProject} className="card stack">
         <ProjectFields
           clients={clients ?? []}

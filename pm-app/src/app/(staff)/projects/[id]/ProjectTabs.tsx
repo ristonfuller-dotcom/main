@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { clientFeaturesOn } from "@/lib/settings";
 
-type Tab = "overview" | "budget" | "draws" | "scopes" | "cos" | "invoices" | "schedule" | "logs" | "todos" | "selections";
+type Tab = "overview" | "scope-map" | "budget" | "draws" | "scopes" | "cos" | "invoices" | "schedule" | "logs" | "todos" | "selections";
 
 /** The job's tabs, in the order the work happens. Client tabs only show when client features are on in Settings. */
 export async function ProjectTabs({ id, active }: { id: string; active: Tab }) {
@@ -15,6 +15,7 @@ export async function ProjectTabs({ id, active }: { id: string; active: Tab }) {
     <div className="row no-print" style={{ marginBottom: "1rem" }}>
       {tab("overview", `/projects/${id}`, "Overview")}
       {tab("scopes", `/projects/${id}/scopes`, "Bids")}
+      {tab("scope-map", `/projects/${id}/scope-map`, "Who owns it")}
       {tab("budget", `/projects/${id}/budget`, "Budget and costs")}
       {tab("schedule", `/projects/${id}/schedule`, "Schedule")}
       {tab("logs", `/projects/${id}/logs`, "Daily logs")}
