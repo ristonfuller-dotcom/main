@@ -38,9 +38,9 @@ export function savedSound(): GreetSound {
 /*
  * Jarvis: on a morning (4 AM to noon, Alaska time), the first time the owner opens Job Manager,
  * play the owner's opening music (or the built-in sound picked in Settings), and once it has
- * finished, Jarvis's morning voice: the owner's uploaded recording, or else "Good morning, Mr. Fuller."
- * in the best British voice the browser has.
- * At the evening shutdown the owner presses Good night and Jarvis says "Good night, Mr. Fuller."
+ * finished, Jarvis's morning voice: the owner's uploaded recording.
+ * At the evening shutdown the owner presses Good night and the good night recording plays.
+ * Job Manager never uses a computer voice: every spoken word is one of the owner's Jarvis recordings.
  * Browsers don't let a page make sound until you tap or click it once, so if sound is still
  * blocked the morning greeting waits for the first click on the page (not on a form field).
  * "Already greeted today" is only marked once something actually starts playing.
@@ -55,41 +55,6 @@ function newContext(): Ctx | null {
   } catch {
     return null;
   }
-}
-
-/**
- * The most polished British male voice on this computer. The "Natural" (neural) voices in
- * Microsoft Edge sound best; then Chrome's Google UK English Male; then Windows and Mac voices.
- */
-const VOICE_PREFS: RegExp[] = [
-  /Ryan.*Natural/i,
-  /Thomas.*Natural/i,
-  /Oliver.*Natural/i,
-  /Alfie.*Natural/i,
-  /Elliot.*Natural/i,
-  /Noah.*Natural/i,
-  /Ethan.*Natural/i,
-  /Google UK English Male/i,
-  /Daniel/i,
-  /Arthur/i,
-  /George/i,
-  /Oliver/i,
-  /Ryan/i,
-  /Thomas/i,
-];
-export function pickVoice(): SpeechSynthesisVoice | null {
-  const voices = window.speechSynthesis?.getVoices() ?? [];
-  const gb = voices.filter((v) => /^en[-_]GB/i.test(v.lang));
-  const en = voices.filter((v) => /^en/i.test(v.lang));
-  for (const re of VOICE_PREFS) {
-    const v = gb.find((x) => re.test(x.name)) ?? en.find((x) => re.test(x.name) && /UK|United Kingdom|British/i.test(x.name));
-    if (v) return v;
-  }
-  for (const re of VOICE_PREFS) {
-    const v = en.find((x) => re.test(x.name));
-    if (v) return v;
-  }
-  return gb[0] ?? en[0] ?? null;
 }
 
 /** The owner's own uploaded greeting audio, fetched ahead of time so it starts instantly. A failed fetch is forgotten so the next try fetches again. */
@@ -120,31 +85,29 @@ async function awake(ctx: Ctx, resumed: Promise<unknown>): Promise<boolean> {
 }
 
 /**
- * line: what the computer voice says. sound: the built-in sound.
+ * sound: the built-in sound.
  * audioUrl: the owner's opening music (plays first, in place of the built-in sound).
- * voiceUrl: the owner's recording of Jarvis's morning voice (plays in place of the computer voice).
+ * voiceUrl: the owner's Jarvis recording (morning or good night). Without one, nothing is spoken.
  */
-export type GreetingPlan = { line: string; sound: GreetSound; audioUrl?: string | null; voiceUrl?: string | null };
+export type GreetingPlan = { sound: GreetSound; audioUrl?: string | null; voiceUrl?: string | null };
 
 /** A play in progress: resolves true as soon as something is actually playing, false if nothing could. */
 export type Playing = Promise<boolean> & { stop: () => void };
 
 /**
  * Plays the opening (the owner's music, else the built-in sound), then the voice (the owner's
- * recording, else the computer voice saying the line). Call it from a click, or once the browser
+ * Jarvis recording, if there is one). Call it from a click, or once the browser
  * already allows sound. Stops anything already playing. onEnd runs once when it has all
  * finished, failed, or been stopped.
  */
 export function playGreeting(plan: GreetingPlan, opts: { ctx?: Ctx | null; onEnd?: () => void } = {}): Playing {
   stopGreeting();
-  const synth = typeof window !== "undefined" ? window.speechSynthesis : undefined;
   const timers: number[] = [];
   const stoppers: (() => void)[] = [];
   // Resolves once the opening music has fully faded out, so the end of the voice doesn't cut it off.
   let musicDone: Promise<void> = Promise.resolve();
   let stopped = false;
   let settled = false;
-  let spoke = false;
   let resolveStarted: (ok: boolean) => void = () => {};
   const started = new Promise<boolean>((r) => (resolveStarted = r));
   const settle = (ok: boolean) => {
@@ -153,15 +116,12 @@ export function playGreeting(plan: GreetingPlan, opts: { ctx?: Ctx | null; onEnd
       resolveStarted(ok);
     }
   };
-  const voiceOnly = !plan.audioUrl && !plan.voiceUrl && !SOUNDS[plan.sound];
-  const ctx = voiceOnly ? null : opts.ctx === undefined ? newContext() : opts.ctx;
-  if (voiceOnly) opts.ctx?.close().catch(() => {});
+  const ctx = opts.ctx === undefined ? newContext() : opts.ctx;
 
   const finish = () => {
     if (stopped) return;
     stopped = true;
     timers.forEach((t) => window.clearTimeout(t));
-    if (spoke) synth?.cancel(); // only speech this play started
     for (const s of stoppers) {
       try {
         s();
@@ -176,53 +136,8 @@ export function playGreeting(plan: GreetingPlan, opts: { ctx?: Ctx | null; onEnd
   current = me;
   const playing = Object.assign(started, { stop: finish });
 
-  /** The computer voice says the line. */
-  const speak = () => {
-    if (stopped) return;
-    // Speech ending, failing or hanging never cuts the opening music short: wait for it to finish fading.
-    const done = () => void musicDone.then(finish);
-    if (!synth) return done();
-    synth.cancel();
-    spoke = true;
-    const v = pickVoice();
-    const natural = !!v && /Natural|Online/i.test(v.name);
-    const u = new SpeechSynthesisUtterance(plan.line);
-    if (v) u.voice = v;
-    u.lang = v?.lang ?? "en-GB";
-    u.volume = 1; // loudest the browser voice allows
-    // Neural voices already sound right at normal speed; older ones sound better a touch slower and lower.
-    u.rate = natural ? 0.98 : 0.9;
-    u.pitch = natural ? 1 : 0.92;
-    u.onstart = () => settle(true);
-    u.onend = done;
-    u.onerror = done;
-    synth.speak(u);
-    // Some browsers never report the end of blocked speech: give up on it after 15 seconds, but let the music finish.
-    timers.push(
-      window.setTimeout(() => {
-        if (stopped) return;
-        synth.cancel();
-        done();
-      }, 15000),
-    );
-  };
-
-  // Good night (voice only): speak right now, inside the click, so phones allow it.
-  if (voiceOnly) {
-    speak();
-    return playing;
-  }
-
   // These have to start during the click itself on some phones.
   const resumed = ctx && ctx.state !== "running" ? ctx.resume() : Promise.resolve();
-  try {
-    if (synth) {
-      const warm = new SpeechSynthesisUtterance(" ");
-      warm.volume = 0;
-      synth.speak(warm);
-      synth.getVoices();
-    }
-  } catch {}
 
   const sleep = (seconds: number) => new Promise<void>((r) => timers.push(window.setTimeout(r, seconds * 1000)));
 
@@ -313,11 +228,9 @@ export function playGreeting(plan: GreetingPlan, opts: { ctx?: Ctx | null; onEnd
       }
     }
     if (stopped) return;
-    // 2. The voice (over the fading music, if any): the owner's recording, else the computer voice.
-    if (plan.voiceUrl && (await playFile(plan.voiceUrl))) return void musicDone.then(finish);
-    if (stopped) return;
-    if (!opened) await sleep(0.3);
-    speak();
+    // 2. The voice (over the fading music, if any): the owner's Jarvis recording. No recording, no voice.
+    if (plan.voiceUrl) await playFile(plan.voiceUrl);
+    void musicDone.then(finish);
   })();
 
   return playing;
@@ -351,7 +264,7 @@ export function MorningGreeting({ fullName, audioUrl, voiceUrl }: { fullName: st
       tries++;
       const line = greetingLine(fullName, "morning");
       setShown(line);
-      const mine = playGreeting({ line, sound: savedSound(), audioUrl, voiceUrl }, { ctx, onEnd: () => setShown(null) });
+      const mine = playGreeting({ sound: savedSound(), audioUrl, voiceUrl }, { ctx, onEnd: () => setShown(null) });
       attempt = mine;
       void mine.then((ok) => {
         // A greeting that started stays this effect's until it ends, so cleanup can still stop it.
@@ -376,7 +289,6 @@ export function MorningGreeting({ fullName, audioUrl, voiceUrl }: { fullName: st
 
     if (audioUrl) void preloadAudio(audioUrl).catch(() => {});
     if (voiceUrl) void preloadAudio(voiceUrl).catch(() => {});
-    window.speechSynthesis?.getVoices(); // some browsers fill the voice list late
     window.addEventListener("click", onClick, true); // the first click plays it (and retries if a try fails)
     const probe = newContext();
     const active = (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation?.hasBeenActive;
@@ -402,13 +314,14 @@ export function MorningGreeting({ fullName, audioUrl, voiceUrl }: { fullName: st
 
 /**
  * Today page, owners only: press it at the evening shutdown and Jarvis says good night,
- * in the owner's recorded good night voice if one was uploaded, else the computer voice.
+ * in the owner's recorded good night voice. Shown only once that recording is uploaded.
  */
-export function GoodNightButton({ fullName, voiceUrl }: { fullName: string | null; voiceUrl: string | null }) {
+export function GoodNightButton({ voiceUrl }: { voiceUrl: string | null }) {
   const [playing, setPlaying] = useState(false);
   useEffect(() => {
     if (voiceUrl) void preloadAudio(voiceUrl).catch(() => {});
   }, [voiceUrl]);
+  if (!voiceUrl) return null;
   return (
     <button
       type="button"
@@ -418,7 +331,7 @@ export function GoodNightButton({ fullName, voiceUrl }: { fullName: string | nul
       onClick={() => {
         if (playing) return stopGreeting();
         setPlaying(true);
-        void playGreeting({ line: greetingLine(fullName, "night"), sound: "none", voiceUrl }, { onEnd: () => setPlaying(false) });
+        void playGreeting({ sound: "none", voiceUrl }, { onEnd: () => setPlaying(false) });
       }}
     >
       {playing ? "Stop" : "Good night"}
