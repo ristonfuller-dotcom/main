@@ -43,7 +43,7 @@ export default async function ProjectPage({
     supabase.from("scopes").select("id, title, trade, status").eq("project_id", id).order("created_at"),
     supabase.from("equipment").select(EQUIPMENT_COLUMNS).eq("project_id", id).order("name"),
     clientFeaturesOn(),
-    supabase.from("subcontracts").select("id, scope_id, sub_id, title, amount").eq("project_id", id).order("created_at"),
+    supabase.from("subcontracts").select("id, scope_id, sub_id, title, amount, sent_at, signed_at, sign_required").eq("project_id", id).order("created_at"),
     supabase.from("sub_invoices").select("id, subcontract_id, invoice_no, invoice_date, due_date, period_from, period_to, notes, description, paid_date, paid_ref, amount, status, retainage_held, is_retainage_release").eq("project_id", id).order("invoice_date"),
     supabase.from("subs").select("id, name"),
   ]);

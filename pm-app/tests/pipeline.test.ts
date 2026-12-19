@@ -40,4 +40,26 @@ describe("jobPipeline", () => {
     const t = pipelineTotals(rows);
     expect(t).toMatchObject({ billed: 20000, paid: 10000, todo: 3 });
   });
+
+  it("says when the contract still has to go out or be signed", () => {
+    const rows = jobPipeline(
+      "j",
+      [],
+      [],
+      new Map(),
+      [
+        { id: "k1", scope_id: null, sub_id: "s1", title: "Drywall", amount: 9000, sent_at: null, signed_at: null },
+        { id: "k2", scope_id: null, sub_id: "s2", title: "Wiring", amount: 9000, sent_at: "2026-12-18T10:00:00Z", signed_at: null },
+        { id: "k3", scope_id: null, sub_id: "s2", title: "Old paper one", amount: 500, sent_at: "2026-12-01T10:00:00Z", signed_at: null, sign_required: false },
+      ],
+      [],
+      subs,
+    );
+    expect(rows.map((r) => [r.trade, r.stage, r.next?.label ?? null])).toEqual([
+      ["Drywall", "Contract not sent", "Send contract"],
+      ["Wiring", "Waiting for sub to sign", null],
+      ["Old paper one", "Awarded, no bills yet", null],
+    ]);
+    expect(rows[0].next?.href).toBe("/projects/j/contracts/k1");
+  });
 });

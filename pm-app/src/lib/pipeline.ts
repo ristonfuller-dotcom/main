@@ -4,7 +4,17 @@ import { ledger, type LedgerInvoice } from "./subs";
 
 export type PipeScope = { id: string; title: string; trade: string | null; status: string };
 export type PipeBid = { scope_id: string; amount: number | string; status: string };
-export type PipeContract = { id: string; scope_id: string | null; sub_id: string; title: string; amount: number | string };
+export type PipeContract = {
+  id: string;
+  scope_id: string | null;
+  sub_id: string;
+  title: string;
+  amount: number | string;
+  /** Left out (undefined) by callers that don't know: then the contract counts as sent and signed. */
+  sent_at?: string | null;
+  signed_at?: string | null;
+  sign_required?: boolean | null;
+};
 export type PipeInvoice = LedgerInvoice & { subcontract_id: string; status: string };
 
 export type Tone = "todo" | "go" | "done" | "";
@@ -52,6 +62,13 @@ export function jobPipeline(
       stage = "Approved, to pay";
       tone = "todo";
       next = { label: "Pay", href: `${bills}#pay` };
+    } else if (c.sent_at === null && l.billed === 0) {
+      stage = "Contract not sent";
+      tone = "todo";
+      next = { label: "Send contract", href: `/projects/${jobId}/contracts/${c.id}` };
+    } else if (c.signed_at === null && c.sign_required !== false && l.billed === 0) {
+      stage = "Waiting for sub to sign";
+      next = null;
     } else if (l.billed > 0 && l.remaining <= 0 && l.paid >= l.approved) {
       stage = "Paid in full";
       tone = "done";
