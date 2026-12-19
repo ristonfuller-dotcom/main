@@ -145,7 +145,11 @@ async function attachDocument(
     storage_path: storagePath,
     uploaded_by: me.user?.id ?? null,
   });
-  if (error) throw new Error(error.message);
+  if (error) {
+    // The row was refused, so nothing points at the file: delete it rather than leave it stranded.
+    await removeStoredFiles(supabase, [storagePath]).catch(() => {});
+    throw new Error(error.message);
+  }
 }
 
 export async function readStoredFile(supabase: DB, storagePath: string): Promise<Buffer> {

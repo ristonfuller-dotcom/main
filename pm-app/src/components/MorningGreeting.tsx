@@ -179,7 +179,9 @@ export function playGreeting(plan: GreetingPlan, opts: { ctx?: Ctx | null; onEnd
   /** The computer voice says the line. */
   const speak = () => {
     if (stopped) return;
-    if (!synth) return finish();
+    // Speech ending, failing or hanging never cuts the opening music short: wait for it to finish fading.
+    const done = () => void musicDone.then(finish);
+    if (!synth) return done();
     synth.cancel();
     spoke = true;
     const v = pickVoice();
@@ -192,10 +194,17 @@ export function playGreeting(plan: GreetingPlan, opts: { ctx?: Ctx | null; onEnd
     u.rate = natural ? 0.98 : 0.9;
     u.pitch = natural ? 1 : 0.92;
     u.onstart = () => settle(true);
-    u.onend = () => void musicDone.then(finish);
-    u.onerror = finish;
+    u.onend = done;
+    u.onerror = done;
     synth.speak(u);
-    timers.push(window.setTimeout(finish, 15000)); // some browsers never report the end of blocked speech; finish cancels it
+    // Some browsers never report the end of blocked speech: give up on it after 15 seconds, but let the music finish.
+    timers.push(
+      window.setTimeout(() => {
+        if (stopped) return;
+        synth.cancel();
+        done();
+      }, 15000),
+    );
   };
 
   // Good night (voice only): speak right now, inside the click, so phones allow it.
@@ -345,7 +354,8 @@ export function MorningGreeting({ fullName, audioUrl, voiceUrl }: { fullName: st
       const mine = playGreeting({ line, sound: savedSound(), audioUrl, voiceUrl }, { ctx, onEnd: () => setShown(null) });
       attempt = mine;
       void mine.then((ok) => {
-        if (attempt === mine) attempt = null;
+        // A greeting that started stays this effect's until it ends, so cleanup can still stop it.
+        if (!ok && attempt === mine) attempt = null;
         if (gone) return;
         if (ok) {
           // Only now is this morning used up.
