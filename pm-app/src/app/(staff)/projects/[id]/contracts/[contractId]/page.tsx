@@ -5,7 +5,8 @@ import { loadContract } from "@/lib/contract";
 import { ContractDoc, ContractStatus } from "@/components/ContractDoc";
 import { ContractForm } from "@/components/ContractForm";
 import { PrintButton } from "@/components/PrintButton";
-import { sendContract } from "../../../contract-actions";
+import { ContractChanges, changesTotal, type ContractChange } from "@/components/ContractChanges";
+import { addSubChangeOrder, sendContract } from "../../../contract-actions";
 
 export const metadata = { title: "Subcontract" };
 
@@ -24,6 +25,9 @@ export default async function StaffContractPage({
   const draft = !c.sent_at && !c.signed_at;
   const editing = !c.signed_at && (draft || edit === "1");
   const tasks = c.schedule;
+  const { data: changeRows } = await supabase.rpc("sub_contract_changes", { p_contract: contractId });
+  const changes = (changeRows ?? []) as ContractChange[];
+  const coSum = changesTotal(changes);
   return (
     <>
       <div className="crumbs no-print">
@@ -77,7 +81,29 @@ export default async function StaffContractPage({
           <h2 className="no-print">What the sub will see</h2>
         </>
       )}
-      <ContractDoc c={c} />
+      {!draft && !editing && (
+        <ContractChanges amount={c.amount} rows={changes}>
+          <details>
+            <summary className="btn small">Add a change order</summary>
+            <form action={addSubChangeOrder} className="stack" style={{ marginTop: "0.75rem" }}>
+              <input type="hidden" name="project_id" value={id} />
+              <input type="hidden" name="contract_id" value={contractId} />
+              <div className="form-grid">
+                <label className="wide">What it&apos;s for<input name="title" required placeholder="Extra hose bibs at the garage" /></label>
+                <label>Amount ($)<input name="amount" inputMode="decimal" required placeholder="1,250 or -500 for a credit" /></label>
+                <label className="wide">Notes (optional)<input name="note" /></label>
+              </div>
+              <p className="small muted" style={{ margin: 0 }}>
+                Adds to {c.sub?.name ?? "the sub"}&apos;s contract right away (use a minus sign for a credit). The job&apos;s budget
+                and committed cost move with it, and the sub sees it on their contract page.
+              </p>
+              <div><button className="btn primary">Add change order</button></div>
+            </form>
+          </details>
+        </ContractChanges>
+      )}
+      {/* The agreement shows the price that was signed; change orders are listed above. */}
+      <ContractDoc c={{ ...c, amount: Math.round((c.amount - coSum) * 100) / 100 }} />
     </>
   );
 }
