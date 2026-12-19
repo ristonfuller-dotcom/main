@@ -171,3 +171,22 @@ export async function signWaiver(fd: FormData) {
   });
   go(back, error ? `error=${encodeURIComponent(error.message)}` : "waiver=1");
 }
+
+/** Pick direct deposit (ACH, through QuickBooks) or check. */
+export async function setPayMethod(fd: FormData) {
+  await requireSub();
+  const supabase = await createClient();
+  const method = text(fd, "pay_method");
+  const { error } = await supabase.rpc("sub_set_pay_method", { p_method: method, p_email: text(fd, "pay_email") });
+  revalidatePath("/sub");
+  redirect(error ? `/sub?error=${encodeURIComponent(error.message)}#pay` : `/sub?pay=${method === "ach" ? "ach" : "check"}#pay`);
+}
+
+/** "I added my bank" after filling in QuickBooks' secure form. */
+export async function bankAdded() {
+  await requireSub();
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("sub_bank_added");
+  revalidatePath("/sub");
+  redirect(error ? `/sub?error=${encodeURIComponent(error.message)}#pay` : "/sub?pay=ready#pay");
+}

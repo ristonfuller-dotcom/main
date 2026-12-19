@@ -8,7 +8,8 @@ import { payBlockers } from "@/lib/pay-check";
 import { SubInvoiceTable } from "@/components/SubInvoiceTable";
 import { docsForInvoices } from "@/lib/files";
 import { vendorKey } from "@/lib/vendors";
-import { deleteSub, enterInvoice, makeSubLink, releaseRetainage, savePaperwork, saveSub, setRetainage } from "../actions";
+import { deleteSub, enterInvoice, makeSubLink, releaseRetainage, savePaperwork, saveSub, setAchStatus, setRetainage } from "../actions";
+import { achLabel, paysByAch, type SubPaySetup } from "@/lib/ach";
 
 export const metadata = { title: "Sub" };
 
@@ -46,6 +47,16 @@ export default async function SubPage({ params, searchParams }: { params: Promis
   const contractTitle = new Map(cs.map((c) => [c.id, c.title]));
   const total = ledger(cs, inv);
   const back = `/subs/${id}`;
+  const pay = sub as unknown as SubPaySetup & { pay_email: string | null; ach_updated_at: string | null };
+  const payLabel = achLabel(pay);
+  const payEmail = pay.pay_email ?? (sub.email as string | null) ?? "";
+  const achButton = (status: string, label: string, primary = false) => (
+    <form action={setAchStatus}>
+      <input type="hidden" name="id" value={id} />
+      <input type="hidden" name="status" value={status} />
+      <button className={`btn small${primary ? " primary" : ""}`}>{label}</button>
+    </form>
+  );
 
   return (
     <>
@@ -114,6 +125,51 @@ export default async function SubPage({ params, searchParams }: { params: Promis
             </div>
             <div><button className="btn primary">Save paperwork</button></div>
           </form>
+        </details>
+      </section>
+
+      <section className="card stack" id="pay">
+        <h2 style={{ margin: 0 }}>How they get paid</h2>
+        <div className="row">
+          <span className={`badge ${payLabel.badge}`}>{payLabel.text}</span>
+          {pay.pay_method === "ach" && payEmail ? <span className="small muted">QuickBooks bank form goes to {payEmail}</span> : null}
+          {pay.ach_updated_at ? <span className="small muted">Updated {date(pay.ach_updated_at.slice(0, 10))}</span> : null}
+        </div>
+        {pay.pay_method === "ach" && pay.ach_status === "asked" && (
+          <div className="notice small stack">
+            <strong>Your move: send QuickBooks&apos; bank form</strong>
+            <ol style={{ margin: 0, paddingLeft: "1.2rem" }}>
+              <li>In QuickBooks, go to Expenses → Vendors and open {sub.name as string}.</li>
+              <li>Choose <strong>Ask for payment info</strong> and send it to <strong>{payEmail}</strong>.</li>
+              <li>They type their bank details into Intuit&apos;s secure form. Job Manager never sees or stores bank numbers.</li>
+            </ol>
+            <div className="row">{achButton("invited", "I sent the QuickBooks request", true)}{achButton("ready", "Their bank is already in QuickBooks")}</div>
+          </div>
+        )}
+        {pay.pay_method === "ach" && pay.ach_status === "invited" && (
+          <div className="stack small">
+            <span>Waiting on {sub.name as string} to fill in QuickBooks&apos; bank form. They can tap &quot;I added my bank&quot; in their portal, or you can mark it when QuickBooks shows their bank.</span>
+            <div className="row">{achButton("ready", "Bank is on file in QuickBooks", true)}{achButton("asked", "Send the request again")}</div>
+          </div>
+        )}
+        {paysByAch(pay) && (
+          <p className="small muted" style={{ margin: 0 }}>
+            Pay their approved bills in QuickBooks → Bills → Pay by <strong>bank transfer (ACH)</strong>. Standard ACH is free and lands in 3 to 5 business days.
+            With QuickBooks connected, the payment comes back here as paid (ACH) and the sub gets an email with the date it should land.
+          </p>
+        )}
+        <details>
+          <summary className="small">Change how they get paid</summary>
+          <div className="stack" style={{ marginTop: 6 }}>
+            <form action={setAchStatus} className="row">
+              <input type="hidden" name="id" value={id} />
+              <input type="hidden" name="status" value={pay.pay_method === "ach" && pay.ach_status !== "none" ? pay.ach_status : "asked"} />
+              <label className="small">Email for QuickBooks&apos; bank form<input name="pay_email" type="email" defaultValue={payEmail} /></label>
+              <button className="btn small">{pay.pay_method === "ach" ? "Save email" : "Switch to direct deposit"}</button>
+            </form>
+            {pay.pay_method === "ach" && achButton("none", "Switch back to checks")}
+            <span className="small muted">Subs can pick this themselves in their portal. Switching to direct deposit here doesn&apos;t email them; send QuickBooks&apos; form next.</span>
+          </div>
         </details>
       </section>
 

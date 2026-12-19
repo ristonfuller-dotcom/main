@@ -7,12 +7,14 @@ import { WaiversNeeded } from "@/components/WaiversNeeded";
 import { PaperworkRule } from "@/components/PaperworkBanner";
 import { docsForInvoices } from "@/lib/files";
 import { DocLinks } from "@/components/DocLinks";
+import { PayMethodCard } from "@/components/PayMethodCard";
+import { achArrivesBy, type SubPaySetup } from "@/lib/ach";
 import { BID_STATUS_LABEL, INVOICE_BADGE, INVOICE_STATUS_LABEL, ledger, needsSignature, type SubInvoice, type Subcontract } from "@/lib/subs";
 
 export const metadata = { title: "My work" };
 
-export default async function SubHome({ searchParams }: { searchParams: Promise<{ error?: string; sent?: string; paperwork?: string; waiver?: string }> }) {
-  const { error, sent, paperwork, waiver } = await searchParams;
+export default async function SubHome({ searchParams }: { searchParams: Promise<{ error?: string; sent?: string; paperwork?: string; waiver?: string; pay?: string }> }) {
+  const { error, sent, paperwork, waiver, pay } = await searchParams;
   const me = await requireSub();
   const supabase = await createClient();
   // Row-level security limits every query here to this sub's own rows.
@@ -30,7 +32,7 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
   ]);
   const [{ data: myDocs }, { data: mine }, { data: missingRows }, { data: rule }] = await Promise.all([
     supabase.from("documents").select("id, file_name, doc_kind").eq("sub_id", me.sub_id).order("created_at", { ascending: false }),
-    supabase.from("subs").select("insurance_expires, workers_comp_expires, workers_comp_exempt, w9_received").eq("id", me.sub_id).maybeSingle(),
+    supabase.from("subs").select("insurance_expires, workers_comp_expires, workers_comp_exempt, w9_received, email, pay_method, pay_email, ach_status").eq("id", me.sub_id).maybeSingle(),
     supabase.rpc("sub_paperwork_missing", { p_sub_id: me.sub_id }),
     supabase.from("company_settings").select("require_paperwork").maybeSingle(),
   ]);
@@ -51,6 +53,20 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
   const open = cs.filter((c) => !needsSignature(c) && ledger([c], inv.filter((i) => i.subcontract_id === c.id)).remaining > 0);
   const openScopes = (scopes ?? []).filter((s) => s.status === "bidding" || myBid.has(s.id as string));
 
+  const payMe = {
+    pay_method: (mine?.pay_method as SubPaySetup["pay_method"]) ?? null,
+    ach_status: ((mine?.ach_status as SubPaySetup["ach_status"]) ?? "none"),
+    pay_email: (mine?.pay_email as string | null) ?? null,
+    email: (mine?.email as string | null) ?? null,
+  };
+  // Ask up front until they pick, while the bank form is out, or right after a change.
+  const payUpFront = !!pay || (cs.length > 0 && !payMe.pay_method) || (payMe.pay_method === "ach" && payMe.ach_status !== "ready");
+  const paidText = (i: SubInvoice) =>
+    i.status !== "paid" || !i.paid_date
+      ? null
+      : i.paid_method === "ach"
+        ? `Direct deposit ${date(i.paid_date)} · in your bank by ${date(achArrivesBy(i.paid_date))}`
+        : `Paid ${date(i.paid_date)}${i.paid_ref ? ` · ${i.paid_ref}` : ""}`;
   const docsOf = (k: string) => ((myDocs ?? []) as { id: string; file_name: string; doc_kind: string }[]).filter((d) => d.doc_kind === k);
   const paperworkCard = (
     <form action={sendPaperwork} className="card stack" id="paperwork">
@@ -89,6 +105,9 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
       {sent && <p className="success">Invoice sent. Sign the lien waiver we filled in from it (below) so it can be paid. You&apos;ll see it change to Approved, then Paid.</p>}
       {paperwork && <p className="success">Thanks, your paperwork is saved.</p>}
       {waiver && <p className="success">Thanks, your lien waiver is in.</p>}
+      {pay === "ach" && <p className="success">Got it: direct deposit. Watch your email for a secure form from QuickBooks (Intuit) to add your bank.</p>}
+      {pay === "check" && <p className="success">Got it: you&apos;ll be paid by check.</p>}
+      {pay === "ready" && <p className="success">Thanks. Your next payment goes straight to your bank.</p>}
       {toSign.length > 0 && (
         <section className="banner-bad">
           <div className="banner-title">Contract{toSign.length === 1 ? "" : "s"} to sign ({toSign.length})</div>
@@ -104,6 +123,7 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
       )}
       <WaiversNeeded invoices={inv} back="/sub" action={sendWaiver} signAction={signWaiver} titles={new Map(cs.map((c) => [c.id, `${jobName.get(c.project_id) ?? ""}: ${c.title}`]))} />
       {(missing.length > 0 || paperwork || expiringSoon) && paperworkCard}
+      {payUpFront && <PayMethodCard me={payMe} />}
       {open.length > 0 && blocked && (
         <div className="banner-bad">
           <div className="banner-title">Send an invoice: locked</div>
@@ -208,6 +228,13 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
         </details>
       )}
 
+      {!payUpFront && (
+        <details className="card">
+          <summary>How I get paid ({payMe.pay_method === "ach" ? "direct deposit" : "check"})</summary>
+          <PayMethodCard me={payMe} />
+        </details>
+      )}
+
       <h2>Asked to bid</h2>
       <p className="small muted" style={{ marginTop: 0 }}>Open a package to see the plans and send your price.</p>
       <PaperworkRule />
@@ -276,7 +303,10 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
                     <td>{jobName.get(i.project_id)}</td>
                     <td><Link href={`/sub/contracts/${i.subcontract_id}`}>{i.invoice_no ?? "—"}</Link><DocLinks docs={docs.get(i.id)} /></td>
                     <td className="right">{money(i.amount)}</td>
-                    <td><span className={`badge ${INVOICE_BADGE[i.status]}`}>{INVOICE_STATUS_LABEL[i.status]}</span></td>
+                    <td>
+                      <span className={`badge ${INVOICE_BADGE[i.status]}`}>{INVOICE_STATUS_LABEL[i.status]}</span>
+                      {paidText(i) ? <div className="small muted">{paidText(i)}</div> : null}
+                    </td>
                   </tr>
                 ))}
               </tbody>

@@ -11,6 +11,7 @@ import { submitInvoiceFromForm } from "@/lib/sub-invoice";
 import { attachToSub, attachToSubInvoice, pickedFile } from "@/lib/files";
 import { emailAwardResults, emailInvites, emailInvoiceStatus } from "@/lib/sub-emails";
 import { requestOrigin } from "@/lib/origin";
+import { paidRef, resolvePaidMethod, type SubPaySetup } from "@/lib/ach";
 
 const go = (path: string, error?: string): never => {
   revalidatePath(path);
@@ -177,12 +178,27 @@ export async function rejectInvoice(fd: FormData) {
   done(backTo(fd, "/subs"), error?.message, "Sent back to the sub with your reason.");
 }
 
+/**
+ * Date, check # or ACH, from the "Mark paid" form. "How" left on "Their usual
+ * way" uses the sub's setup: direct deposit once their bank is in QuickBooks,
+ * else check.
+ */
+async function paymentFields(supabase: Awaited<ReturnType<typeof createClient>>, invoiceId: string, fd: FormData) {
+  const { data: inv } = await supabase.from("sub_invoices").select("sub_id").eq("id", invoiceId).maybeSingle();
+  const { data: sub } = inv
+    ? await supabase.from("subs").select("pay_method, ach_status").eq("id", inv.sub_id as string).maybeSingle()
+    : { data: null };
+  const method = resolvePaidMethod(text(fd, "paid_method"), sub as SubPaySetup | null);
+  return { paid_date: text(fd, "paid_date") ?? todayLocal(), paid_method: method, paid_ref: paidRef(method, text(fd, "paid_ref")) };
+}
+
 export async function markInvoicePaid(fd: FormData) {
   await requireStaff();
   const supabase = await createClient();
+  const payment = await paymentFields(supabase, text(fd, "invoice_id")!, fd);
   const { error } = await supabase
     .from("sub_invoices")
-    .update({ status: "paid", paid_date: text(fd, "paid_date") ?? todayLocal(), paid_ref: text(fd, "paid_ref") })
+    .update({ status: "paid", ...payment })
     .eq("id", text(fd, "invoice_id")!)
     .eq("status", "approved");
   if (!error) await emailInvoiceStatus(text(fd, "invoice_id")!, await requestOrigin());
@@ -250,7 +266,7 @@ export async function payInvoices(fd: FormData) {
   for (const id of ids) {
     const { data, error } = await supabase
       .from("sub_invoices")
-      .update({ status: "paid", paid_date: text(fd, "paid_date") ?? todayLocal(), paid_ref: text(fd, "paid_ref") })
+      .update({ status: "paid", ...(await paymentFields(supabase, id, fd)) })
       .eq("id", id)
       .eq("status", "approved")
       .select("id");
@@ -373,4 +389,28 @@ export async function markContractSigned(fd: FormData) {
   // Signed on paper counts as sent: it shows in their portal.
   if (!error) await supabase.from("subcontracts").update({ sent_at: new Date().toISOString() }).eq("id", text(fd, "contract_id")!).is("sent_at", null);
   done(back, error?.message, "Marked signed.");
+}
+
+// ---------------------------------------------------------------------------
+// Direct deposit (ACH) through QuickBooks Bill Pay
+// ---------------------------------------------------------------------------
+
+/** Move a sub's direct deposit setup along: request sent, bank on file, or back to checks. */
+export async function setAchStatus(fd: FormData) {
+  await requireStaff();
+  const id = text(fd, "id")!;
+  const status = text(fd, "status") ?? "";
+  const supabase = await createClient();
+  const email = text(fd, "pay_email")?.toLowerCase() ?? null;
+  if (email) {
+    const { error } = await supabase.from("subs").update({ pay_email: email }).eq("id", id);
+    if (error) go(`/subs/${id}`, error.message);
+  }
+  const { error } = await supabase.rpc("staff_set_ach_status", { p_sub_id: id, p_status: status });
+  const ok =
+    status === "invited" ? "Noted. They'll fill in QuickBooks' bank form; tap \"Bank is on file\" once QuickBooks shows it."
+    : status === "ready" ? "Direct deposit is ready. Pay their bills in QuickBooks Bill Pay by ACH."
+    : status === "asked" ? "Set to direct deposit. Next: send the QuickBooks bank form."
+    : "Back to checks.";
+  done(`/subs/${id}`, error?.message, ok);
 }

@@ -638,6 +638,50 @@ d("database rules", () => {
     });
   });
 
+  describe("direct deposit (ACH) through QuickBooks", () => {
+    it("lets a sub ask for direct deposit, gives the owner a to-do, and never takes bank numbers", async () => {
+      const [s] = await as<{ id: string }>(crew, "insert into subs (name, email) values ('Kenai Plumbing', 'k@plumb.com') returning id");
+      const k = await signUp("k@plumb.com");
+      const sub = async () =>
+        (await admin<{ pay_method: string | null; pay_email: string | null; ach_status: string; ach_waiting_item_id: string | null }>(
+          "select pay_method, pay_email, ach_status, ach_waiting_item_id from subs where id = $1", [s.id]))[0];
+      expect(await sub()).toMatchObject({ pay_method: null, ach_status: "none" });
+      await expect(as(k, "select sub_set_pay_method('wire', null)")).rejects.toThrow(/direct deposit or check/);
+      await expect(as(k, "select sub_set_pay_method('ach', 'not-an-email')")).rejects.toThrow(/email/);
+
+      await as(k, "select sub_set_pay_method('ach', ' Office@Plumb.com ')");
+      const asked = await sub();
+      expect(asked).toMatchObject({ pay_method: "ach", pay_email: "office@plumb.com", ach_status: "asked" });
+      const [item] = await admin<{ title: string; owner_id: string; contact: string; done_at: string | null }>(
+        "select title, owner_id, contact, done_at from waiting_items where id = $1", [asked.ach_waiting_item_id]);
+      expect(item).toMatchObject({ title: "Send QuickBooks bank form to Kenai Plumbing", owner_id: owner, contact: "office@plumb.com", done_at: null });
+      // Asking again with the same email doesn't pile up to-dos.
+      await as(k, "select sub_set_pay_method('ach', 'office@plumb.com')");
+      expect((await sub()).ach_waiting_item_id).toBe(asked.ach_waiting_item_id);
+
+      // Owner sends QuickBooks' form: the to-do closes.
+      await expect(as(clientUser, "select staff_set_ach_status($1, 'ready')", [s.id])).rejects.toThrow(/not found/);
+      await as(owner, "select staff_set_ach_status($1, 'invited')", [s.id]);
+      expect((await sub()).ach_status).toBe("invited");
+      const [closed] = await admin<{ done_at: string | null }>("select done_at from waiting_items where id = $1", [asked.ach_waiting_item_id]);
+      expect(closed.done_at).not.toBeNull();
+
+      // The sub finishes the form; only their own record changes.
+      await as(k, "select sub_bank_added()");
+      expect((await sub()).ach_status).toBe("ready");
+      await expect(as(k, "update subs set ach_status = 'none' where id = $1 returning id", [s.id])).resolves.toHaveLength(0);
+      await expect(as(clientUser, "select sub_bank_added()")).rejects.toThrow(/Only a sub/);
+
+      // Back to checks.
+      await as(k, "select sub_set_pay_method('check', null)");
+      expect(await sub()).toMatchObject({ pay_method: "check" });
+      // No column anywhere holds a bank account or routing number.
+      const cols = await admin<{ column_name: string }>(
+        "select column_name from information_schema.columns where table_schema = 'public' and (column_name ilike '%routing%' or column_name ilike '%account_n%')");
+      expect(cols).toEqual([]);
+    });
+  });
+
   describe("schedule progress and dependencies", () => {
     let job: string;
     const ins = async (name: string, start: string, end: string, after: string | null = null) =>

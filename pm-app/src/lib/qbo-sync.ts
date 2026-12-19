@@ -2,6 +2,8 @@ import "server-only";
 import { billPayload, invoicePayload, qboClient, type BillInput, type InvoiceInput } from "./qbo";
 import type { createClient } from "./supabase/server";
 import { todayLocal } from "./format";
+import { paymentFromQbo, paymentsByBill, type QboBillPayment, type SubPaySetup } from "./ach";
+import { emailInvoiceStatus } from "./sub-emails";
 
 type DB = Awaited<ReturnType<typeof createClient>>;
 
@@ -142,15 +144,35 @@ export async function pullPaymentsFromQuickBooks(supabase: DB, qb: Awaited<Retur
 
   const billLinks = real.filter((l) => l.entity === "sub_invoice");
   if (billLinks.length) {
-    const { data: open } = await supabase.from("sub_invoices").select("id").eq("status", "approved").in("id", billLinks.map((l) => l.local_id as string));
-    const openIds = new Set((open ?? []).map((r) => r.id as string));
-    const pending = billLinks.filter((l) => openIds.has(l.local_id as string));
+    const { data: open } = await supabase
+      .from("sub_invoices")
+      .select("id, sub_id, invoice_date")
+      .eq("status", "approved")
+      .in("id", billLinks.map((l) => l.local_id as string));
+    const openRow = new Map((open ?? []).map((r) => [r.id as string, r as { id: string; sub_id: string; invoice_date: string }]));
+    const pending = billLinks.filter((l) => openRow.has(l.local_id as string));
     if (pending.length) {
       const bal = await qb.balances("Bill", pending.map((l) => l.qbo_id as string));
-      const paidIds = pending.filter((l) => bal.get(l.qbo_id as string)?.balance === 0).map((l) => l.local_id as string);
-      if (paidIds.length) {
-        await supabase.from("sub_invoices").update({ status: "paid", paid_date: today }).in("id", paidIds).eq("status", "approved");
-        bills = paidIds.length;
+      const paidLinks = pending.filter((l) => bal.get(l.qbo_id as string)?.balance === 0);
+      if (paidLinks.length) {
+        // The payment itself: its date, check # or direct deposit (Bill Pay ACH).
+        const since = paidLinks.map((l) => openRow.get(l.local_id as string)!.invoice_date).sort()[0];
+        const payments = await qb
+          .query<QboBillPayment>("BillPayment", `TxnDate >= '${since}' ORDERBY TxnDate DESC MAXRESULTS 1000`)
+          .catch(() => [] as QboBillPayment[]);
+        const byBill = paymentsByBill(payments);
+        const subIds = [...new Set(paidLinks.map((l) => openRow.get(l.local_id as string)!.sub_id))];
+        const { data: subs } = await supabase.from("subs").select("id, pay_method, ach_status").in("id", subIds);
+        const setup = new Map((subs ?? []).map((x) => [x.id as string, x as unknown as SubPaySetup]));
+        for (const l of paidLinks) {
+          const row = openRow.get(l.local_id as string)!;
+          const pay = paymentFromQbo(byBill.get(l.qbo_id as string), setup.get(row.sub_id), today);
+          const { data: done } = await supabase.from("sub_invoices").update({ status: "paid", ...pay }).eq("id", row.id).eq("status", "approved").select("id");
+          if (done?.length) {
+            bills++;
+            await emailInvoiceStatus(row.id);
+          }
+        }
       }
     }
   }

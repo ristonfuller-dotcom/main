@@ -20,6 +20,7 @@ export function SubInvoiceTable({
   bulk,
   formKey,
   blockers,
+  achSubs,
 }: {
   invoices: Row[];
   back: string;
@@ -31,6 +32,8 @@ export function SubInvoiceTable({
   formKey?: string;
   /** The pay checklist: what's still missing per approved invoice. */
   blockers?: Map<string, string[]>;
+  /** Subs whose bank is in QuickBooks: pay them by ACH in Bill Pay. */
+  achSubs?: Set<string>;
 }) {
   if (!invoices.length) return <p className="muted">No invoices here.</p>;
   const formId = `bulk-${back.replace(/\W/g, "")}${formKey ?? ""}`;
@@ -80,7 +83,12 @@ export function SubInvoiceTable({
                     </div>
                   ) : null}
                 </td>
-                {showSub && <td>{i.subName}</td>}
+                {showSub && (
+                  <td>
+                    {i.subName}
+                    {i.status === "approved" && achSubs?.has(i.sub_id) ? <div><span className="badge signed">ACH</span></div> : null}
+                  </td>
+                )}
                 {showJob && <td>{i.jobName}</td>}
                 <td>
                   {i.invoice_no ?? "—"}
@@ -161,7 +169,7 @@ export function SubInvoiceTable({
                       })}
                     </div>
                   )}
-                  {i.status === "paid" && i.paid_date ? <div className="small muted">{date(i.paid_date)}{i.paid_ref ? ` · ${i.paid_ref}` : ""}</div> : null}
+                  {i.status === "paid" && i.paid_date ? <div className="small muted">{date(i.paid_date)}{i.paid_ref ? ` · ${i.paid_ref}` : i.paid_method === "ach" ? " · ACH" : ""}</div> : null}
                 </td>
                 <td className="no-print">
                   <div className="row">
@@ -177,6 +185,11 @@ export function SubInvoiceTable({
                         <form action={markInvoicePaid} className="stack" style={{ marginTop: 4, minWidth: 180 }}>
                           {hidden(i.id)}
                           <input name="paid_date" type="date" aria-label="Date paid" />
+                          <select name="paid_method" defaultValue="" aria-label="How it was paid">
+                            <option value="">{achSubs?.has(i.sub_id) ? "ACH (their usual way)" : "Their usual way"}</option>
+                            <option value="check">Check</option>
+                            <option value="ach">ACH (QuickBooks Bill Pay)</option>
+                          </select>
                           <input name="paid_ref" placeholder="Check # (optional)" aria-label="Check number" />
                           <button className="btn small primary">Paid</button>
                         </form>
@@ -213,6 +226,11 @@ export function SubInvoiceTable({
                 Mark ticked invoices paid
               </button>
               <input name="paid_date" type="date" aria-label="Date paid" />
+              <select name="paid_method" defaultValue="" aria-label="How they were paid">
+                <option value="">Each sub&apos;s usual way</option>
+                <option value="check">Check</option>
+                <option value="ach">ACH (QuickBooks Bill Pay)</option>
+              </select>
               <input name="paid_ref" placeholder="Check # (optional)" aria-label="Check number" style={{ width: 150 }} />
             </>
           )}
