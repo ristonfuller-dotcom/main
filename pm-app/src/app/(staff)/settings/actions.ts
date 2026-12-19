@@ -46,6 +46,11 @@ export async function setRole(fd: FormData) {
   const role = text(fd, "role");
   if (!id || !role || !["owner", "crew", "pending", "sub"].includes(role)) return;
   const supabase = await createClient();
+  // A sub or client login can't be turned into staff from the Team list by mistake.
+  const { data: current } = await supabase.from("profiles").select("role").eq("id", id).maybeSingle();
+  if (current && (current.role === "sub" || current.role === "client") && role !== current.role) {
+    redirect(`/settings?error=${encodeURIComponent("That's a sub or client login. Change it on the Subs page instead.")}#team`);
+  }
   const { error } = await supabase.from("profiles").update({ role, client_id: null }).eq("id", id);
   revalidatePath("/settings");
   redirect(error ? `/settings?error=${encodeURIComponent(error.message)}` : "/settings?saved=1");
