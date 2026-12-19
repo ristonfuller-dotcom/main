@@ -210,3 +210,30 @@ export async function makePasswordLink(_prev: PasswordLinkState, fd: FormData): 
     return { error: `The email didn't go out. Copy the link and text it to them. (${(e as Error).message})`, link, email };
   }
 }
+
+/** Settings > Jarvis greeting: upload the owner's own greeting audio (replaces any earlier one). */
+export async function uploadGreetingAudio(fd: FormData) {
+  await requireOwner();
+  const supabase = await createClient();
+  const { attachGreetingAudio } = await import("@/lib/files");
+  let err: string | null = null;
+  try {
+    const { data: old } = await supabase.from("documents").select("id").eq("doc_kind", "greeting_audio");
+    await attachGreetingAudio(supabase, fd);
+    const ids = (old ?? []).map((d) => d.id as string);
+    if (ids.length) await supabase.from("documents").delete().in("id", ids);
+  } catch (e) {
+    err = e instanceof Error ? e.message : "Could not save that file.";
+  }
+  revalidatePath("/", "layout");
+  redirect(err ? `/settings?error=${encodeURIComponent(err)}#greeting` : "/settings?saved=1#greeting");
+}
+
+/** Settings > Jarvis greeting: go back to the built-in sound and voice. */
+export async function removeGreetingAudio() {
+  await requireOwner();
+  const supabase = await createClient();
+  await supabase.from("documents").delete().eq("doc_kind", "greeting_audio");
+  revalidatePath("/", "layout");
+  redirect("/settings?saved=1#greeting");
+}

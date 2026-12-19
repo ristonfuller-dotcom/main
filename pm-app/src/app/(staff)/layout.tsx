@@ -11,12 +11,17 @@ export default async function StaffLayout({ children }: { children: React.ReactN
   const profile = await requireStaff();
   runDailyChecksSoon(); // bid-due and paperwork reminders, at most once an hour
   const supabase = await createClient();
-  const [clients, { count }, { data: company }, { count: lateCount }] = await Promise.all([
+  const isOwner = profile.role === "owner";
+  const [clients, { count }, { data: company }, { count: lateCount }, { data: greetAudio }] = await Promise.all([
     clientFeaturesOn(),
     supabase.from("sub_invoices").select("id", { count: "exact", head: true }).eq("status", "submitted"),
     supabase.from("company_settings").select("name").maybeSingle(),
     // "Waiting on" items that are late or due today.
     supabase.from("waiting_items").select("id", { count: "exact", head: true }).is("done_at", null).lte("due_date", todayLocal()),
+    // The owner's own greeting audio, if one was uploaded in Settings.
+    isOwner
+      ? supabase.from("documents").select("id").eq("doc_kind", "greeting_audio").order("created_at", { ascending: false }).limit(1).maybeSingle()
+      : Promise.resolve({ data: null }),
   ]);
   const cname = (company?.name as string | undefined)?.trim();
   const brand = cname && cname !== "Your Company" ? cname : "Job Manager";
@@ -54,7 +59,13 @@ export default async function StaffLayout({ children }: { children: React.ReactN
         )}
         {children}
       </main>
-      {profile.role === "owner" ? <MorningGreeting fullName={profile.full_name ?? null} /> : null}
+      {isOwner ? (
+        <MorningGreeting
+          fullName={profile.full_name ?? null}
+          counts={{ bills: waiting, waitingDue: lateCount ?? 0 }}
+          audioUrl={greetAudio?.id ? `/files/${greetAudio.id as string}` : null}
+        />
+      ) : null}
     </div>
   );
 }
