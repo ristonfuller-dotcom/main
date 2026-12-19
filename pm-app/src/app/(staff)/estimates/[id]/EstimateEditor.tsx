@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { estimateTotals, lineCost, linePrice, toNumber } from "@/lib/estimate-math";
 import { money } from "@/lib/format";
 import type { CatalogItem, CostCode, CostType } from "@/lib/types";
@@ -51,6 +51,32 @@ export function EstimateEditor({ estimateId, initial, catalog, codes, types, tax
   const [pending, startTransition] = useTransition();
   const [search, setSearch] = useState("");
   const [currentGroup, setCurrentGroup] = useState("");
+
+  const editorRef = useRef<HTMLDivElement>(null);
+
+  // Unsaved lines must not be lost or skipped: warn before leaving, and stop the
+  // page's other buttons (Send to client, Approve as budget...) until they're saved.
+  useEffect(() => {
+    if (!dirty) return;
+    const onLeave = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    const onSubmit = (e: SubmitEvent) => {
+      const form = e.target as HTMLElement | null;
+      if (form && editorRef.current?.contains(form)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setMessage({ kind: "error", text: "Save your changes first: press Save estimate, then try again." });
+      editorRef.current?.querySelector<HTMLElement>("[data-save-estimate]")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    };
+    window.addEventListener("beforeunload", onLeave);
+    window.addEventListener("submit", onSubmit, true);
+    return () => {
+      window.removeEventListener("beforeunload", onLeave);
+      window.removeEventListener("submit", onSubmit, true);
+    };
+  }, [dirty]);
 
   const codeById = useMemo(() => new Map(codes.map((c) => [c.id, c])), [codes]);
 
@@ -132,7 +158,7 @@ export function EstimateEditor({ estimateId, initial, catalog, codes, types, tax
   const ro = !editable;
 
   return (
-    <>
+    <div ref={editorRef}>
       <section className="card stack">
         <div className="form-grid">
           <label className="wide">
@@ -449,13 +475,13 @@ export function EstimateEditor({ estimateId, initial, catalog, codes, types, tax
 
       {!ro ? (
         <div className="sticky-actions">
-          <button type="button" className="btn primary" onClick={save} disabled={pending || !dirty}>
+          <button type="button" className="btn primary" onClick={save} disabled={pending || !dirty} data-save-estimate>
             {pending ? "Saving…" : dirty ? "Save estimate" : "Saved"}
           </button>
           {dirty ? <span className="small muted">You have unsaved changes.</span> : null}
           {message ? <span className={message.kind}>{message.text}</span> : null}
         </div>
       ) : null}
-    </>
+    </div>
   );
 }

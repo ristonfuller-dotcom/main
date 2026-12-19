@@ -128,3 +128,59 @@ export async function sendContract(fd: FormData) {
   revalidatePath(back);
   redirect(`${back}?ok=${encodeURIComponent("Sent. The sub can read and sign it in their portal.")}`);
 }
+
+/**
+ * A change order on a sub's contract (extra work or a credit). It's approved
+ * right away: the contract amount, the job's committed cost and the budget line
+ * all move by the same amount. Works with client features off.
+ */
+export async function addSubChangeOrder(fd: FormData) {
+  const me = await requireStaff();
+  const projectId = text(fd, "project_id")!;
+  const contractId = text(fd, "contract_id")!;
+  const path = `/projects/${projectId}/contracts/${contractId}`;
+  const coFail = (error: string): never => redirect(`${path}?error=${encodeURIComponent(error)}#change-orders`);
+  const title = text(fd, "title");
+  const amount = Math.round(num(fd, "amount", NaN) * 100) / 100;
+  if (!title) coFail("Say what the change is for (for example Extra hose bibs).");
+  if (!Number.isFinite(amount) || amount === 0) coFail("Enter the amount. Use a minus sign for a credit, like -500.");
+  const supabase = await createClient();
+  const { data: c } = await supabase
+    .from("subcontracts")
+    .select("id, project_id, amount, budget_line_id, sent_at")
+    .eq("id", contractId)
+    .maybeSingle();
+  if (!c || c.project_id !== projectId) coFail("Contract not found.");
+  if (Number(c!.amount) + amount <= 0) coFail("That credit is more than the whole contract.");
+  if (amount < 0) {
+    const { data: bills } = await supabase.from("sub_invoices").select("amount, status, is_retainage_release").eq("subcontract_id", contractId);
+    const billed = (bills ?? []).filter((b) => b.status !== "rejected" && !b.is_retainage_release).reduce((s, b) => s + Number(b.amount), 0);
+    if (Number(c!.amount) + amount < billed - 0.005) {
+      coFail(`The sub has already billed $${billed.toLocaleString("en-US", { minimumFractionDigits: 2 })}, so the contract can't go below that.`);
+    }
+  }
+  const { data: co, error } = await supabase
+    .from("change_orders")
+    .insert({
+      project_id: projectId,
+      title,
+      description: text(fd, "note"),
+      subcontract_id: contractId,
+      sub_change: amount,
+      // The budget follows the sub's price when the contract has a budget line.
+      cost_change: c!.budget_line_id ? amount : 0,
+      budget_line_id: c!.budget_line_id,
+    })
+    .select("id")
+    .single();
+  if (error || !co) coFail(error?.message ?? "Could not save the change order.");
+  const { error: approveError } = await supabase.rpc("approve_change_order", {
+    p_id: co!.id,
+    p_name: `${me.full_name || me.email} (sub change order)`,
+  });
+  if (approveError) coFail(approveError.message);
+  revalidatePath(path);
+  revalidatePath(`/projects/${projectId}`);
+  revalidatePath(`/projects/${projectId}/budget`);
+  redirect(`${path}?ok=${encodeURIComponent("Change order added. The contract is now updated.")}#change-orders`);
+}

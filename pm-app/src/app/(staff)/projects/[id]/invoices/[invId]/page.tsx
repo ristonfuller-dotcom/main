@@ -76,7 +76,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
                 <h2 style={{ margin: 0 }}>Add a line</h2>
                 {hidden}
                 <label>Description<input name="description" required /></label>
-                <label>Amount ($)<input name="amount" type="number" step="0.01" required /></label>
+                <label>Amount ($)<input name="amount" inputMode="decimal" required /></label>
                 <div><button className="btn">Add line</button></div>
               </form>
               {unbilled.length > 0 && (
@@ -132,7 +132,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
             {inv.balance > 0 && (
               <form action={recordPayment} className="row">
                 {hidden}
-                <input name="amount" type="number" step="0.01" defaultValue={inv.balance} aria-label="Amount received" style={{ width: 130 }} />
+                <input name="amount" inputMode="decimal" defaultValue={inv.balance} aria-label="Amount received" style={{ width: 130 }} />
                 <input name="paid_date" type="date" aria-label="Date received" />
                 <input name="method" placeholder="Check, ACH…" style={{ width: 110 }} />
                 <input name="reference" placeholder="Check #" style={{ width: 100 }} />

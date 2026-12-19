@@ -7,7 +7,7 @@ export function ProjectHeader({ id, name, title, active, error, ok, actions }: {
   return (
     <>
       <div className="crumbs no-print">
-        <Link href="/projects">Projects</Link> / <Link href={`/projects/${id}`}>{name}</Link>
+        <Link href="/projects">Jobs</Link> / <Link href={`/projects/${id}`}>{name}</Link>
       </div>
       <div className="page-head">
         <h1>{title}</h1>
