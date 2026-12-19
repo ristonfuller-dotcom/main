@@ -34,10 +34,22 @@ function reverb(ctx: Ctx, seconds = 3.2): ConvolverNode {
 /** The original whoosh: rising air sweep, a low swell, a shimmering chord and high sparkles (about 4 seconds). */
 export function playWhoosh(ctx: Ctx): number {
   const t0 = ctx.currentTime + 0.05;
+  // Max volume: push the mix hard into a limiter, then bring it right up to full scale.
   const out = ctx.createDynamicsCompressor();
-  out.connect(ctx.destination);
+  out.threshold.value = -18;
+  out.knee.value = 6;
+  out.ratio.value = 20;
+  out.attack.value = 0.002;
+  out.release.value = 0.15;
+  const makeup = ctx.createGain();
+  makeup.gain.value = 2.6;
+  const clip = ctx.createWaveShaper(); // soft safety ceiling so it never crackles
+  const curve = new Float32Array(1024);
+  for (let i = 0; i < curve.length; i++) curve[i] = Math.tanh(((i / (curve.length - 1)) * 2 - 1) * 1.2) / Math.tanh(1.2) * 0.98;
+  clip.curve = curve;
+  out.connect(makeup).connect(clip).connect(ctx.destination);
   const master = ctx.createGain();
-  master.gain.value = 0.8;
+  master.gain.value = 1.6;
   master.connect(out);
   const wet = ctx.createGain();
   wet.gain.value = 0.55;
@@ -156,6 +168,7 @@ export function say(text: string) {
   const v = pickVoice();
   if (v) u.voice = v;
   u.lang = v?.lang ?? "en-GB";
+  u.volume = 1; // loudest the browser voice allows
   u.rate = 0.92;
   u.pitch = 0.9;
   s.cancel();
