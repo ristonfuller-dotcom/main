@@ -8,6 +8,9 @@ import { JobPicker } from "@/components/JobPicker";
 import { WaitingCard } from "@/components/WaitingCard";
 import { guessJob } from "@/lib/guess-job";
 import { dueBy, myList, needsAttention } from "@/lib/today";
+import { loadBudget } from "@/lib/budget";
+import { barParts, isOver, type JobForecast } from "@/lib/forecast";
+import { payBlockers } from "@/lib/pay-check";
 import { carryAll, deleteItem, moveItem, quickAdd, setDone, setJob } from "./actions";
 
 export const metadata = { title: "Today" };
@@ -61,8 +64,14 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   const starting = allTasks.filter((t) => t.start_date > today && t.start_date <= in3);
   const late = allTasks.filter((t) => t.end_date < today);
 
+  // Approved bills the pay checklist still holds back (waiver, paperwork, contract).
+  const approvedIds = ((subInv.data ?? []) as R[]).filter((v) => v.status === "approved").map((v) => v.id as string);
+  const blockers = approvedIds.length ? await payBlockers(supabase, approvedIds) : new Map<string, string[]>();
+  const notReadyToPay = new Set([...blockers].filter(([, b]) => b.length > 0).map(([id]) => id));
+
   // Things waiting on you, built from the jobs themselves (src/lib/today.ts).
   const needs = needsAttention({
+    notReadyToPay,
     today, in3, in30, jobName, subName, subsLate,
     clientsOn: await clientFeaturesOn(),
     subInvoices: subInv.data as R[] | null, selections: sels.data as R[] | null, scopes: scopes.data as R[] | null,
@@ -72,8 +81,6 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
 
   // Every job at a glance.
   const totalRows = (totals.data ?? []) as R[];
-  const budgetBy = new Map(totalRows.map((r) => [r.project_id as string, Number(r.budgeted)]));
-  const spentBy = new Map(totalRows.map((r) => [r.project_id as string, Number(r.spent)]));
   const lastLog = new Map(totalRows.filter((r) => r.last_log).map((r) => [r.project_id as string, r.last_log as string]));
   const tasksByJob = new Map<string, ProgressTask[]>();
   for (const t of everyTask) tasksByJob.set(t.project_id, [...(tasksByJob.get(t.project_id) ?? []), t]);
@@ -92,16 +99,31 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
     );
   };
 
-  // Money at a glance: billed = costs recorded on the job (approved sub
-  // invoices and imported bills); the total is the job budget, which already
-  // holds awarded bids and approved change orders.
-  const moneyOf = (id: string) => {
-    const total = budgetBy.get(id) ?? 0;
-    const billed = spentBy.get(id) ?? 0;
-    return { total, billed, left: total - billed, pct: total ? Math.round((billed / total) * 100) : null };
-  };
-  const all = activeJobs.reduce((a, j) => { const m = moneyOf(j.id); return { total: a.total + m.total, billed: a.billed + m.billed }; }, { total: 0, billed: 0 });
-  const allPct = all.total ? Math.round((all.billed / all.total) * 100) : null;
+  // Money at a glance, per active job: billed = costs recorded on the job
+  // (approved sub invoices and imported bills); projected = billed + still to
+  // come (src/lib/forecast.ts), against the job budget.
+  const forecasts = await Promise.all(activeJobs.map((j) => loadBudget(supabase, j.id).then((b) => [j.id, b.forecast] as const)));
+  const forecastBy = new Map<string, JobForecast>(forecasts);
+  const all = [...forecastBy.values()].reduce(
+    (a, f) => ({ budget: a.budget + f.budget, billed: a.billed + f.spent, projected: a.projected + f.projected }),
+    { budget: 0, billed: 0, projected: 0 },
+  );
+  const allDiff = all.budget - all.projected;
+  for (const j of activeJobs) {
+    const f = forecastBy.get(j.id);
+    // Small overruns (under $500) show on the bar but don't nag in Needs you.
+    if (f && isOver(f) && -f.variance >= 500) {
+      needs.unshift({
+        text: `${j.name} is projected ${usd(-f.variance)} over budget${f.overLines.length ? ` (${f.overLines.slice(0, 2).map((l) => l.label).join(", ")})` : ""}`,
+        href: `/projects/${j.id}/budget`,
+        tone: "bad",
+      });
+    }
+  }
+
+  // Owner only: the company name goes on contracts, lien waivers, invites and sub emails.
+  const { data: company } = me.role === "owner" ? await supabase.from("company_settings").select("name").maybeSingle() : { data: null };
+  const noCompanyName = me.role === "owner" && (!company?.name?.trim() || company.name.trim() === "Your Company");
 
   // Jobs you can put an item on (plus whatever job an item is already on).
   const pickJobs = jobs.filter((j) => j.status !== "done" && j.status !== "lost");
@@ -149,48 +171,59 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
           <p className="muted small" style={{ margin: "0.25rem 0 0" }}>{new Date(`${today}T12:00:00`).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })} · {me.full_name || me.email}</p>
         </div>
       </div>
+      {noCompanyName && (
+        <p className="notice small">
+          Add your company name in <Link href="/settings">Settings</Link>. Until then contracts say &ldquo;The Contractor&rdquo;,
+          lien waivers can say &ldquo;Owner&rdquo;, and invites and sub emails leave the name out.
+        </p>
+      )}
       {error && <p className="error">{error}</p>}
 
       {activeJobs.length > 0 && (
         <section className="card money-bars">
           <div className="money-legend small muted">
-            <span><i className="sw billed" />Billed</span><span><i className="sw left" />Left to complete</span><span><i className="sw over" />Over budget</span>
+            <span><i className="sw billed" />Billed</span><span><i className="sw left" />Still to come</span><span><i className="sw over" />Over budget</span><span><i className="sw track" />Under budget</span>
           </div>
           {activeJobs.map((j) => {
-            const m = moneyOf(j.id);
-            const over = m.left < 0;
-            const w = m.pct === null ? 0 : Math.min(m.pct, 100);
-            // Each label sits on its own color: "billed" on black, "left" on gold.
-            // When a piece is too thin to hold its label, the label goes just under the bar on that side.
-            const blackFits = w >= 22;
-            const goldFits = 100 - w >= 22;
+            const f = forecastBy.get(j.id)!;
+            const over = isOver(f);
+            const parts = barParts(f.budget, f.spent, f.projected);
+            const pct = f.budget ? Math.round((f.spent / f.budget) * 100) : null;
+            // Each label sits on its own color. When a piece is too thin to hold
+            // its label, the label goes just under the bar instead.
+            const blackFits = parts.black >= 22;
+            const goldFits = parts.gold >= 22;
+            const redFits = parts.red >= 22;
             return (
               <div key={j.id} className="money-row">
                 <div>
                   <Link href={`/projects/${j.id}/budget`} className="money-job">{j.name}</Link>
                   {estDone(j)}
                 </div>
-                {m.total ? (
+                {f.budget ? (
                   <div className="money-wrap">
-                    <div className={`money-bar${over ? " over" : ""}`} title={`${money(m.billed)} billed of ${money(m.total)}`}>
-                      <div className="billed" style={{ width: `${over ? 100 : w}%` }}>{over ? `${usd(m.billed)} billed · ${usd(-m.left)} over` : blackFits && `${usd(m.billed)} billed`}</div>
-                      {!over && <div className="left">{goldFits && `${usd(m.left)} left`}</div>}
+                    <div className="money-bar" title={`${money(f.spent)} billed, ${money(f.toCome)} still to come, budget ${money(f.budget)}`}>
+                      <div className="billed" style={{ width: `${parts.black}%` }}>{blackFits && `${usd(f.spent)} billed`}</div>
+                      {parts.gold > 0 && <div className="left">{goldFits && `${usd(f.toCome)} to come`}</div>}
+                      {parts.red > 0 && <div className="over-part" style={{ flex: `0 0 ${parts.red}%` }}>{redFits && `${usd(-f.variance)} over`}</div>}
+                      {parts.under > 0 && <div className="under-part" style={{ flex: `0 0 ${parts.under}%` }} title={`${money(f.variance)} under budget`} />}
                     </div>
-                    {!over && (
-                      <div className="money-under small">
-                        <span className={blackFits ? "fits" : ""}>{usd(m.billed)} billed</span>
-                        <span className={`gold-text${goldFits ? " fits" : ""}`}>{usd(m.left)} left</span>
-                      </div>
-                    )}
+                    <div className="money-under small">
+                      <span className={blackFits ? "fits" : ""}>{usd(f.spent)} billed</span>
+                      <span className={`gold-text${goldFits ? " fits" : ""}`}>{usd(f.toCome)} to come</span>
+                    </div>
+                    <div className={`small money-proj ${over ? "late" : "muted"}`}>
+                      <strong>Projected final {usd(f.projected)}</strong> · {over ? `${usd(-f.variance)} over` : f.variance >= 1 ? `${usd(f.variance)} under` : "on"} budget of {usd(f.budget)}
+                    </div>
                   </div>
-                ) : <div className="small muted">No budget yet · {usd(m.billed)} billed</div>}
-                <strong className={`money-pct${over ? " late" : m.pct === null ? " muted" : ""}`}>{m.pct !== null ? `${m.pct}%` : "—"}</strong>
+                ) : <div className="small muted">No budget yet · {usd(f.spent)} billed</div>}
+                <strong className={`money-pct${over ? " late" : pct === null ? " muted" : ""}`} title="Billed so far, as % of budget">{pct !== null ? `${pct}%` : "—"}</strong>
               </div>
             );
           })}
           <div className="money-total">
-            <span>All jobs: {usd(all.billed)} billed of {usd(all.total)}</span>
-            <span className={all.total - all.billed < 0 ? "late" : ""}>{all.total - all.billed < 0 ? `${usd(all.billed - all.total)} over` : `${usd(all.total - all.billed)} left`}{allPct !== null ? ` · ${allPct}%` : ""}</span>
+            <span>All jobs: {usd(all.billed)} billed · projected final {usd(all.projected)} of {usd(all.budget)} budget</span>
+            <span className={allDiff <= -1 ? "late" : ""}>{allDiff <= -1 ? `${usd(-allDiff)} over` : `${usd(allDiff)} under`}</span>
           </div>
         </section>
       )}
@@ -275,7 +308,16 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
 
       <h2>Every job</h2>
       <section className="card table-wrap">
-        {activeJobs.length === 0 ? <p className="muted">No active jobs yet. Start one on <Link href="/projects/new">Jobs → New job</Link>.</p> : (
+        {activeJobs.length === 0 ? (
+          jobs.length === 0 ? (
+            <p className="muted">No jobs yet. Start one on <Link href="/projects/new">Jobs → New job</Link>.</p>
+          ) : (
+            <p className="muted">
+              No job is set to Ready to build, Building or Punch list yet. Open a job on <Link href="/projects">Jobs</Link>{" "}
+              and change its status to show it here.
+            </p>
+          )
+        ) : (
           <table>
             <thead>
               <tr><th>Job</th><th>Status</th><th>Schedule</th><th className="right">Open items</th><th>Last daily log</th></tr>

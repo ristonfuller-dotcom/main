@@ -3,7 +3,8 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireStaff } from "@/lib/auth";
-import { num, text } from "@/lib/form";
+import { bool, num, text } from "@/lib/form";
+import { todayLocal } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
 
 function back(projectId: string, error?: string | null, ok?: string): never {
@@ -26,6 +27,8 @@ export async function saveBudgetLine(fd: FormData) {
     category: name,
     budgeted_cost: num(fd, "budgeted_cost"),
     committed_cost: num(fd, "committed_cost"),
+    // Only the Edit form carries the "finished" box; other forms leave it alone.
+    ...(text(fd, "has_finished") ? { finished: bool(fd, "finished") } : {}),
   };
   const { error } = id
     ? await supabase.from("budget_lines").update(fields).eq("id", id)
@@ -60,7 +63,8 @@ export async function addCost(fd: FormData) {
     project_id: projectId,
     budget_line_id: lineId,
     category,
-    entry_date: text(fd, "entry_date"),
+    // Undated costs drop out of date-based reviews: default to today (Alaska).
+    entry_date: text(fd, "entry_date") ?? todayLocal(),
     vendor: text(fd, "vendor"),
     invoice_no: text(fd, "invoice_no"),
     description: text(fd, "description"),

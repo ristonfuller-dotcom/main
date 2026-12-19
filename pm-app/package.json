@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:db": "bash scripts/test-db.sh",
-    "local": "next build && next start -H 127.0.0.1 -p 3000"
+    "local": "next build && next start -H 127.0.0.1 -p 3000",
+    "test:smoke": "node scripts/smoke-test.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.16.0",

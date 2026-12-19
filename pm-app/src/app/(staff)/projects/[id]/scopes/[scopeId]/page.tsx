@@ -1,9 +1,10 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { date, money } from "@/lib/format";
+import { date, money, todayLocal } from "@/lib/format";
 import { BID_STATUS_LABEL, SCOPE_BADGE, SCOPE_STATUS_LABEL } from "@/lib/subs";
 import { tradeMatches } from "@/lib/trades";
+import { growthOf, inviteHint, loadScorecardData, scorecards } from "@/lib/scorecard";
 import { awardBid, deleteScope, saveInvites, saveScope, setScopeStatus } from "../../../../subs/actions";
 import { deleteBidDoc, enterBidWithFile, inviteTrade, uploadBidDocs } from "../../../bid-actions";
 import { BidLeveling, ChecklistEditor, InviteTracker, type InviteRow } from "@/components/BidFollowUp";
@@ -39,7 +40,7 @@ export default async function ScopePage({
     supabase.from("documents").select("id, file_name, sub_bid_id").eq("project_id", id).eq("doc_kind", "bid_doc").is("scope_id", null).order("created_at"),
   ]);
   const bids = (bidRows ?? []) as Bid[];
-  const [{ data: bidDocs }, { data: itemRows }, { data: answerRows }, { data: mailRows }, { data: contractRows }] = await Promise.all([
+  const [{ data: bidDocs }, { data: itemRows }, { data: answerRows }, { data: mailRows }, { data: contractRows }, scData] = await Promise.all([
     bids.length
       ? supabase.from("documents").select("id, file_name, sub_bid_id").in("sub_bid_id", bids.map((b) => b.id))
       : Promise.resolve({ data: [] as Doc[] }),
@@ -49,7 +50,9 @@ export default async function ScopePage({
       : Promise.resolve({ data: [] as ChecklistAnswer[] }),
     supabase.from("email_log").select("sub_id, created_at, status, dedupe_key").eq("project_id", id).order("created_at"),
     supabase.from("subcontracts").select("id, sub_id, title, amount, sign_required, signed_at, signed_name, signed_how, sent_at").eq("scope_id", scopeId),
+    loadScorecardData(supabase),
   ]);
+  const cards = new Map(scorecards(scData, todayLocal(), todayLocal(30)).map((c) => [c.sub.id, c]));
   const items = (itemRows ?? []) as ChecklistItem[];
   const answers = (answerRows ?? []) as ChecklistAnswer[];
   const lastMail = new Map<string, { at: string; status: string }>();
@@ -65,7 +68,10 @@ export default async function ScopePage({
   const open = status === "draft" || status === "bidding";
   const draft = status === "draft";
   const trade = (scope.trade as string | null) ?? null;
-  const tradeSubs = (subs ?? []).filter((s) => tradeMatches(s.trade as string | null, trade ?? (scope.title as string)));
+  // Best subs first (by scorecard), so the ones worth inviting are on top.
+  const byScore = (a: { id: unknown; name: unknown }, b: { id: unknown; name: unknown }) =>
+    (cards.get(b.id as string)?.score ?? -1) - (cards.get(a.id as string)?.score ?? -1) || String(a.name).localeCompare(String(b.name));
+  const tradeSubs = (subs ?? []).filter((s) => tradeMatches(s.trade as string | null, trade ?? (scope.title as string))).sort(byScore);
   const otherSubs = (subs ?? []).filter((s) => !tradeSubs.includes(s));
   const live = bids.filter((b) => b.status !== "withdrawn");
   const low = live.length ? Math.min(...live.map((b) => Number(b.amount))) : null;
@@ -103,9 +109,14 @@ export default async function ScopePage({
   const inviteBox = (s: { id: unknown; name: unknown; trade: unknown; email: unknown }) => (
     <label key={s.id as string} className="check small" style={{ minWidth: 220 }}>
       <input type="checkbox" name="sub_ids" value={s.id as string} defaultChecked={invited.has(s.id as string)} />
-      {s.name as string}
-      {s.trade ? <span className="muted">({s.trade as string})</span> : null}
-      {!s.email ? <span className="muted">· no email</span> : null}
+      <span>
+        {s.name as string}
+        {s.trade ? <span className="muted"> ({s.trade as string})</span> : null}
+        {!s.email ? <span className="muted"> · no email</span> : null}
+        {cards.get(s.id as string) && inviteHint(cards.get(s.id as string)!) ? (
+          <span className="muted" style={{ display: "block" }} title="From their scorecard">{inviteHint(cards.get(s.id as string)!)}</span>
+        ) : null}
+      </span>
     </label>
   );
 
@@ -252,7 +263,22 @@ export default async function ScopePage({
                   const diff = low != null ? Number(b.amount) - low : 0;
                   return (
                     <tr key={b.id} className={b.status === "awarded" ? "awarded-row" : ""}>
-                      <td><Link href={`/subs/${b.sub_id}`}>{subName.get(b.sub_id)}</Link><div className="small muted">{date(b.submitted_at)}</div></td>
+                      <td>
+                        <Link href={`/subs/${b.sub_id}`}>{subName.get(b.sub_id)}</Link>
+                        <div className="small muted">{date(b.submitted_at)}</div>
+                        {(() => {
+                          const c = cards.get(b.sub_id);
+                          // Their other contracts only, so this package's own contract doesn't grade itself.
+                          const g = c ? growthOf(c.contracts.filter((k) => k.scope_id !== scopeId)).growth : null;
+                          if (!c || (c.grade == null && g == null)) return null;
+                          return (
+                            <div className="small muted" title="From their scorecard">
+                              {c.grade ? <>Grade <strong>{c.grade}</strong></> : null}
+                              {g != null ? `${c.grade ? " · " : ""}other contracts ended ${g >= 0 ? "+" : ""}${Math.round(g * 100)}% vs bid` : ""}
+                            </div>
+                          );
+                        })()}
+                      </td>
                       <td className="right"><strong>{money(b.amount)}</strong></td>
                       <td className="right small">{diff === 0 ? <span className="badge signed">Low</span> : `+${money(diff)}`}</td>
                       {sf ? <td className="right small">{money(Number(b.amount) / sf)}</td> : null}

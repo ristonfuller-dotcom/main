@@ -5,6 +5,7 @@ import { getProfile } from "@/lib/auth";
 import { CONTRACT_TYPE_LABEL, ESTIMATE_STATUS_LABEL, PROJECT_STATUS_LABEL, date, money, pct } from "@/lib/format";
 import type { Client, Estimate, Project } from "@/lib/types";
 import { loadBudget } from "@/lib/budget";
+import { ProjectedFinal } from "@/components/ProjectedFinal";
 import { round2 } from "@/lib/estimate-math";
 import { deleteProject, updateProject } from "../actions";
 import { createEstimate } from "../../estimates/actions";
@@ -15,6 +16,7 @@ import { ProjectTabs } from "./ProjectTabs";
 import { clientFeaturesOn } from "@/lib/settings";
 import { ExpandRow } from "@/components/ExpandRow";
 import { WaitingCard } from "@/components/WaitingCard";
+import { payBlockers } from "@/lib/pay-check";
 import { jobPipeline, pipelineTotals, type PipeBid, type PipeContract, type PipeInvoice, type PipeScope } from "@/lib/pipeline";
 
 export default async function ProjectPage({
@@ -43,7 +45,7 @@ export default async function ProjectPage({
     supabase.from("scopes").select("id, title, trade, status").eq("project_id", id).order("created_at"),
     supabase.from("equipment").select(EQUIPMENT_COLUMNS).eq("project_id", id).order("name"),
     clientFeaturesOn(),
-    supabase.from("subcontracts").select("id, scope_id, sub_id, title, amount").eq("project_id", id).order("created_at"),
+    supabase.from("subcontracts").select("id, scope_id, sub_id, title, amount, sent_at, signed_at, sign_required").eq("project_id", id).order("created_at"),
     supabase.from("sub_invoices").select("id, subcontract_id, invoice_no, invoice_date, due_date, period_from, period_to, notes, description, paid_date, paid_ref, amount, status, retainage_held, is_retainage_release").eq("project_id", id).order("invoice_date"),
     supabase.from("subs").select("id, name"),
   ]);
@@ -57,13 +59,15 @@ export default async function ProjectPage({
     : [{ data: [] }, { data: [] }];
   const invitedCount = new Map<string, number>();
   for (const i of invites ?? []) invitedCount.set(i.scope_id as string, (invitedCount.get(i.scope_id as string) ?? 0) + 1);
+  const approvedIds = ((subInv ?? []) as { id: string; status: string }[]).filter((i) => i.status === "approved").map((i) => i.id);
+  const held = approvedIds.length ? await payBlockers(supabase, approvedIds) : new Map<string, string[]>();
   const pipe = jobPipeline(
     id,
     scopeRows,
     (bids ?? []) as PipeBid[],
     invitedCount,
     (contracts ?? []) as PipeContract[],
-    (subInv ?? []) as PipeInvoice[],
+    ((subInv ?? []) as PipeInvoice[]).map((i) => ({ ...i, held: (held.get((i as unknown as { id: string }).id)?.length ?? 0) > 0 })),
     new Map((subs ?? []).map((x) => [x.id as string, x.name as string])),
   );
   const pt = pipelineTotals(pipe);
@@ -149,6 +153,9 @@ export default async function ProjectPage({
           </div>
         </div>
         <div className="row">
+          <Link className="btn" href={`/projects/new/like?from=${p.id}`} title="New job with this job's bid packages, schedule and a starting budget">
+            Start a job like this
+          </Link>
           {c ? (
             <form action={createEstimate}>
               <input type="hidden" name="project_id" value={p.id} />
@@ -237,6 +244,8 @@ export default async function ProjectPage({
           </div>
         )}
       </section>
+
+      <ProjectedFinal f={budget.forecast} jobDone={budget.jobDone} budgetHref={`/projects/${p.id}/budget`} sf={sf} />
 
       <div className="stats" style={{ marginBottom: "1rem" }}>
         {c ? (

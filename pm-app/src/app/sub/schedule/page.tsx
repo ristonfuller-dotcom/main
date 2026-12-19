@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { requireSub } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { date, todayLocal } from "@/lib/format";
@@ -44,7 +43,6 @@ export default async function SubSchedulePage() {
 
   return (
     <>
-      <div className="crumbs"><Link href="/sub">My work</Link></div>
       <h1>Job schedule</h1>
       <p className="muted" style={{ marginTop: 0 }}>
         This is the current schedule, straight from the office. When a date moves, it moves here too. Your work is in gold.

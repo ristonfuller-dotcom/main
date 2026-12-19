@@ -176,6 +176,8 @@ export function BidLeveling({
   const by = new Map(answers.map((a) => [`${a.bid_id}:${a.item_id}`, a]));
   const lowTotal = Math.min(...level.map((l) => l.total));
   const gaps = items.filter((i) => !i.is_alternate && bids.some((b) => by.get(`${b.id}:${i.id}`)?.answer === "out"));
+  // Bids typed in from a phone call or email (or sent before the checklist changed) have blanks.
+  const unanswered = bids.filter((b) => items.some((i) => !i.is_alternate && !by.get(`${b.id}:${i.id}`)));
   const cell = (bidId: string, itemId: string) => {
     const a = by.get(`${bidId}:${itemId}`);
     if (!a) return <span className="muted">No answer</span>;
@@ -202,8 +204,14 @@ export function BidLeveling({
           <strong>Scope gap:</strong> {gaps.map((g) => g.label).join(", ")} {gaps.length === 1 ? "is" : "are"} left out of at least one bid. Ask
           that sub to price it, or plan to buy it separately.
         </p>
-      ) : (
+      ) : unanswered.length === 0 ? (
         <p className="small muted" style={{ marginTop: 0 }}>Every bid covers every checklist item.</p>
+      ) : null}
+      {unanswered.length > 0 && (
+        <p className="small muted" style={{ marginTop: 0 }}>
+          Checklist items with no answer from {unanswered.map((b) => subName.get(b.sub_id) ?? "a sub").join(", ")} (typed-in bids
+          and older bids have none). Check their PDF or ask them what&apos;s included before you award.
+        </p>
       )}
       <div className="table-wrap">
         <table>

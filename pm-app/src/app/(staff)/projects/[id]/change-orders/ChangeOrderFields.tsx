@@ -21,10 +21,10 @@ export function ChangeOrderFields({ co, lines, contracts, hasClient }: { co?: Ch
         </select>
       </label>
       <label>New line name<input name="new_category" defaultValue={co?.new_category ?? ""} placeholder="Uses the title if blank" /></label>
-      <label>Our cost change ($)<input name="cost_change" type="number" step="0.01" defaultValue={co?.cost_change ?? ""} placeholder="e.g. 4000 or -1500" /></label>
+      <label>Our cost change ($)<input name="cost_change" inputMode="decimal" defaultValue={co?.cost_change ?? ""} placeholder="e.g. 4000 or -1500" /></label>
       <label>
         Client price change ($)
-        <input name="price_change" type="number" step="0.01" defaultValue={co?.price_change ?? ""} placeholder={hasClient ? "What the client pays" : "0 for in-house jobs"} />
+        <input name="price_change" inputMode="decimal" defaultValue={co?.price_change ?? ""} placeholder={hasClient ? "What the client pays" : "0 for in-house jobs"} />
       </label>
       <label>Schedule change (days)<input name="days_change" type="number" step="1" defaultValue={co?.days_change ?? ""} /></label>
       {contracts.length > 0 && (
@@ -38,7 +38,7 @@ export function ChangeOrderFields({ co, lines, contracts, hasClient }: { co?: Ch
               ))}
             </select>
           </label>
-          <label>Sub contract change ($)<input name="sub_change" type="number" step="0.01" defaultValue={co?.sub_change ?? ""} /></label>
+          <label>Sub contract change ($)<input name="sub_change" inputMode="decimal" defaultValue={co?.sub_change ?? ""} /></label>
         </>
       )}
     </div>

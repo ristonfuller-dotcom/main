@@ -960,7 +960,8 @@ d("database rules", () => {
       const pay = "update sub_invoices set status = 'paid', paid_date = current_date where id = $1";
       await expect(as(crew, pay, [i1.id])).rejects.toThrow(/Not ready to pay Mat-Su Framing invoice F-1: Lien waiver for this invoice/);
       await as(subUser, "select sub_set_waiver($1, 'conditional')", [i1.id]);
-      await as(crew, pay, [i1.id]);
+      // An earlier payment (bills paid the same day count as one check, see pay-together.test.ts).
+      await as(crew, "update sub_invoices set status = 'paid', paid_date = current_date - 3 where id = $1", [i1.id]);
 
       await as(subUser, "select submit_sub_invoice($1, 'F-2', current_date, 40000, 'Roof framing')", [contract]);
       const [i2] = await admin<{ id: string }>("select id from sub_invoices where subcontract_id = $1 and invoice_no = 'F-2'", [contract]);
@@ -974,7 +975,7 @@ d("database rules", () => {
       await admin("update subs set insurance_expires = current_date + 200 where id = $1", [sub]);
       const [{ sub_invoice_pay_blockers: b2 }] = await as<{ sub_invoice_pay_blockers: string[] }>(crew, "select sub_invoice_pay_blockers($1)", [i2.id]);
       expect(b2).toEqual([]);
-      await as(crew, pay, [i2.id]);
+      await as(crew, "update sub_invoices set status = 'paid', paid_date = current_date - 1 where id = $1", [i2.id]);
       await expect(as(otherUser, "select sub_set_waiver($1, 'unconditional')", [i2.id])).rejects.toThrow(/Invoice not found/);
     });
 
@@ -1073,6 +1074,77 @@ d("database rules", () => {
       await expect(db.query("select * from project_totals")).rejects.toThrow(/permission denied/);
       await db.query("rollback");
     });
+  });
+
+  it("starts a new job like a past one in one step, and only for staff", async () => {
+    const [src] = await as<{ id: string }>(crew, "insert into projects (name, square_feet, project_type, lender) values ('Bldg A', 8000, 'Flex', 'Northrim') returning id");
+    const [s] = await as<{ id: string }>(crew, "insert into subs (name, trade) values ('Like Framing', 'Framing') returning id");
+    const [sc] = await as<{ id: string }>(crew, "insert into scopes (project_id, title, trade, status) values ($1, 'Framing labor', 'Framing', 'bidding') returning id", [src.id]);
+    await as(crew, "insert into scope_items (scope_id, label, sort) values ($1, 'Stairs', 0), ($1, 'Blocking', 1)", [sc.id]);
+    await as(crew, "insert into scope_invites (scope_id, sub_id) values ($1, $2)", [sc.id, s.id]);
+    await as(crew, "insert into sub_bids (scope_id, sub_id, amount) values ($1, $2, 99000)", [sc.id, s.id]);
+    const tasks = JSON.stringify([
+      { key: "t1", after_key: null, name: "Foundation", sub_id: null, start_date: "2027-05-03", end_date: "2027-05-16", planned_days: 14, sort: 0 },
+      { key: "t2", after_key: "t1", name: "Framing", sub_id: s.id, start_date: "2027-05-17", end_date: "2027-06-15", planned_days: 30, sort: 1 },
+      { key: "t3", after_key: null, name: "MEA power", sub_id: null, start_date: null, end_date: null, planned_days: 5, sort: 2 },
+      { key: "t4", after_key: "t3", name: "Energize", sub_id: null, start_date: null, end_date: null, planned_days: 2, sort: 3 },
+    ]);
+    const budget = JSON.stringify([{ category: "Framing", amount: 150000 }, { category: "Concrete", amount: 75000 }, { category: "", amount: 5 }, { category: "Zero", amount: 0 }]);
+    const args = [src.id, "Bldg B", 4000, 2, true, true, "2027-04-01", tasks, budget];
+    const call = "select start_job_like($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb) as id";
+
+    await expect(as(stranger, call, args)).rejects.toThrow(/staff/);
+
+    const [{ id }] = await as<{ id: string }>(crew, call, args);
+    const [p] = await admin<Record<string, unknown>>("select name, status, square_feet, units, project_type, lender, started_from_project_id from projects where id = $1", [id]);
+    expect(p).toMatchObject({ name: "Bldg B", status: "lead", units: 2, project_type: "Flex", lender: "Northrim", started_from_project_id: src.id });
+    expect(Number(p.square_feet)).toBe(4000);
+
+    const scopes = await admin<{ id: string; status: string; bid_due: string }>("select id, status, to_char(bid_due, 'YYYY-MM-DD') as bid_due from scopes where project_id = $1", [id]);
+    expect(scopes).toHaveLength(1);
+    expect(scopes[0]).toMatchObject({ status: "draft", bid_due: "2027-04-01" });
+    expect(await admin("select label from scope_items where scope_id = $1 order by sort", [scopes[0].id])).toEqual([{ label: "Stairs" }, { label: "Blocking" }]);
+    expect(await admin("select sub_id from scope_invites where scope_id = $1", [scopes[0].id])).toEqual([{ sub_id: s.id }]);
+    // Bids and prices never come along.
+    expect(await admin("select id from sub_bids where scope_id = $1", [scopes[0].id])).toHaveLength(0);
+
+    const t = await admin<{ name: string; start: string | null; after: string | null; planned_days: number; sub_id: string | null; base: string | null }>(
+      `select t.name, to_char(t.start_date, 'YYYY-MM-DD') as start, a.name as after, t.planned_days, t.sub_id, to_char(t.baseline_start, 'YYYY-MM-DD') as base
+         from schedule_tasks t left join schedule_tasks a on a.id = t.after_task_id where t.project_id = $1 order by t.sort`,
+      [id],
+    );
+    expect(t).toEqual([
+      { name: "Foundation", start: "2027-05-03", after: null, planned_days: 14, sub_id: null, base: "2027-05-03" },
+      { name: "Framing", start: "2027-05-17", after: "Foundation", planned_days: 30, sub_id: s.id, base: "2027-05-17" },
+      { name: "MEA power", start: null, after: null, planned_days: 5, sub_id: null, base: null },
+      { name: "Energize", start: null, after: "MEA power", planned_days: 2, sub_id: null, base: null },
+    ]);
+    // A fresh job starts with a clean change history.
+    expect(await admin("select id from schedule_task_changes where project_id = $1", [id])).toHaveLength(0);
+    // When the undated task gets dates, the one waiting on it follows.
+    await as(crew, "update schedule_tasks set start_date = '2027-07-01', end_date = '2027-07-05' where project_id = $1 and name = 'MEA power'", [id]);
+    const [en] = await admin<{ s: string }>("select to_char(start_date, 'YYYY-MM-DD') as s from schedule_tasks where project_id = $1 and name = 'Energize'", [id]);
+    expect(en.s).toBe("2027-07-06");
+
+    const b = await admin<{ category: string; budgeted_cost: string; source: string }>("select category, budgeted_cost, source from budget_lines where project_id = $1 order by sort", [id]);
+    expect(b.map((r) => [r.category, Number(r.budgeted_cost), r.source])).toEqual([["Framing", 150000, "manual"], ["Concrete", 75000, "manual"]]);
+
+    // Without packages or invites: nothing from the bid side comes along.
+    const [{ id: id2 }] = await as<{ id: string }>(crew, call, [src.id, "Bldg C", null, null, false, false, null, "[]", "[]"]);
+    expect(await admin("select id from scopes where project_id = $1", [id2])).toHaveLength(0);
+    await expect(as(crew, call, [src.id, "  ", null, null, false, false, null, "[]", "[]"])).rejects.toThrow(/name/);
+    await admin("delete from projects where id = any($1)", [[id, id2, src.id]]);
+    await admin("delete from subs where id = $1", [s.id]);
+  });
+
+  it("keeps who-owns-it notes for staff only", async () => {
+    const [j] = await as<{ id: string }>(crew, "insert into projects (name) values ('Map job') returning id");
+    await as(crew, "insert into scope_map_owners (project_id, item_key, handled_by) values ($1, 'temp power', 'Us')", [j.id]);
+    expect(await as(crew, "select handled_by from scope_map_owners where project_id = $1", [j.id])).toEqual([{ handled_by: "Us" }]);
+    expect(await as(stranger, "select * from scope_map_owners")).toEqual([]);
+    await expect(as(stranger, "insert into scope_map_owners (project_id, item_key, handled_by) values ($1, 'x', 'Me')", [j.id])).rejects.toThrow();
+    await expect(as(crew, "insert into scope_map_owners (project_id, item_key, handled_by) values ($1, 'y', '  ')", [j.id])).rejects.toThrow();
+    await admin("delete from projects where id = $1", [j.id]);
   });
 
   it("anonymous visitors get nothing", async () => {
