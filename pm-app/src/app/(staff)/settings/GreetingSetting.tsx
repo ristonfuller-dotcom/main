@@ -8,7 +8,7 @@ import { removeGreetingAudio, uploadGreetingAudio } from "./actions";
 type GreetFile = { id: string; file_name: string } | null;
 
 /** Settings > Jarvis greeting: on/off and sound for this device, your own music and voice files, test buttons. */
-export function GreetingSetting({ fullName, music, voice }: { fullName: string | null; music: GreetFile; voice: GreetFile }) {
+export function GreetingSetting({ fullName, music, voice, night: nightFile }: { fullName: string | null; music: GreetFile; voice: GreetFile; night: GreetFile }) {
   const [on, setOn] = useState(true);
   const [sound, setSound] = useState<GreetSound>("deep-space");
   const [ready, setReady] = useState(false);
@@ -53,7 +53,9 @@ export function GreetingSetting({ fullName, music, voice }: { fullName: string |
         <p className="small muted" style={{ margin: "0.25rem 0 0" }}>
           Mornings (4 AM to noon, Alaska time), the first time you open Job Manager, {opening} plays, then {says} If your browser holds the
           sound back, it plays on your first click on the page. At your evening shutdown, press <strong>Good night</strong> on the Today page
-          and Jarvis says &ldquo;{night}&rdquo; On/off and the sound are set separately on each computer or phone.
+          and {nightFile ? "your recorded good night plays." : <>Jarvis says &ldquo;{night}&rdquo;</>} Upload your recordings below so every
+          line is in your Jarvis voice; anything without a recording uses the computer voice. On/off and the sound are set separately on each
+          computer or phone.
         </p>
       </div>
       <div className="row" style={{ alignItems: "center", gap: "1rem", flexWrap: "wrap" }}>
@@ -107,9 +109,9 @@ export function GreetingSetting({ fullName, music, voice }: { fullName: string |
         kind="greeting_audio"
         title="Opening music"
         file={music}
-        using="Plays first each morning"
+        using="Plays first each morning (first 45 seconds: 20 loud, then a slow 25-second fade)"
         removeLabel="Remove, use the built-in sound"
-        help="Upload an MP3, WAV or M4A file (up to 15 MB). It plays at full volume first, in place of the built-in sound. A short clip works best: Jarvis waits for it to finish."
+        help="Upload an MP3, WAV or M4A file (up to 15 MB). It plays first, in place of the built-in sound: just the first 45 seconds, full volume for 20 seconds, then a slow fade over 25. Jarvis comes in 5 seconds into the fade and the music drops to a quarter volume under the voice."
       />
       <GreetingFileSlot
         kind="greeting_voice"
@@ -117,7 +119,15 @@ export function GreetingSetting({ fullName, music, voice }: { fullName: string |
         file={voice}
         using="Plays after the opening music, in place of the computer voice"
         removeLabel="Remove, use the computer voice"
-        help={`Upload a recording (MP3, WAV or M4A, up to 15 MB). It plays after the opening music, in place of the computer voice saying "${morning}" Good night always uses the computer voice.`}
+        help={`Upload a recording (MP3, WAV or M4A, up to 15 MB). It plays after the opening music, in place of the computer voice saying "${morning}"`}
+      />
+      <GreetingFileSlot
+        kind="greeting_night"
+        title="Jarvis's good night voice"
+        file={nightFile}
+        using="Plays when you press Good night, in place of the computer voice"
+        removeLabel="Remove, use the computer voice"
+        help={`Upload a recording (MP3, WAV or M4A, up to 15 MB). It plays when you press Good night on the Today page, in place of the computer voice saying "${night}"`}
       />
       <p className="small muted" style={{ margin: 0 }}>
         Only upload audio you have the right to use. Your files stay in Job Manager&apos;s own storage.
@@ -134,7 +144,7 @@ function GreetingFileSlot({
   removeLabel,
   help,
 }: {
-  kind: "greeting_audio" | "greeting_voice";
+  kind: "greeting_audio" | "greeting_voice" | "greeting_night";
   title: string;
   file: GreetFile;
   using: string;

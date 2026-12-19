@@ -80,8 +80,8 @@ export async function attachOwnerFile(supabase: DB, file: File, projectId: strin
 const AUDIO = new Set(["audio/mpeg", "audio/mp3", "audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave", "audio/mp4", "audio/x-m4a", "audio/aac", "audio/ogg", "audio/webm"]);
 const AUDIO_EXT = /\.(mp3|wav|m4a|aac|ogg|webm)$/i;
 
-/** The two greeting files (Settings > Jarvis greeting): the opening music, and Jarvis's morning voice. */
-export const GREETING_KINDS = ["greeting_audio", "greeting_voice"] as const;
+/** The greeting files (Settings > Jarvis greeting): the opening music, and Jarvis's recorded morning and good night voice. */
+export const GREETING_KINDS = ["greeting_audio", "greeting_voice", "greeting_night"] as const;
 export type GreetingKind = (typeof GREETING_KINDS)[number];
 export const isGreetingKind = (k: unknown): k is GreetingKind => GREETING_KINDS.includes(k as GreetingKind);
 
@@ -101,7 +101,7 @@ export async function greetingFiles(supabase: DB): Promise<Record<GreetingKind, 
     const r = rows.find((d) => d.doc_kind === k);
     return r ? { id: r.id, file_name: r.file_name } : null;
   };
-  return { greeting_audio: pick("greeting_audio"), greeting_voice: pick("greeting_voice") };
+  return { greeting_audio: pick("greeting_audio"), greeting_voice: pick("greeting_voice"), greeting_night: pick("greeting_night") };
 }
 
 /** The owner's own greeting sound (Settings > Jarvis greeting). MP3, WAV, M4A or OGG, up to 15 MB. */

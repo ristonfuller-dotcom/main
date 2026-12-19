@@ -7,6 +7,7 @@ import { date, localDate, money, PROJECT_STATUS_LABEL, todayLocal, type ProjectS
 import { JobPicker } from "@/components/JobPicker";
 import { WaitingCard } from "@/components/WaitingCard";
 import { GoodNightButton } from "@/components/MorningGreeting";
+import { greetingFiles } from "@/lib/files";
 import { guessJob } from "@/lib/guess-job";
 import { dueBy, myList, needsAttention } from "@/lib/today";
 import { loadBudget } from "@/lib/budget";
@@ -124,6 +125,8 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
 
   // Owner only: the company name goes on contracts, lien waivers, invites and sub emails.
   const { data: company } = me.role === "owner" ? await supabase.from("company_settings").select("name").maybeSingle() : { data: null };
+  // Owner only: the recorded good night voice for the Good night button, if uploaded in Settings.
+  const night = me.role === "owner" ? (await greetingFiles(supabase)).greeting_night : null;
   const noCompanyName = me.role === "owner" && (!company?.name?.trim() || company.name.trim() === "Your Company");
 
   // Jobs you can put an item on (plus whatever job an item is already on).
@@ -171,7 +174,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
           <h1>Today</h1>
           <p className="muted small" style={{ margin: "0.25rem 0 0" }}>{new Date(`${today}T12:00:00`).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })} · {me.full_name || me.email}</p>
         </div>
-        {me.role === "owner" ? <GoodNightButton fullName={me.full_name ?? null} /> : null}
+        {me.role === "owner" ? <GoodNightButton fullName={me.full_name ?? null} voiceUrl={night ? `/files/${night.id}` : null} /> : null}
       </div>
       {noCompanyName && (
         <p className="notice small">

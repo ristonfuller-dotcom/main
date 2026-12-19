@@ -12,7 +12,10 @@ import {
   alaskaHour,
   greetingLine,
   isMorning,
+  openingTimeline,
+  openingVolume,
   soundFor,
+  volumeAt,
 } from "@/lib/greeting";
 
 const SOUNDS: Record<GreetSound, ((ctx: BaseAudioContext) => number) | null> = {
@@ -137,6 +140,8 @@ export function playGreeting(plan: GreetingPlan, opts: { ctx?: Ctx | null; onEnd
   const synth = typeof window !== "undefined" ? window.speechSynthesis : undefined;
   const timers: number[] = [];
   const stoppers: (() => void)[] = [];
+  // Resolves once the opening music has fully faded out, so the end of the voice doesn't cut it off.
+  let musicDone: Promise<void> = Promise.resolve();
   let stopped = false;
   let settled = false;
   let spoke = false;
@@ -187,7 +192,7 @@ export function playGreeting(plan: GreetingPlan, opts: { ctx?: Ctx | null; onEnd
     u.rate = natural ? 0.98 : 0.9;
     u.pitch = natural ? 1 : 0.92;
     u.onstart = () => settle(true);
-    u.onend = finish;
+    u.onend = () => void musicDone.then(finish);
     u.onerror = finish;
     synth.speak(u);
     timers.push(window.setTimeout(finish, 15000)); // some browsers never report the end of blocked speech; finish cancels it
@@ -212,8 +217,14 @@ export function playGreeting(plan: GreetingPlan, opts: { ctx?: Ctx | null; onEnd
 
   const sleep = (seconds: number) => new Promise<void>((r) => timers.push(window.setTimeout(r, seconds * 1000)));
 
-  /** Plays one uploaded file to the end. False if it couldn't start. */
-  const playFile = async (url: string): Promise<boolean> => {
+
+  /**
+   * Plays one uploaded file. False if it couldn't start.
+   * A voice plays to its end. The opening music plays only its first 45 seconds, full volume for 20,
+   * then a slow fade over the last 25, dipping to a quarter volume as the voice comes in (5 seconds into the
+   * fade) while the music keeps fading underneath.
+   */
+  const playFile = async (url: string, opening = false): Promise<boolean> => {
     try {
       if (ctx) {
         if (!(await awake(ctx, resumed))) return false;
@@ -221,12 +232,26 @@ export function playGreeting(plan: GreetingPlan, opts: { ctx?: Ctx | null; onEnd
         if (stopped) return false;
         const src = ctx.createBufferSource();
         src.buffer = buf;
-        src.connect(ctx.destination);
+        const gain = ctx.createGain();
+        src.connect(gain);
+        gain.connect(ctx.destination);
         const ended = new Promise<void>((r) => (src.onended = () => r()));
-        src.start();
         stoppers.push(() => src.stop());
+        if (!opening) {
+          src.start();
+          settle(true);
+          await ended;
+          return true;
+        }
+        const { length, voiceAt } = openingTimeline(buf.duration);
+        const t0 = ctx.currentTime;
+        const [[, first], ...rest] = openingVolume(buf.duration);
+        gain.gain.setValueAtTime(first, t0);
+        for (const [t, v] of rest) gain.gain.linearRampToValueAtTime(v, t0 + t);
+        src.start(t0, 0, length);
         settle(true);
-        await ended;
+        musicDone = ended;
+        await sleep(voiceAt);
         return true;
       }
       const el = new Audio(url);
@@ -239,7 +264,25 @@ export function playGreeting(plan: GreetingPlan, opts: { ctx?: Ctx | null; onEnd
       await el.play();
       if (stopped) return false;
       settle(true);
-      await ended;
+      if (!opening) {
+        await ended;
+        return true;
+      }
+      // No Web Audio: step the volume down by hand.
+      const { length, voiceAt } = openingTimeline(el.duration);
+      const volume = openingVolume(el.duration);
+      const began = performance.now();
+      const tick = window.setInterval(() => {
+        const t = (performance.now() - began) / 1000;
+        if (t >= length) {
+          el.pause();
+          return window.clearInterval(tick);
+        }
+        el.volume = Math.min(1, Math.max(0, volumeAt(volume, t)));
+      }, 100);
+      stoppers.push(() => window.clearInterval(tick));
+      musicDone = Promise.race([ended, sleep(length)]);
+      await sleep(voiceAt);
       return true;
     } catch {
       return false;
@@ -247,11 +290,10 @@ export function playGreeting(plan: GreetingPlan, opts: { ctx?: Ctx | null; onEnd
   };
 
   void (async () => {
-    // 1. The opening: the owner's music, else the built-in sound.
-    const opened = plan.audioUrl ? await playFile(plan.audioUrl) : false;
+    // 1. The opening: the owner's music (first 45 seconds, fading), else the built-in sound.
+    const opened = plan.audioUrl ? await playFile(plan.audioUrl, true) : false;
     if (stopped) return;
-    if (opened) await sleep(0.4);
-    else {
+    if (!opened) {
       const play = SOUNDS[plan.sound];
       if (ctx && play && (await awake(ctx, resumed))) {
         try {
@@ -262,10 +304,10 @@ export function playGreeting(plan: GreetingPlan, opts: { ctx?: Ctx | null; onEnd
       }
     }
     if (stopped) return;
-    // 2. The voice: the owner's recording, else the computer voice.
-    if (plan.voiceUrl && (await playFile(plan.voiceUrl))) return finish();
+    // 2. The voice (over the fading music, if any): the owner's recording, else the computer voice.
+    if (plan.voiceUrl && (await playFile(plan.voiceUrl))) return void musicDone.then(finish);
     if (stopped) return;
-    await sleep(0.3);
+    if (!opened) await sleep(0.3);
     speak();
   })();
 
@@ -348,9 +390,15 @@ export function MorningGreeting({ fullName, audioUrl, voiceUrl }: { fullName: st
   );
 }
 
-/** Today page, owners only: press it at the evening shutdown and Jarvis says good night. */
-export function GoodNightButton({ fullName }: { fullName: string | null }) {
+/**
+ * Today page, owners only: press it at the evening shutdown and Jarvis says good night,
+ * in the owner's recorded good night voice if one was uploaded, else the computer voice.
+ */
+export function GoodNightButton({ fullName, voiceUrl }: { fullName: string | null; voiceUrl: string | null }) {
   const [playing, setPlaying] = useState(false);
+  useEffect(() => {
+    if (voiceUrl) void preloadAudio(voiceUrl).catch(() => {});
+  }, [voiceUrl]);
   return (
     <button
       type="button"
@@ -360,7 +408,7 @@ export function GoodNightButton({ fullName }: { fullName: string | null }) {
       onClick={() => {
         if (playing) return stopGreeting();
         setPlaying(true);
-        void playGreeting({ line: greetingLine(fullName, "night"), sound: "none" }, { onEnd: () => setPlaying(false) });
+        void playGreeting({ line: greetingLine(fullName, "night"), sound: "none", voiceUrl }, { onEnd: () => setPlaying(false) });
       }}
     >
       {playing ? "Stop" : "Good night"}

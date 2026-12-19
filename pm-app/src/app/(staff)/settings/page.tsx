@@ -84,7 +84,7 @@ export default async function SettingsPage({
         </div>
       </form>
 
-      {isOwner ? <GreetingSetting fullName={me.full_name ?? null} music={greet?.greeting_audio ?? null} voice={greet?.greeting_voice ?? null} /> : null}
+      {isOwner ? <GreetingSetting fullName={me.full_name ?? null} music={greet?.greeting_audio ?? null} voice={greet?.greeting_voice ?? null} night={greet?.greeting_night ?? null} /> : null}
 
       {online ? (
         <form action={changeMyPassword} className="card stack" id="password">

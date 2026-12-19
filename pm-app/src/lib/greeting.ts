@@ -29,6 +29,50 @@ export function isMorning(hour: number): boolean {
   return hour >= MORNING_FROM && hour < MORNING_UNTIL;
 }
 
+/**
+ * The opening music: only its first 45 seconds play, at full volume for 20 seconds, then a slow fade
+ * out over the last 25. Jarvis's morning voice comes in 5 seconds into the fade (at 25 seconds),
+ * over the music. A clip shorter than 45 seconds fades over what it has.
+ */
+export const OPENING_SECONDS = 45;
+export const OPENING_FADE_SECONDS = 25;
+export const VOICE_INTO_FADE_SECONDS = 5;
+export function openingTimeline(clipSeconds: number): { length: number; fadeStart: number; voiceAt: number } {
+  const length = Math.max(0, Math.min(OPENING_SECONDS, Number.isFinite(clipSeconds) ? clipSeconds : OPENING_SECONDS));
+  const fadeStart = Math.max(0, length - OPENING_FADE_SECONDS);
+  const voiceAt = Math.min(length, fadeStart + VOICE_INTO_FADE_SECONDS);
+  return { length, fadeStart, voiceAt };
+}
+
+/** When Jarvis starts talking, the music dips to a quarter volume within a second, then keeps fading to silence. */
+export const VOICE_DUCK_LEVEL = 0.25;
+export const VOICE_DUCK_SECONDS = 1;
+
+/** The opening music's volume over time, as [seconds, volume 0-1] points joined by straight lines. */
+export function openingVolume(clipSeconds: number): [number, number][] {
+  const { length, fadeStart, voiceAt } = openingTimeline(clipSeconds);
+  const slowFade = (t: number) => (t <= fadeStart ? 1 : Math.max(0, 1 - (t - fadeStart) / Math.max(0.001, length - fadeStart)));
+  const duckAt = Math.min(length, voiceAt + VOICE_DUCK_SECONDS);
+  return [
+    [0, 1],
+    [fadeStart, 1],
+    [voiceAt, slowFade(voiceAt)],
+    [duckAt, Math.min(VOICE_DUCK_LEVEL, slowFade(duckAt))],
+    [length, 0],
+  ];
+}
+
+/** The volume at a moment, from openingVolume's points. */
+export function volumeAt(points: [number, number][], t: number): number {
+  if (t <= points[0][0]) return points[0][1];
+  for (let i = 1; i < points.length; i++) {
+    const [t1, v1] = points[i];
+    const [t0, v0] = points[i - 1];
+    if (t <= t1) return t1 === t0 ? v1 : v0 + ((v1 - v0) * (t - t0)) / (t1 - t0);
+  }
+  return points[points.length - 1][1];
+}
+
 /** "Mr. Fuller" from a full name; Fuller when the name is blank (both owners are Fullers). */
 export function mrName(fullName: string | null | undefined): string {
   const parts = (fullName ?? "").trim().split(/\s+/).filter(Boolean);
