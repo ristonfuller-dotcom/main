@@ -18,7 +18,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     return new NextResponse(new Uint8Array(bytes), {
       headers: {
         "Content-Type": doc.content_type as string,
-        "Content-Disposition": `inline; filename="${String(doc.file_name).replace(/["\\\r\n]/g, "_")}"`,
+        "Content-Disposition": contentDisposition(String(doc.file_name)),
         "X-Content-Type-Options": "nosniff",
         "Cache-Control": "private, no-store",
       },
@@ -26,4 +26,14 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   } catch {
     return new NextResponse("File is missing", { status: 404 });
   }
+}
+
+/**
+ * Header values must be plain ASCII, so a name like "AC⧸DC.mp3" or "Riston’s invoice.pdf" made the
+ * response throw (and the file showed as missing). Plain-ASCII fallback, plus the real name encoded (RFC 6266).
+ */
+function contentDisposition(name: string): string {
+  const ascii = name.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_") || "file";
+  const encoded = encodeURIComponent(name).replace(/['()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase());
+  return `inline; filename="${ascii}"; filename*=UTF-8''${encoded}`;
 }
