@@ -12,7 +12,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { STOP_WORDS, sentences } from "@/lib/jarvis/speech";
-import { pickVoice, playArrival } from "./MorningGreeting";
+import { pickVoice } from "./jarvis-voice";
+import { GREETING_ENDED, greetingPending } from "./MorningGreeting";
 import { WeatherCard } from "./WeatherCard";
 import type { BriefingFacts } from "@/lib/jarvis/briefing-text";
 
@@ -221,7 +222,6 @@ export function Jarvis({ briefingDue = false }: { briefingDue?: boolean }) {
         fetch("/jarvis/briefing", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).catch(() => {});
         setBrief({ ...b, played: true });
       }
-      if (!mutedRef.current) await playArrival();
       await talk(b.script, () => {
         setBriefState("done");
         setMode("idle");
@@ -251,24 +251,53 @@ export function Jarvis({ briefingDue = false }: { briefingDue?: boolean }) {
     fetch("/jarvis/briefing", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ skipped: true }) }).catch(() => {});
   };
 
-  // The first open of a workday morning: get the briefing ready. Browsers only allow sound
-  // after a tap, so it starts on its own only if this page already had one; otherwise the
-  // "Start morning briefing" button shows by the orb.
+  // The first open of a workday morning: get the briefing ready. It follows the "Good morning"
+  // greeting (opening music and voice) when that plays on this device; otherwise it starts on its
+  // own if the browser already allows sound, or from the "Start morning briefing" button.
+  const briefRef = useRef<Brief | null>(null);
+  briefRef.current = brief;
+  const afterGreeting = useRef(false);
+  const startRef = useRef(startBriefing);
+  startRef.current = startBriefing;
   useEffect(() => {
     if (!briefingDue) return;
     let gone = false;
+    const onGreetingEnd = () => {
+      const b = briefRef.current;
+      if (!gone && b && !b.played) void startRef.current(b);
+      afterGreeting.current = false;
+    };
+    window.addEventListener(GREETING_ENDED, onGreetingEnd);
     void (async () => {
       const b = await loadBrief();
       if (gone || !b || b.played) return;
       const active = (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation?.hasBeenActive;
-      if (active) void startBriefing(b);
+      if (active && !greetingPending()) void startRef.current(b);
     })();
     return () => {
       gone = true;
+      window.removeEventListener(GREETING_ENDED, onGreetingEnd);
     };
     // Only on first load of the page.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [briefingDue]);
+
+  /** The Start button: the same click also starts the greeting if it's due here; the briefing follows it. */
+  const onStartClick = (b: Brief) => {
+    if (greetingPending()) {
+      afterGreeting.current = true;
+      setBriefState("loading");
+      // In case the greeting can't play at all, don't leave the briefing hanging.
+      window.setTimeout(() => {
+        if (afterGreeting.current) {
+          afterGreeting.current = false;
+          void startRef.current(b);
+        }
+      }, 75_000);
+      return;
+    }
+    void startBriefing(b);
+  };
 
   const listen = useCallback(() => {
     hush();
@@ -486,7 +515,7 @@ export function Jarvis({ briefingDue = false }: { briefingDue?: boolean }) {
             ) : null}
             {view === "chat" && !off && !msgs.length ? (
               <p className="jarvis-note">
-                Ask about any job, in plain words. For example: &ldquo;What&rsquo;s Harbor View cost per square foot?&rdquo;, &ldquo;Which bills are waiting on me?&rdquo;, &ldquo;What&rsquo;s
+                Ask about any job, in plain words. For example: &ldquo;What&rsquo;s this job&rsquo;s cost per square foot?&rdquo;, &ldquo;Which bills are waiting on me?&rdquo;, &ldquo;What&rsquo;s
                 late on the schedule?&rdquo; or &ldquo;Which subs are missing insurance?&rdquo;
               </p>
             ) : null}
@@ -539,7 +568,7 @@ export function Jarvis({ briefingDue = false }: { briefingDue?: boolean }) {
       ) : null}
       {!open && briefState === "ready" && brief && !brief.played ? (
         <div className="jarvis-start" role="status">
-          <button type="button" className="btn primary" onClick={() => void startBriefing(brief)}>
+          <button type="button" className="btn primary" onClick={() => onStartClick(brief)}>
             ▶ Start morning briefing
           </button>
           <button type="button" className="jarvis-x" onClick={skipBriefing} aria-label="Skip today's briefing" title="Skip today's briefing">

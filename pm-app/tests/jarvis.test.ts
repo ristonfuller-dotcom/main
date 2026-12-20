@@ -51,18 +51,18 @@ async function newUser(email: string, role: string): Promise<string> {
 beforeAll(async () => {
   owner = await newUser("owner@example.com", "owner");
   crew = await newUser("crew@example.com", "crew");
-  const { rows } = await asAdmin((db) => db.query<{ id: string }>("insert into public.projects (name, status) values ('Harbor View', 'active') returning id"));
+  const { rows } = await asAdmin((db) => db.query<{ id: string }>("insert into public.projects (name, status) values ('Lakeview Fourplex', 'active') returning id"));
   jobId = rows[0].id;
 }, 60000);
 
 describe("speaking", () => {
   it("drops markdown and links", () => {
-    expect(forSpeech("**Harbor View** is [here](https://x.y/z) - see https://a.b")).toBe("Harbor View is here - see");
+    expect(forSpeech("**Lakeview Fourplex** is [here](https://x.y/z) - see https://a.b")).toBe("Lakeview Fourplex is here - see");
   });
   it("splits into sentences without breaking Mr. or dollars", () => {
-    const s = sentences("Good morning, Mr. Fuller. Harbor View is at $2.63 million. That is $164.53 per square foot. Shall we?", 20);
+    const s = sentences("Good morning, Mr. Fuller. Lakeview Fourplex is at $1.2 million. That is $150.25 per square foot. Shall we?", 20);
     expect(s[0]).toBe("Good morning, Mr. Fuller.");
-    expect(s.join(" ")).toContain("$2.63 million.");
+    expect(s.join(" ")).toContain("$1.2 million.");
     expect(s.length).toBe(3); // the short "Shall we?" joins the sentence before it
   });
   it("hears stop words only when said on their own", () => {
@@ -90,7 +90,7 @@ describe("the brain", () => {
     expect(first[0]).toEqual({ role: "user", content: "Hello" }); // a leading assistant turn is dropped
     const sys = first[first.length - 1];
     expect(sys.role).toBe("system");
-    expect(String(sys.content)).toContain("Harbor View");
+    expect(String(sys.content)).toContain("Lakeview Fourplex");
     expect(String(sys.content)).toContain("budget tab");
   });
 });

@@ -96,9 +96,12 @@ export async function qboClient(supabase: DB) {
   if (!c) throw new Error("QuickBooks is not set up yet.");
   const conn = await connection(supabase);
   const base = `${c.apiBase}/v3/company/${conn.realm_id}`;
-  const call = async <T,>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> => {
+  // requestId: QuickBooks answers a repeated id with the first result instead of making it again,
+  // so a send retried after a lost answer can't make a second bill or invoice.
+  const call = async <T,>(method: "GET" | "POST", path: string, body?: unknown, requestId?: string): Promise<T> => {
     const sep = path.includes("?") ? "&" : "?";
-    const res = await fetch(`${base}${path}${sep}minorversion=${MINOR_VERSION}`, {
+    const rid = requestId ? `&requestid=${encodeURIComponent(requestId)}` : "";
+    const res = await fetch(`${base}${path}${sep}minorversion=${MINOR_VERSION}${rid}`, {
       method,
       headers: { Authorization: `Bearer ${conn.access_token}`, Accept: "application/json", "Content-Type": "application/json" },
       body: body ? JSON.stringify(body) : undefined,

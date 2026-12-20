@@ -77,8 +77,8 @@ describe("weather", () => {
   it("ties concerns to scheduled work", () => {
     const w = parseWeather(raw, WASILLA, MON_8AM);
     const c = weatherConcerns(w, [
-      { job: "Hyer Spur", name: "Pour footings", start_date: "2026-12-21", end_date: "2026-12-22" },
-      { job: "Hyer Spur", name: "Roof trusses", start_date: "2026-12-21", end_date: "2026-12-21" },
+      { job: "Hillside Duplex", name: "Pour footings", start_date: "2026-12-21", end_date: "2026-12-22" },
+      { job: "Hillside Duplex", name: "Roof trusses", start_date: "2026-12-21", end_date: "2026-12-21" },
     ]);
     const all = c.map((x) => x.text).join(" | ");
     expect(c[0].level).toBe("warning");
@@ -112,17 +112,17 @@ describe("when the briefing plays", () => {
       weather: w,
       weatherConcerns: [],
       calendar: null,
-      deadlines: [{ job: "Hyer Spur", task: "Framing inspection", due: "2026-12-18", late: true, critical: true }],
-      jobFinishes: [{ job: "Hyer Spur", finish: "2027-01-01", daysLeft: 11, openCritical: 3 }],
-      waiting: [{ title: "Water right application", waiting_for: "DNR", due_date: "2026-12-21", job: null, owner: "Shawn", mine: false, late: false, dueToday: true }],
+      deadlines: [{ job: "Hillside Duplex", task: "Framing inspection", due: "2026-12-18", late: true, critical: true }],
+      jobFinishes: [{ job: "Hillside Duplex", finish: "2027-01-01", daysLeft: 11, openCritical: 3 }],
+      waiting: [{ title: "Permit paperwork", waiting_for: "the borough", due_date: "2026-12-21", job: null, owner: "Alex", mine: false, late: false, dueToday: true }],
       todayList: [],
       counts: { billsToApprove: 0, bidsIn: 0 },
     });
     expect(script).toMatch(/^Good morning, sir\. It's Monday, December 21, and the time is 8:00 AM\./);
     expect(script).toContain("It's 3 degrees in Wasilla, feeling like -11");
     expect(script).toMatch(/daylight today/);
-    expect(script).toContain("Hyer Spur is 11 days from its scheduled finish, with 3 items open on the critical path");
-    expect(script).toContain("Shawn has it");
+    expect(script).toContain("Hillside Duplex is 11 days from its scheduled finish, with 3 items open on the critical path");
+    expect(script).toContain("Alex has it");
     expect(script).not.toMatch(/\$/);
     const words = script.split(/\s+/).length;
     expect(words).toBeGreaterThan(60);
@@ -137,7 +137,7 @@ describe("once a day across devices", () => {
     const { rows } = await asAdmin((db) => db.query<{ id: string }>("insert into auth.users (email) values ('owner@example.com') returning id"));
     owner = rows[0].id;
     await asAdmin((db) => db.query("update public.profiles set role = 'owner' where id = $1", [owner]));
-    const job = (await asAdmin((db) => db.query<{ id: string }>("insert into public.projects (name, status) values ('Hyer Spur', 'active') returning id"))).rows[0].id;
+    const job = (await asAdmin((db) => db.query<{ id: string }>("insert into public.projects (name, status) values ('Hillside Duplex', 'active') returning id"))).rows[0].id;
     await asAdmin((db) =>
       db.query("insert into public.schedule_tasks (project_id, name, start_date, end_date) values ($1, 'Framing', '2026-12-10', '2026-12-18'), ($1, 'Drywall', '2026-12-19', '2026-12-30')", [job]),
     );
@@ -149,7 +149,7 @@ describe("once a day across devices", () => {
     expect(a.facts.weather).toBeNull();
     expect(a.script).toContain("couldn't reach the weather service");
     expect(a.facts.deadlines[0]).toMatchObject({ task: "Framing", late: true });
-    expect(a.script).toMatch(/past due, starting with Framing at Hyer Spur/);
+    expect(a.script).toMatch(/past due, starting with Framing at Hillside Duplex/);
     const b = await todaysBriefing(owner, { now: MON_8AM });
     expect(b.script).toBe(a.script);
     await markPlayed(owner, false, MON_8AM);

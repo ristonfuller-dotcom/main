@@ -1,14 +1,30 @@
 // Database rules: logins and roles, row-level security, signing and the budget.
-// Runs against a throwaway Postgres prepared by scripts/test-db.sh, which sets
-// TEST_DATABASE_URL. Skipped when that is not set.
+// Runs in every `npm test` on a built-in Postgres (PGlite, the same database the
+// app uses on Railway) with the migrations and seed applied. scripts/test-db.sh
+// sets TEST_DATABASE_URL to run the same tests on a full Postgres server instead.
+import fs from "fs";
+import path from "path";
 import { Client } from "pg";
+import { PGlite } from "@electric-sql/pglite";
+import { pgcrypto } from "@electric-sql/pglite/contrib/pgcrypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { estimateTotals } from "@/lib/estimate-math";
 
 const url = process.env.TEST_DATABASE_URL;
-const d = url ? describe : describe.skip;
+const d = describe;
 
-let db: Client;
+type Db = { query(sql: string, params?: unknown[]): Promise<{ rows: unknown[] }>; end(): Promise<void> };
+let db: Db;
+
+/** A fresh in-memory database: the Supabase auth stand-in, every migration, then the seed. */
+async function builtInDb(): Promise<Db> {
+  const dir = path.join(__dirname, "..", "supabase");
+  const pg = new PGlite({ extensions: { pgcrypto } });
+  const migrations = fs.readdirSync(path.join(dir, "migrations")).filter((f) => f.endsWith(".sql")).sort();
+  const files = [path.join(dir, "tests", "auth_stub.sql"), ...migrations.map((f) => path.join(dir, "migrations", f)), path.join(dir, "seed.sql")];
+  for (const f of files) await pg.exec(fs.readFileSync(f, "utf8"));
+  return { query: (sql, params) => pg.query(sql, params), end: () => pg.close() };
+}
 
 async function admin<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T[]> {
   return (await db.query(sql, params)).rows as T[];
@@ -42,9 +58,14 @@ d("database rules", () => {
   let optLineId: string;
 
   beforeAll(async () => {
-    db = new Client({ connectionString: url });
-    await db.connect();
-  });
+    if (url) {
+      const c = new Client({ connectionString: url });
+      await c.connect();
+      db = c;
+    } else {
+      db = await builtInDb();
+    }
+  }, 120000);
   afterAll(async () => {
     await db?.end();
   });
@@ -1201,6 +1222,83 @@ d("database rules", () => {
     await expect(as(stranger, "insert into scope_map_owners (project_id, item_key, handled_by) values ($1, 'x', 'Me')", [j.id])).rejects.toThrow();
     await expect(as(crew, "insert into scope_map_owners (project_id, item_key, handled_by) values ($1, 'y', '  ')", [j.id])).rejects.toThrow();
     await admin("delete from projects where id = $1", [j.id]);
+  });
+
+  it("records a QuickBooks payment once, only the new money, and only for staff", async () => {
+    const [p] = await as<{ id: string }>(crew, "insert into projects (name) values ('QBO pay job') returning id");
+    const [inv] = await as<{ id: string }>(crew, "insert into client_invoices (project_id) values ($1) returning id", [p.id]);
+    await as(crew, "insert into client_invoice_lines (invoice_id, description, amount) values ($1, 'Draw', 1000)", [inv.id]);
+    await as(crew, "update client_invoices set status = 'sent' where id = $1", [inv.id]);
+    // An older sync's two partial payments with the same reference still work.
+    await as(crew, "insert into client_payments (invoice_id, amount, method, reference) values ($1, 100, 'QuickBooks', 'QuickBooks invoice 7'), ($1, 100, 'QuickBooks', 'QuickBooks invoice 7')", [inv.id]);
+    const call = "select record_qbo_payment($1, $2, current_date, 'QuickBooks invoice 7') as added";
+    expect(Number((await as<{ added: string }>(owner, call, [inv.id, 400]))[0].added)).toBe(200);
+    // The same total again, or a smaller one from a stale read, adds nothing.
+    expect(Number((await as<{ added: string }>(owner, call, [inv.id, 400]))[0].added)).toBe(0);
+    expect(Number((await as<{ added: string }>(owner, call, [inv.id, 250]))[0].added)).toBe(0);
+    const [{ total }] = await admin<{ total: string }>("select sum(amount) as total from client_payments where invoice_id = $1", [inv.id]);
+    expect(total).toBe("400.00");
+    await expect(as(stranger, call, [inv.id, 1000])).rejects.toThrow(/staff/);
+    await expect(as(clientUser, call, [inv.id, 1000])).rejects.toThrow(/staff/);
+    await admin("delete from projects where id = $1", [p.id]);
+  });
+
+  it("tracks sign-in activity, shows it only to the owner, and alerts once per sub visit", async () => {
+    const [s] = await as<{ id: string }>(crew, "insert into subs (name, email) values ('Visit Electric', 'v@elec.com') returning id");
+    const subUser = await signUp("v@elec.com");
+    const rec = "select record_presence($1, $2, $3) as r";
+    const first = (await as<{ r: { visit_id: string; is_new: boolean; role: string } }>(subUser, rec, ["/sub/bids", "Bids · Job Manager", 30]))[0].r;
+    expect(first).toMatchObject({ is_new: true, role: "sub" });
+    // Back within 15 minutes: same visit. On-screen time never passes the real time since the visit
+    // started, however often the browser checks in.
+    const again = (await as<{ r: { visit_id: string; is_new: boolean } }>(subUser, rec, ["/sub/bids", "Bids · Job Manager", 9999]))[0].r;
+    expect(again).toMatchObject({ visit_id: first.visit_id, is_new: false });
+    for (let i = 0; i < 100; i++) await as(subUser, rec, ["/sub/bids", "Bids · Job Manager", 60]);
+    let [v] = await admin<{ active_seconds: number; current_page: string }>("select active_seconds, current_page from visits where id = $1", [first.visit_id]);
+    expect(v.active_seconds).toBeLessThanOrEqual(3);
+    expect(v.current_page).toBe("Bids · Job Manager");
+    // A visit that began 10 minutes ago can take up to 10 minutes, and no more.
+    await admin("update visits set started_at = now() - interval '10 minutes' where id = $1", [first.visit_id]);
+    for (let i = 0; i < 12; i++) await as(subUser, rec, ["/sub/money", "Money · Job Manager", 60]);
+    [v] = await admin<{ active_seconds: number; current_page: string }>("select active_seconds, current_page from visits where id = $1", [first.visit_id]);
+    expect(v.active_seconds).toBeGreaterThanOrEqual(590);
+    expect(v.active_seconds).toBeLessThanOrEqual(601);
+    const [money] = await admin<{ active_seconds: number }>("select active_seconds from visit_pages where visit_id = $1 and path = '/sub/money'", [first.visit_id]);
+    expect(money.active_seconds).toBeLessThanOrEqual(601);
+    // After 15 minutes away it's a new visit.
+    await admin("update visits set last_seen_at = now() - interval '16 minutes' where id = $1", [first.visit_id]);
+    const later = (await as<{ r: { visit_id: string; is_new: boolean; alert_due: boolean } }>(subUser, rec, ["/sub", "Home", 0]))[0].r;
+    expect(later).toMatchObject({ is_new: true, alert_due: true });
+    expect(later.visit_id).not.toBe(first.visit_id);
+
+    // Only the owner reads it. Crew, the sub and strangers see nothing.
+    expect((await as(owner, "select id from visits where user_id = $1", [subUser])).length).toBe(2);
+    expect(await as(owner, "select path from visit_pages where visit_id = $1 order by path", [first.visit_id])).toEqual([{ path: "/sub/bids" }, { path: "/sub/money" }]);
+    expect(await as(crew, "select id from visits")).toEqual([]);
+    expect(await as(subUser, "select id from visits")).toEqual([]);
+    expect(await as(subUser, "select id from sign_ins")).toEqual([]);
+    await expect(as(subUser, "insert into visits (user_id, role) values ($1, 'owner')", [subUser])).rejects.toThrow();
+    await expect(as(subUser, "update visits set active_seconds = 99999")).rejects.toThrow();
+
+    // The "tell the owner" for a visit is claimed once, by the sub's own visit only.
+    const claim = "select claim_visit_alert($1) as ok";
+    expect((await as<{ ok: boolean | null }>(stranger, claim, [later.visit_id]))[0].ok).toBeNull();
+    expect((await as<{ ok: boolean | null }>(subUser, claim, [later.visit_id]))[0].ok).toBe(true);
+    expect((await as<{ ok: boolean | null }>(subUser, claim, [later.visit_id]))[0].ok).toBeNull();
+    expect((await as<{ r: { alert_due: boolean } }>(subUser, rec, ["/sub", "Home", 0]))[0].r.alert_due).toBe(false);
+    // The email failed: the claim is given back, and the next check-in is due again.
+    await as(stranger, "select release_visit_alert($1)", [later.visit_id]);
+    expect((await as<{ r: { alert_due: boolean } }>(subUser, rec, ["/sub", "Home", 0]))[0].r.alert_due).toBe(false);
+    await as(subUser, "select release_visit_alert($1)", [later.visit_id]);
+    expect((await as<{ r: { alert_due: boolean } }>(subUser, rec, ["/sub", "Home", 0]))[0].r.alert_due).toBe(true);
+    // Only for the first 10 minutes of a visit.
+    await admin("update visits set started_at = now() - interval '11 minutes' where id = $1", [later.visit_id]);
+    expect((await as<{ r: { alert_due: boolean } }>(subUser, rec, ["/sub", "Home", 0]))[0].r.alert_due).toBe(false);
+
+    // Pending people and signed-out visitors aren't tracked.
+    const pend = await signUp("nobody@nowhere.com");
+    expect((await as<{ r: unknown }>(pend, rec, ["/pending", null, 0]))[0].r).toBeNull();
+    await admin("delete from subs where id = $1", [s.id]);
   });
 
   it("anonymous visitors get nothing", async () => {

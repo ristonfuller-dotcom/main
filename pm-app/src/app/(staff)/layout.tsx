@@ -2,11 +2,13 @@ import { runDailyChecksSoon } from "@/lib/sub-emails";
 import { SideNav } from "@/components/SideNav";
 import { MorningGreeting } from "@/components/MorningGreeting";
 import { Jarvis } from "@/components/Jarvis";
+import { Presence } from "@/components/Presence";
 import { requireStaff } from "@/lib/auth";
 import { ROLE_LABEL, todayLocal } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
 import { clientFeaturesOn } from "@/lib/settings";
 import { briefingWindow } from "@/lib/jarvis/briefing-text";
+import { greetingFiles } from "@/lib/files";
 
 export default async function StaffLayout({ children }: { children: React.ReactNode }) {
   const profile = await requireStaff();
@@ -14,16 +16,14 @@ export default async function StaffLayout({ children }: { children: React.ReactN
   const supabase = await createClient();
   const isOwner = profile.role === "owner";
   const inWindow = isOwner && briefingWindow();
-  const [clients, { count }, { data: company }, { count: lateCount }, { data: greetAudio }, { data: briefing }] = await Promise.all([
+  const [clients, { count }, { data: company }, { count: lateCount }, greet, { data: briefing }] = await Promise.all([
     clientFeaturesOn(),
     supabase.from("sub_invoices").select("id", { count: "exact", head: true }).eq("status", "submitted"),
     supabase.from("company_settings").select("name").maybeSingle(),
     // "Waiting on" items that are late or due today.
     supabase.from("waiting_items").select("id", { count: "exact", head: true }).is("done_at", null).lte("due_date", todayLocal()),
-    // The owner's own greeting audio, if one was uploaded in Settings.
-    isOwner
-      ? supabase.from("documents").select("id").eq("doc_kind", "greeting_audio").order("created_at", { ascending: false }).limit(1).maybeSingle()
-      : Promise.resolve({ data: null }),
+    // The owner's opening music and morning voice, if uploaded in Settings.
+    isOwner ? greetingFiles(supabase) : Promise.resolve(null),
     // Has today's Jarvis morning briefing played on any device yet? (Only asked 5 AM-noon on workdays.)
     inWindow
       ? supabase.from("jarvis_briefings").select("played_at").eq("user_id", profile.id).eq("day", todayLocal()).maybeSingle()
@@ -52,18 +52,19 @@ export default async function StaffLayout({ children }: { children: React.ReactN
     { href: "/schedule/history", label: "Schedule history" },
     { href: "/subs/paperwork", label: "Sub paperwork report" },
     { href: "/import", label: "Import from Yardi" },
+    ...(isOwner ? [{ href: "/activity", label: "Sign-in activity" }] : []),
     { href: "/settings", label: "Settings" },
   ];
   return (
     <div className="shell">
       <SideNav brand={brand} main={main} more={more} who={who} />
       <main className="page">{children}</main>
+      <Presence watch={isOwner} />
       {isOwner ? (
         <MorningGreeting
           fullName={profile.full_name ?? null}
-          counts={{ bills: waiting, waitingDue: lateCount ?? 0 }}
-          audioUrl={greetAudio?.id ? `/files/${greetAudio.id as string}` : null}
-          briefingDue={briefingDue}
+          audioUrl={greet?.greeting_audio ? `/files/${greet.greeting_audio.id}` : null}
+          voiceUrl={greet?.greeting_voice ? `/files/${greet.greeting_voice.id}` : null}
         />
       ) : null}
       {isOwner ? <Jarvis briefingDue={briefingDue} /> : null}
