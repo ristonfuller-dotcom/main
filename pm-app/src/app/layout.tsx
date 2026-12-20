@@ -6,6 +6,7 @@ import "./phone.css";
 import { PhoneTables } from "@/components/PhoneTables";
 import { LOOK_COOKIE, lookFor } from "@/lib/look";
 import { SubmitGuard } from "@/components/SubmitGuard";
+import { ViewAsBar } from "@/components/ViewAsBar";
 
 export const metadata: Metadata = {
   title: { default: "Job Manager", template: "%s · Job Manager" },
@@ -34,6 +35,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       </head>
       <body>
         <SubmitGuard />
+        <ViewAsBar />
         {children}
         <PhoneTables />
       </body>
