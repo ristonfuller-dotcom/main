@@ -60,3 +60,27 @@ export function readSession(value: string | undefined): string | null {
   if (Number(exp) < Date.now() / 1000) return null;
   return uid;
 }
+
+/**
+ * A signed value for one purpose only. The purpose is part of what's signed, so a sign-in
+ * cookie can never be passed off as a "view as" cookie, or the other way round.
+ */
+export function signFor(purpose: string, fields: string[], seconds: number): string {
+  const body = [...fields, String(Math.floor(Date.now() / 1000) + seconds)].join(".");
+  return `${body}.${mac(`${purpose}:${body}`)}`;
+}
+
+/** The fields of a valid, unexpired value signed for this purpose, or null. */
+export function readFor(purpose: string, value: string | undefined, count: number): string[] | null {
+  if (!value) return null;
+  const parts = value.split(".");
+  if (parts.length !== count + 2) return null;
+  const sig = parts.pop()!;
+  const exp = parts[parts.length - 1];
+  if (!/^\d+$/.test(exp)) return null;
+  const good = Buffer.from(mac(`${purpose}:${parts.join(".")}`));
+  const given = Buffer.from(sig);
+  if (good.length !== given.length || !crypto.timingSafeEqual(good, given)) return null;
+  if (Number(exp) < Date.now() / 1000) return null;
+  return parts.slice(0, count);
+}

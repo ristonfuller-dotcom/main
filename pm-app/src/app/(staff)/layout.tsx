@@ -52,7 +52,7 @@ export default async function StaffLayout({ children }: { children: React.ReactN
     { href: "/schedule/history", label: "Schedule history" },
     { href: "/subs/paperwork", label: "Sub paperwork report" },
     { href: "/import", label: "Import from Yardi" },
-    ...(isOwner ? [{ href: "/activity", label: "Sign-in activity" }] : []),
+    ...(isOwner ? [{ href: "/activity", label: "Sign-in activity" }, { href: "/choose", label: "Test logins" }] : []),
     { href: "/settings", label: "Settings" },
   ];
   return (

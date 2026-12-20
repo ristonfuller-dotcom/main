@@ -632,3 +632,15 @@ form[aria-busy="true"] button, form[aria-busy="true"] .btn { opacity: 0.6; curso
   .jarvis-start, .jarvis-brief-panel { right: 0.6rem; bottom: calc(4.6rem + env(safe-area-inset-bottom, 0px)); }
   .jarvis-brief-panel { width: calc(100vw - 1.2rem); max-height: calc(100vh - 6rem); }
 }
+/* Test logins: the chooser and the "viewing as" bar */
+.choose { max-width: 44rem; margin: 3rem auto; padding: 0 1rem; }
+.choose-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 0.75rem; margin: 1rem 0; }
+.choose-grid form { display: contents; }
+.choose-card { display: flex; flex-direction: column; gap: 0.3rem; align-items: flex-start; text-align: left; padding: 1.1rem; border: 2px solid var(--line, #d6dbe1); border-radius: 6px; background: #fff; cursor: pointer; font: inherit; }
+.choose-card:hover { border-color: var(--accent); }
+.choose-card strong { font-size: 1.15rem; }
+.choose-card.off { opacity: 0.55; cursor: default; }
+.choose-row { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.4rem 0; border-top: 1px solid var(--line, #e3e7ec); }
+.view-as-bar { position: sticky; top: 0; z-index: 50; display: flex; gap: 1rem; align-items: center; justify-content: center; padding: 0.45rem 1rem; background: #b3261e; color: #fff; font-size: 0.95rem; }
+.view-as-bar a { color: #fff; text-decoration: underline; }
+.view-as-bar button { background: #fff; color: #b3261e; border: 0; border-radius: 4px; padding: 0.25rem 0.7rem; font: inherit; font-weight: 700; cursor: pointer; }
