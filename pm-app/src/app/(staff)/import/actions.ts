@@ -5,6 +5,8 @@ import { redirect } from "next/navigation";
 import { requireStaff } from "@/lib/auth";
 import { bool, text } from "@/lib/form";
 import { createClient } from "@/lib/supabase/server";
+import { carryCostTypes, ledgerKey, snapshotKey } from "@/lib/cost-type-carry";
+import { COST_TYPES } from "@/lib/cost-groups";
 import { readFirstSheet } from "@/lib/importers/xlsx";
 import {
   findDuplicates,
@@ -86,9 +88,18 @@ export async function importJobCost(fd: FormData) {
       }
     }
 
-    // Billed-to-date is a snapshot: replace the last import's numbers.
-    await supabase.from("cost_entries").delete().eq("project_id", projectId).eq("source", "yardi_job_cost");
-    const entries = job.lines
+    // Billed-to-date is a snapshot: replace the last import's numbers, keeping
+    // any cost type someone picked on a category's row.
+    const { data: typed, error: typedErr } = await supabase
+      .from("cost_entries")
+      .select("category, cost_type")
+      .eq("project_id", projectId)
+      .eq("source", "yardi_job_cost")
+      .in("cost_type", [...COST_TYPES]);
+    if (typedErr) fail(typedErr.message);
+    const { error: clearErr } = await supabase.from("cost_entries").delete().eq("project_id", projectId).eq("source", "yardi_job_cost");
+    if (clearErr) fail(clearErr.message);
+    const fresh = job.lines
       .map((l, i) => ({ l, id: lineIds[i] }))
       .filter(({ l }) => l.billedToDate !== 0)
       .map(({ l, id }) => ({
@@ -100,6 +111,7 @@ export async function importJobCost(fd: FormData) {
         amount: l.billedToDate,
         source: "yardi_job_cost",
       }));
+    const entries = carryCostTypes(typed ?? [], fresh, snapshotKey).rows;
     if (entries.length) {
       const { error } = await supabase.from("cost_entries").insert(entries);
       if (error) fail(error.message);
@@ -144,7 +156,15 @@ export async function importLedger(fd: FormData) {
   const { data: known } = await supabase.from("vendor_categories").select("vendor, category");
   const knownMap = new Map((known ?? []).map((k) => [String(k.vendor).toLowerCase(), String(k.category)]));
 
-  // A re-import replaces the last one, so fixing the rules and importing again is safe.
+  // A re-import replaces the last one, so fixing the rules and importing again is
+  // safe. Bills someone moved to another cost type keep it (src/lib/cost-type-carry.ts).
+  const { data: typed, error: typedError } = await supabase
+    .from("cost_entries")
+    .select("entry_date, vendor, invoice_no, amount, account, description, cost_type")
+    .eq("project_id", projectId)
+    .eq("source", "yardi_payee_ledger")
+    .in("cost_type", [...COST_TYPES]);
+  if (typedError) fail(typedError.message);
   const { error: clearError } = await supabase
     .from("cost_entries")
     .delete()
@@ -152,7 +172,7 @@ export async function importLedger(fd: FormData) {
     .eq("source", "yardi_payee_ledger");
   if (clearError) fail(clearError.message);
   const batch = crypto.randomUUID();
-  const toInsert = kept.map((e) => ({
+  const parsed = kept.map((e) => ({
     project_id: projectId,
     entry_date: e.date,
     vendor: e.vendor,
@@ -167,6 +187,8 @@ export async function importLedger(fd: FormData) {
     source: "yardi_payee_ledger",
     import_batch: batch,
   }));
+  const carried = carryCostTypes(typed ?? [], parsed, ledgerKey);
+  const toInsert = carried.rows;
   for (let i = 0; i < toInsert.length; i += 200) {
     const { error } = await supabase.from("cost_entries").insert(toInsert.slice(i, i + 200));
     if (error) fail(error.message);
@@ -182,6 +204,8 @@ export async function importLedger(fd: FormData) {
     return `${e.vendor} ${e.invoiceNo} ${money(e.amount)}${e.date ? ` (${e.date})` : ""}`;
   });
   if (dupList.length) q.set("dups", dupList.slice(0, 15).join("|"));
+  if (carried.kept) q.set("types_kept", String(carried.kept));
+  if (carried.unsure) q.set("types_unsure", String(carried.unsure));
   revalidatePath(`/projects/${projectId}`);
   redirect(`/projects/${projectId}/budget?${q}`);
 }

@@ -196,6 +196,13 @@ describe("the MCP server", () => {
            ($1, 'Loan Interest', 80000, 'Northrim'), ($2, 'Drywall', 60000, 'Glacier Drywall')`,
         [hv, small],
       );
+      // Rental operations: kept on the job, left out of every number.
+      await db.query(
+        `insert into public.cost_entries (project_id, category, amount, vendor, cost_type) values
+           ($1, 'Loan Interest', 900000, 'Northrim', 'not_job_cost'), ($1, 'After move-in', 3000, 'Rental Repairs Co', null),
+           ($1, 'Drywall', 5000, 'Glacier Drywall', 'soft')`,
+        [hv],
+      );
       const good = await one("insert into public.subs (name, trade, w9_received, insurance_expires, workers_comp_exempt) values ('Glacier Drywall', 'Drywall', true, current_date + 400, true) returning id");
       const bad = await one("insert into public.subs (name, trade, w9_received, insurance_expires, workers_comp_exempt) values ('Late Paper Drywall', 'Drywall', false, current_date - 3, true) returning id");
       const sc = await one("insert into public.scopes (project_id, title, trade, status) values ($1, 'Drywall hang and finish', 'Drywall', 'awarded') returning id", [hv]);
@@ -210,22 +217,33 @@ describe("the MCP server", () => {
     });
 
     const costs = await out("get_job_costs", { job: "Harbor Money" });
-    expect(costs.totals).toMatchObject({ budget: 200000, spent: 680000, spent_per_sf: 42.5 });
+    expect(costs.totals).toMatchObject({ budget: 200000, spent: 685000 });
     const types = costs.by_cost_type as { cost_type: string; spent: number }[];
-    expect(types.find((t) => t.cost_type === "Construction")!.spent).toBe(200000);
+    expect(types.find((t) => t.cost_type === "Hard costs")!.spent).toBe(200000);
+    expect(types.find((t) => t.cost_type === "Soft costs")!.spent).toBe(5000);
     expect(types.find((t) => t.cost_type === "Land")!.spent).toBe(400000);
-    expect(types.find((t) => t.cost_type === "Loan and financing")!.spent).toBe(80000);
-    expect((costs.categories as { category: string; spent_per_sf: number }[]).find((c) => c.category === "Drywall")!.spent_per_sf).toBe(12.5);
+    expect(types.find((t) => t.cost_type === "Interest")!.spent).toBe(80000);
+    expect(costs.not_job_cost).toMatchObject({ spent: 903000, bills: 2 });
+    const drywall = (costs.categories as { category: string; spent_per_sf: number; spent_by_type?: Record<string, number> }[]).find((c) => c.category === "Drywall")!;
+    expect(drywall.spent_per_sf).toBe(12.81);
+    expect(drywall.spent_by_type).toEqual({ "Hard costs": 200000, "Soft costs": 5000 });
     expect((costs.top_vendors as { vendor: string; total: number; bills: number }[])[0]).toEqual({ vendor: "Title Co", total: 400000, bills: 1 });
 
     const cmp = await out("compare_costs", { category: "dry" });
     const rows = cmp.jobs as { job: string; category_per_sf: number }[];
-    expect(rows.find((r) => r.job.endsWith("Harbor Money"))!.category_per_sf).toBe(12.5);
+    expect(rows.find((r) => r.job.endsWith("Harbor Money"))!.category_per_sf).toBe(12.81);
     expect(rows.find((r) => r.job.endsWith("Small Money"))!.category_per_sf).toBe(15);
-    expect(cmp.average_category_per_sf).toBe(13.75);
+    expect(cmp.average_category_per_sf).toBe(13.91);
     expect((cmp.jobs_missing_square_feet as string[]).some((j) => j.endsWith("No Sf Money"))).toBe(true);
+    // "Construction" is the name used before December 2026: hard + soft costs.
     const construction = await out("compare_costs", { cost_type: "Construction" });
-    expect((construction.jobs as { job: string; total: number }[]).find((r) => r.job.endsWith("Harbor Money"))!.total).toBe(200000);
+    const hvRow = (construction.jobs as { job: string; total: number; hard_cost_per_sf: number }[]).find((r) => r.job.endsWith("Harbor Money"))!;
+    expect(hvRow.total).toBe(205000);
+    expect(hvRow.hard_cost_per_sf).toBe(12.5);
+    const interest = await out("compare_costs", { cost_type: "Interest" });
+    expect((interest.jobs as { job: string; total: number }[]).find((r) => r.job.endsWith("Harbor Money"))!.total).toBe(80000);
+    const listed = await out("list_jobs", { status: "all" });
+    expect(Number((listed.jobs as { name: string; spent: unknown }[]).find((j) => j.name === "Harbor Money")!.spent)).toBe(685000);
 
     const bids = await out("get_bids", { job: "Harbor Money", trade: "dry" });
     const pkg = (bids.packages as Record<string, unknown>[])[0];

@@ -1,6 +1,7 @@
 import type { createClient } from "./supabase/server";
 import { loadBudget, type BudgetRow } from "./budget";
 import { round2 } from "./estimate-math";
+import { countsAsJobCost } from "./cost-groups";
 import type { DocLink } from "./files";
 
 type DB = Awaited<ReturnType<typeof createClient>>;
@@ -38,7 +39,8 @@ export async function drawSheet(supabase: DB, projectId: string, draw: Draw) {
   const prevBy = new Map<string, number>();
   for (const l of prev ?? []) prevBy.set(l.budget_line_id as string, (prevBy.get(l.budget_line_id as string) ?? 0) + Number(l.amount));
 
-  const rows: DrawRow[] = budget.rows
+  // Every line, Not job cost ones too, so amounts already drawn on them stay on the sheet.
+  const rows: DrawRow[] = budget.allRows
     .filter((r) => r.id)
     .map((r) => {
       const previous = round2(prevBy.get(r.id!) ?? 0);
@@ -70,15 +72,16 @@ export type BackupItem = {
   docs: DocLink[];
 };
 
-/** Every cost dated in the draw's period, with the sub's invoice and lien waiver files where we have them. */
+/** Every job cost (Not job cost left out) dated in the draw's period, with the sub's invoice and lien waiver files where we have them. */
 export async function drawBackup(supabase: DB, projectId: string, from: string | null, to: string) {
   let q = supabase
     .from("cost_entries")
-    .select("id, entry_date, vendor, invoice_no, description, category, amount")
+    .select("id, entry_date, vendor, invoice_no, description, category, cost_type, amount")
     .eq("project_id", projectId)
     .lte("entry_date", to);
   if (from) q = q.gt("entry_date", from);
-  const { data: costs } = await q.order("entry_date");
+  const { data: allCosts } = await q.order("entry_date");
+  const costs = (allCosts ?? []).filter((c) => countsAsJobCost(c as { category: string | null; cost_type: string | null }));
   const ids = (costs ?? []).map((c) => c.id as string);
   const [{ data: invs }, { data: costDocs }] = ids.length
     ? await Promise.all([

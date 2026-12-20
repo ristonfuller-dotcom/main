@@ -1,6 +1,7 @@
 import type { createClient } from "./supabase/server";
 import { loadBudget } from "./budget";
 import { rowAmount, summarizeJob, type JobSummary } from "./cost-history";
+import { rowPortions } from "./cost-groups";
 
 type DB = Awaited<ReturnType<typeof createClient>>;
 
@@ -31,11 +32,15 @@ export async function loadHistory(supabase: DB, opts: HistoryOptions): Promise<{
           buildingType: (p.project_type as string | null) ?? null,
           squareFeet: p.square_feet ? Number(p.square_feet) : null,
           units: p.units ? Number(p.units) : null,
-          rows: budget.rows.map((r) => ({ label: r.label, amount: rowAmount(r, p.status as string, opts.expected) })),
+          // Each row split by cost type, so costs moved to another type count there.
+          rows: budget.rows.flatMap((r) =>
+            rowPortions(r, rowAmount(r, p.status as string, opts.expected)).map((x) => ({ label: r.label, type: x.type, amount: x.amount })),
+          ),
+          notJobCost: budget.excluded.actual,
         });
       }),
     )
-  ).filter((j) => j.totalCost !== 0);
+  ).filter((j) => j.buildCost !== 0);
   const types = new Set(opts.types ?? []);
   const out = new Set(opts.leaveOut ?? []);
   const shown = all.filter((j) => (!types.size || types.has(j.buildingType)) && !out.has(j.id));
