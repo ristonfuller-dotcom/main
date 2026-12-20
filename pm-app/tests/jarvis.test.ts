@@ -49,6 +49,9 @@ describe("Jarvis money rule", () => {
     }
     // Numbers that aren't money stay.
     expect(speakableAnswer("It's 4,000 square feet with 3 units.", "How big is it?")).toBe("It's 4,000 square feet with 3 units.");
+    for (const s of ["We poured 12,000 gallons of water.", "Framing starts in 2027.", "Twelve thousand square feet across 3 buildings."]) {
+      expect(speakableAnswer(s, "What happened today?")).toBe(s);
+    }
   });
 
   it("doesn't take ordinary words as asking about money", () => {
@@ -57,12 +60,26 @@ describe("Jarvis money rule", () => {
       expect(asksAboutMoney(q)).toBe(false);
       expect(speakableAnswer(said, q)).toBe("The numbers are on screen.");
     }
+    // Time questions, and "don't" typed with a phone's curly apostrophe.
+    for (const q of ["How much time did we spend on framing?", "How are costs? Don’t read the numbers."]) {
+      expect(asksAboutMoney(q)).toBe(false);
+      expect(speakableAnswer(said, q)).toBe("The numbers are on screen.");
+    }
+    expect(asksAboutMoney("How much have we spent on Harbor View?")).toBe(true);
     expect(asksAboutMoney("How much did the roof cost?")).toBe(true);
     expect(asksAboutMoney("What bills are due this week?")).toBe(true);
   });
 
   it("catches spelled-out, USD and short figures", () => {
-    for (const s of ["The repair is twelve thousand dollars.", "It's 12,500 USD.", "Roughly 12k on that.", "Fifty cents a foot."]) {
+    for (const s of [
+      "The repair is twelve thousand dollars.",
+      "It's 12,500 USD.",
+      "Roughly 12k on that.",
+      "Fifty cents a foot.",
+      "The roofing bid came in at twelve thousand.",
+      "Northern quoted forty two.",
+      "That's 12,500 left.",
+    ]) {
       expect(speakableAnswer(s, "What needs attention?")).toBe("The numbers are on screen.");
     }
   });

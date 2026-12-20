@@ -14,7 +14,7 @@ const MUTE_KEY = "jm_jarvis_mute";
 const MAX_SECONDS = 30;
 
 type Answer = { question: string; screen: string; spoken: string; audio: string | null; voiceError: string | null };
-type State = "idle" | "listening" | "thinking";
+type State = "idle" | "asking" | "listening" | "thinking";
 
 function pickMime(): string {
   if (typeof MediaRecorder === "undefined") return "";
@@ -85,7 +85,8 @@ export function JarvisTalk() {
   }
 
   async function send(body: FormData) {
-    if (busy.current || !mounted.current) return;
+    // One thing at a time: not while the mic is being set up or recording.
+    if (busy.current || starting.current || recorder.current || !mounted.current) return;
     busy.current = true;
     const ctrl = new AbortController();
     request.current = ctrl;
@@ -121,21 +122,26 @@ export function JarvisTalk() {
     // Taken right away, before the browser asks about the mic, so a double tap can't open two recordings.
     if (busy.current || starting.current || recorder.current) return;
     starting.current = true;
+    setState("asking");
     setError(null);
     player.current?.pause();
     try {
       if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
         setError("This browser can't record. Type the question below.");
+        setState("idle");
         return;
       }
       let mic: MediaStream;
       try {
         mic = await navigator.mediaDevices.getUserMedia({ audio: true });
       } catch {
-        if (mounted.current) setError("Microphone is blocked. Allow it in the browser, or type the question below.");
+        if (mounted.current) {
+          setError("Microphone is blocked. Allow it in the browser, or type the question below.");
+          setState("idle");
+        }
         return;
       }
-      if (!mounted.current) {
+      if (!mounted.current || busy.current) {
         // Left the page while the browser was asking: turn the mic straight back off.
         mic.getTracks().forEach((t) => t.stop());
         return;
@@ -206,7 +212,7 @@ export function JarvisTalk() {
   }
 
   const mic =
-    state === "listening" ? `Listening… ${MAX_SECONDS - seconds}s · tap to send` : state === "thinking" ? "Thinking…" : "Ask Jarvis";
+    state === "asking" ? "Allow the microphone…" : state === "listening" ? `Listening… ${MAX_SECONDS - seconds}s · tap to send` : state === "thinking" ? "Thinking…" : "Ask Jarvis";
 
   return (
     <section className="card jarvis-talk" aria-label="Ask Jarvis">
@@ -215,7 +221,7 @@ export function JarvisTalk() {
           type="button"
           className={`btn jarvis-mic${state === "listening" ? " on" : ""}`}
           onClick={state === "listening" ? stopListening : startListening}
-          disabled={state === "thinking"}
+          disabled={state === "thinking" || state === "asking"}
           aria-pressed={state === "listening"}
         >
           🎙 {mic}
