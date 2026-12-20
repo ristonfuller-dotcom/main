@@ -1243,6 +1243,45 @@ d("database rules", () => {
     await admin("delete from projects where id = $1", [p.id]);
   });
 
+  it("tracks sign-in activity, shows it only to the owner, and alerts once per sub visit", async () => {
+    const [s] = await as<{ id: string }>(crew, "insert into subs (name, email) values ('Visit Electric', 'v@elec.com') returning id");
+    const subUser = await signUp("v@elec.com");
+    const rec = "select record_presence($1, $2, $3) as r";
+    const first = (await as<{ r: { visit_id: string; is_new: boolean; role: string } }>(subUser, rec, ["/sub/bids", "Bids · Job Manager", 30]))[0].r;
+    expect(first).toMatchObject({ is_new: true, role: "sub" });
+    // Back within 15 minutes: same visit. Seconds are capped by the real time since the last check-in.
+    const again = (await as<{ r: { visit_id: string; is_new: boolean } }>(subUser, rec, ["/sub/bids", "Bids · Job Manager", 9999]))[0].r;
+    expect(again).toMatchObject({ visit_id: first.visit_id, is_new: false });
+    const [v] = await admin<{ active_seconds: number; current_page: string }>("select active_seconds, current_page from visits where id = $1", [first.visit_id]);
+    expect(v.active_seconds).toBeLessThanOrEqual(6);
+    expect(v.current_page).toBe("Bids · Job Manager");
+    // After 15 minutes away it's a new visit.
+    await admin("update visits set last_seen_at = now() - interval '16 minutes' where id = $1", [first.visit_id]);
+    const later = (await as<{ r: { visit_id: string; is_new: boolean } }>(subUser, rec, ["/sub", "Home", 0]))[0].r;
+    expect(later.is_new).toBe(true);
+    expect(later.visit_id).not.toBe(first.visit_id);
+
+    // Only the owner reads it. Crew, the sub and strangers see nothing.
+    expect((await as(owner, "select id from visits where user_id = $1", [subUser])).length).toBe(2);
+    expect(await as(owner, "select path from visit_pages where visit_id = $1", [first.visit_id])).toEqual([{ path: "/sub/bids" }]);
+    expect(await as(crew, "select id from visits")).toEqual([]);
+    expect(await as(subUser, "select id from visits")).toEqual([]);
+    expect(await as(subUser, "select id from sign_ins")).toEqual([]);
+    await expect(as(subUser, "insert into visits (user_id, role) values ($1, 'owner')", [subUser])).rejects.toThrow();
+    await expect(as(subUser, "update visits set active_seconds = 99999")).rejects.toThrow();
+
+    // The "tell the owner" for a visit is claimed once, by the sub's own visit only.
+    const claim = "select claim_visit_alert($1) as ok";
+    expect((await as<{ ok: boolean | null }>(stranger, claim, [later.visit_id]))[0].ok).toBeNull();
+    expect((await as<{ ok: boolean | null }>(subUser, claim, [later.visit_id]))[0].ok).toBe(true);
+    expect((await as<{ ok: boolean | null }>(subUser, claim, [later.visit_id]))[0].ok).toBeNull();
+
+    // Pending people and signed-out visitors aren't tracked.
+    const pend = await signUp("nobody@nowhere.com");
+    expect((await as<{ r: unknown }>(pend, rec, ["/pending", null, 0]))[0].r).toBeNull();
+    await admin("delete from subs where id = $1", [s.id]);
+  });
+
   it("anonymous visitors get nothing", async () => {
     await db.query("begin");
     await db.query("set local role anon");

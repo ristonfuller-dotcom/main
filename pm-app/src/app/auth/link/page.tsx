@@ -25,7 +25,7 @@ async function signIn(fd: FormData) {
   if (!got) redirect("/auth/link?bad=1");
   if (newPassword) await setPassword(got.email, newPassword);
   const { localSignIn } = await import("@/lib/local/client");
-  await localSignIn(got.email);
+  await localSignIn(got.email, "link");
   redirect(safePath(got.next));
 }
 

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { estCompletion, jobProgress, type ProgressTask } from "@/lib/schedule";
 import { requireStaff } from "@/lib/auth";
+import { OnNowStrip } from "@/components/OnNowStrip";
 import { createClient } from "@/lib/supabase/server";
 import { clientFeaturesOn } from "@/lib/settings";
 import { date, localDate, money, PROJECT_STATUS_LABEL, todayLocal, type ProjectStatus } from "@/lib/format";
@@ -183,6 +184,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
         </p>
       )}
       {error && <p className="error">{error}</p>}
+      {me.role === "owner" ? <OnNowStrip myId={me.id} /> : null}
 
       {activeJobs.length > 0 && (
         <section className="card money-bars">

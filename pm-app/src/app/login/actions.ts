@@ -66,7 +66,7 @@ export async function signInWithPassword(formData: FormData) {
   }
   if (result !== "ok") redirect(back({ error: "That email and password don't match.", email, next }));
   const { localSignIn } = await import("@/lib/local/client");
-  await localSignIn(email);
+  await localSignIn(email, "password");
   redirect(next);
 }
 

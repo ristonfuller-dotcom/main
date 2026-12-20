@@ -258,13 +258,14 @@ export async function createLocalClient() {
 }
 
 /** Finds or creates the login for an email and sets the signed cookie. */
-export async function localSignIn(email: string): Promise<void> {
+export async function localSignIn(email: string, how: "password" | "link" | "pc" = "pc"): Promise<void> {
   const clean = email.trim().toLowerCase();
   const id = await asAdmin(async (db) => {
     const found = await db.query<{ id: string }>("select id from auth.users where lower(email) = $1", [clean]);
-    if (found.rows[0]) return found.rows[0].id;
-    const made = await db.query<{ id: string }>("insert into auth.users (email) values ($1) returning id", [clean]);
-    return made.rows[0].id;
+    const uid = found.rows[0]?.id ?? (await db.query<{ id: string }>("insert into auth.users (email) values ($1) returning id", [clean])).rows[0].id;
+    // For Sign-in activity. A failed write must never stop someone signing in.
+    await db.query("insert into public.sign_ins (user_id, how) values ($1, $2)", [uid, how]).catch(() => {});
+    return uid;
   });
   (await cookies()).set(LOCAL_COOKIE, signSession(id), {
     httpOnly: true,
