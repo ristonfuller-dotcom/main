@@ -67,7 +67,9 @@ export async function signInWithPassword(formData: FormData) {
   if (result !== "ok") redirect(back({ error: "That email and password don't match.", email, next }));
   const { localSignIn } = await import("@/lib/local/client");
   await localSignIn(email, "password");
-  redirect(next);
+  // The owner with test logins set up picks how to open Job Manager.
+  const { chooserAfterSignIn } = await import("@/lib/test-logins");
+  redirect((await chooserAfterSignIn(email, next)) ? "/choose" : next);
 }
 
 /** Online: email a link to set (or reset) your password. */
