@@ -232,7 +232,7 @@ describe("in the database", () => {
     const samples: [string | null, string | null][] = [
       ["After move-in", null], ["  after MOVE-IN repairs", null], ["After move-in", "hard"], ["Loan Interest", "not_job_cost"],
       ["Loan Interest", null], [null, null], ["", null], ["Framing", "soft"], [null, "not_job_cost"], ["\tAfter move-in", null],
-      ["\n  After move-in", null],
+      ["\n  After move-in", null], ["\uFEFFAfter move-in", null], ["\u00A0After move-in", null],
     ];
     for (const [category, type] of samples) {
       const [{ ok }] = await q<{ ok: boolean }>("select public.cost_counts($1, $2) as ok", [category, type]);

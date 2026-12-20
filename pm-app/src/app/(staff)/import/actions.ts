@@ -36,8 +36,8 @@ type Client = Awaited<ReturnType<typeof createClient>>;
 
 /**
  * Every cost row one import source left on a job, page by page (an API read
- * returns at most 1,000 rows at a time), so a re-import can keep the cost
- * types picked on them.
+ * may return fewer rows than asked for), so a re-import can keep the cost
+ * types picked on them. Stops only when a page brings nothing new.
  */
 async function everyRow(supabase: Client, cols: string, projectId: string, source: string): Promise<Record<string, unknown>[]> {
   const out: Record<string, unknown>[] = [];
@@ -49,7 +49,7 @@ async function everyRow(supabase: Client, cols: string, projectId: string, sourc
     if (error) fail(error.message);
     const page = ((data ?? []) as unknown as Record<string, unknown>[]).filter((r) => r.id !== after);
     out.push(...page);
-    if (!page.length || (data ?? []).length < 1000) return out;
+    if (!page.length) return out;
     after = page[page.length - 1].id as string;
   }
 }

@@ -90,7 +90,8 @@ const RULES: [RegExp, CostType][] = [
   [/project manag/, "soft"],
 ];
 
-const norm = (s: string | null | undefined) => (s ?? "").trim().toLowerCase();
+// Only the ASCII spaces Postgres's [[:space:]] strips, so public.cost_counts() agrees.
+const norm = (s: string | null | undefined) => (s ?? "").replace(/^[ \t\n\r\f\v]+|[ \t\n\r\f\v]+$/g, "").toLowerCase();
 
 /** The type a category's costs count under unless a row says otherwise. Unknown categories are hard costs. */
 export function defaultType(category: string | null | undefined): CostType {
