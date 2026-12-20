@@ -252,29 +252,21 @@ export async function pullPaymentsFromQuickBooks(supabase: DB, qb: Awaited<Retur
     const pending = invLinks.filter((l) => openIds.has(l.local_id as string));
     if (pending.length) {
       const bal = await qb.balances("Invoice", pending.map((l) => l.qbo_id as string));
-      // A failed read here must not count as $0 received, or payments would be recorded twice.
-      const pays = must(
-        await supabase.from("client_payments").select("invoice_id, amount").in("invoice_id", pending.map((l) => l.local_id as string)),
-        "client payments",
-      );
       for (const l of pending) {
         const b = bal.get(l.qbo_id as string);
         if (!b) continue;
-        const paidThere = Math.round((b.total - b.balance) * 100);
-        const paidHere = Math.round(pays.filter((p) => p.invoice_id === l.local_id).reduce((s, p) => s + Number(p.amount), 0) * 100);
-        if (paidThere > paidHere) {
-          // The reference names the running total QuickBooks shows, and the database allows each
-          // one once per invoice, so two checks at the same moment can't both record it.
-          const { error } = await supabase.from("client_payments").insert({
-            invoice_id: l.local_id,
-            amount: (paidThere - paidHere) / 100,
-            paid_date: today,
-            method: "QuickBooks",
-            reference: `QuickBooks invoice ${l.qbo_id}, paid to date ${(paidThere / 100).toFixed(2)}`,
-          });
-          if (error && (error as { code?: string }).code !== "23505") errors.push(`Couldn't record a QuickBooks payment here: ${error.message}`);
-          else if (!error) invoices++;
-        }
+        const paidThere = Math.round((b.total - b.balance) * 100) / 100;
+        if (paidThere <= 0) continue;
+        // The database adds up what's recorded here and inserts only the difference, with the
+        // invoice locked, so a failed read or two syncs at once can't count money twice.
+        const { data: added, error } = await supabase.rpc("record_qbo_payment", {
+          p_invoice: l.local_id,
+          p_paid_total: paidThere,
+          p_paid_date: today,
+          p_reference: `QuickBooks invoice ${l.qbo_id}`,
+        });
+        if (error) errors.push(`Couldn't record a QuickBooks payment here: ${error.message}`);
+        else if (Number(added) > 0) invoices++;
       }
     }
   }

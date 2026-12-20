@@ -1224,6 +1224,25 @@ d("database rules", () => {
     await admin("delete from projects where id = $1", [j.id]);
   });
 
+  it("records a QuickBooks payment once, only the new money, and only for staff", async () => {
+    const [p] = await as<{ id: string }>(crew, "insert into projects (name) values ('QBO pay job') returning id");
+    const [inv] = await as<{ id: string }>(crew, "insert into client_invoices (project_id) values ($1) returning id", [p.id]);
+    await as(crew, "insert into client_invoice_lines (invoice_id, description, amount) values ($1, 'Draw', 1000)", [inv.id]);
+    await as(crew, "update client_invoices set status = 'sent' where id = $1", [inv.id]);
+    // An older sync's two partial payments with the same reference still work.
+    await as(crew, "insert into client_payments (invoice_id, amount, method, reference) values ($1, 100, 'QuickBooks', 'QuickBooks invoice 7'), ($1, 100, 'QuickBooks', 'QuickBooks invoice 7')", [inv.id]);
+    const call = "select record_qbo_payment($1, $2, current_date, 'QuickBooks invoice 7') as added";
+    expect(Number((await as<{ added: string }>(owner, call, [inv.id, 400]))[0].added)).toBe(200);
+    // The same total again, or a smaller one from a stale read, adds nothing.
+    expect(Number((await as<{ added: string }>(owner, call, [inv.id, 400]))[0].added)).toBe(0);
+    expect(Number((await as<{ added: string }>(owner, call, [inv.id, 250]))[0].added)).toBe(0);
+    const [{ total }] = await admin<{ total: string }>("select sum(amount) as total from client_payments where invoice_id = $1", [inv.id]);
+    expect(total).toBe("400.00");
+    await expect(as(stranger, call, [inv.id, 1000])).rejects.toThrow(/staff/);
+    await expect(as(clientUser, call, [inv.id, 1000])).rejects.toThrow(/staff/);
+    await admin("delete from projects where id = $1", [p.id]);
+  });
+
   it("anonymous visitors get nothing", async () => {
     await db.query("begin");
     await db.query("set local role anon");

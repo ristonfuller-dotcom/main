@@ -33,21 +33,6 @@ describe("QuickBooks sync safety", () => {
     await expect(gatherBills(db, true)).rejects.toThrow(/already sent to QuickBooks/);
   });
 
-  it("doesn't record a payment again when the payments read fails", async () => {
-    const inserts: unknown[] = [];
-    const db = fakeDb(
-      {
-        qbo_links: { data: [{ entity: "client_invoice", local_id: "inv1", qbo_id: "77" }], error: null },
-        client_invoices: { data: [{ id: "inv1" }], error: null },
-        client_payments: { data: null, error: { message: "down" } },
-      },
-      inserts,
-    );
-    const qb = { balances: async () => new Map([["77", { total: 1000, balance: 0 }]]) };
-    await expect(pullPaymentsFromQuickBooks(db, qb as never)).rejects.toThrow(/client payments/);
-    expect(inserts).toEqual([]);
-  });
-
   it("leaves a paid bill unpaid here when QuickBooks won't give the payment details", async () => {
     const db = fakeDb({
       qbo_links: { data: [{ entity: "sub_invoice", local_id: "b1", qbo_id: "9" }], error: null },
@@ -87,21 +72,19 @@ describe("QuickBooks never makes the same thing twice", () => {
     await expect(gatherBills(db, true)).rejects.toThrow(/subs/);
   });
 
-  it("treats a payment the other sync already recorded as done, not as an error", async () => {
+  it("hands the payment total to the database, which records only the new money", async () => {
+    const calls: unknown[] = [];
     const db = fakeDb({
       qbo_links: { data: [{ entity: "client_invoice", local_id: "inv1", qbo_id: "77" }], error: null },
       client_invoices: { data: [{ id: "inv1" }], error: null },
-      client_payments: { data: [], error: null },
-    });
-    const dup = db as unknown as { from: (t: string) => Record<string, unknown> };
-    const from = dup.from.bind(dup);
-    dup.from = (t: string) => {
-      const q = from(t);
-      if (t === "client_payments") q.insert = () => Promise.resolve({ error: { message: "duplicate key", code: "23505" } });
-      return q;
+    }) as unknown as { rpc: unknown };
+    db.rpc = (fn: string, args: unknown) => {
+      calls.push([fn, args]);
+      return Promise.resolve({ data: 0, error: null });
     };
-    const qb = { balances: async () => new Map([["77", { total: 1000, balance: 0 }]]) };
-    const r = await pullPaymentsFromQuickBooks(db, qb as never);
+    const qb = { balances: async () => new Map([["77", { total: 1000, balance: 250 }]]) };
+    const r = await pullPaymentsFromQuickBooks(db as never, qb as never);
+    expect(calls).toEqual([["record_qbo_payment", expect.objectContaining({ p_invoice: "inv1", p_paid_total: 750 })]]);
     expect(r).toEqual({ bills: 0, invoices: 0, errors: [] });
   });
 });
