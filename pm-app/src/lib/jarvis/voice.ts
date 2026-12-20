@@ -4,8 +4,23 @@
 import "server-only";
 
 const BASE = "https://api.elevenlabs.io/v1";
-/** Most a spoken reply may be, in characters (also the cost cap per answer). */
-export const MAX_SPOKEN_CHARS = 400;
+/** Most a spoken reply may be, in characters: about a minute of speech (also the cost cap per answer). */
+export const MAX_SPOKEN_CHARS = 1000;
+// ElevenLabs, roughly: speaking about 0.03 cents a character, listening about half a cent
+// for a question of under 30 seconds. The biggest recording the server takes (3 MB) is
+// counted at 10 cents when money is held back for a question.
+export const SPEAK_CENTS_PER_CHAR = 0.03;
+export const LISTEN_CENTS = 0.5;
+export const MAX_LISTEN_CENTS = 10;
+
+/** At most max characters, cut at the end of a sentence when one ends in the second half. */
+export function clip(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max);
+  let end = -1;
+  for (const m of cut.matchAll(/[.!?](?=\s|$)/g)) end = m.index;
+  return end >= max / 2 ? cut.slice(0, end + 1) : cut.trimEnd();
+}
 
 export class VoiceError extends Error {}
 
@@ -44,7 +59,7 @@ export async function transcribe(audio: Blob, fetcher: typeof fetch = fetch): Pr
 export async function speak(text: string, fetcher: typeof fetch = fetch): Promise<ArrayBuffer> {
   const voice = process.env.ELEVENLABS_VOICE_ID;
   if (!voice) throw new VoiceError("Jarvis's voice isn't set up: add ELEVENLABS_VOICE_ID in the server settings.");
-  const body: Record<string, unknown> = { text: text.slice(0, MAX_SPOKEN_CHARS) };
+  const body: Record<string, unknown> = { text: clip(text, MAX_SPOKEN_CHARS) };
   if (process.env.ELEVENLABS_MODEL_ID) body.model_id = process.env.ELEVENLABS_MODEL_ID;
   const res = await fetcher(`${BASE}/text-to-speech/${encodeURIComponent(voice)}?output_format=mp3_44100_128`, {
     method: "POST",
