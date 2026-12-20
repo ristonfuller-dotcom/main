@@ -147,6 +147,8 @@ export function scaleBudget(
     const category = (r.category ?? r.label ?? "").trim();
     if (!category || category.toLowerCase() === "uncategorized") continue;
     const group = defaultType(category);
+    // A line with this category would be left out of the new job, so don't copy it.
+    if (group === "not_job_cost") continue;
     const all = opts.finished ? r.actual : Math.max(r.actual, r.budget);
     const parts = rowPortions({ label: category, actual: r.actual, spentByType: r.spentByType }, all);
     const past = parts.filter((p) => want.has(p.type) && p.type !== "not_job_cost").reduce((s, p) => s + p.amount, 0);

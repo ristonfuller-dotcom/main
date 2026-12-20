@@ -19,7 +19,8 @@ set search_path = ''
 as $$
   select case
     when p_cost_type is not null then p_cost_type <> 'not_job_cost'
-    else lower(btrim(coalesce(p_category, ''))) not like 'after move-in%'
+    -- Leading tabs and line breaks too, like JavaScript's trim().
+    else lower(regexp_replace(coalesce(p_category, ''), '^[[:space:]]+', '')) not like 'after move-in%'
   end;
 $$;
 

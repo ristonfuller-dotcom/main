@@ -6,7 +6,6 @@ import { requireStaff } from "@/lib/auth";
 import { bool, text } from "@/lib/form";
 import { createClient } from "@/lib/supabase/server";
 import { carryCostTypes, ledgerKey, snapshotKey } from "@/lib/cost-type-carry";
-import { COST_TYPES } from "@/lib/cost-groups";
 import { readFirstSheet } from "@/lib/importers/xlsx";
 import {
   findDuplicates,
@@ -30,6 +29,28 @@ async function rowsFrom(fd: FormData) {
     return await readFirstSheet(await file.arrayBuffer());
   } catch {
     fail("That file couldn't be read as an Excel spreadsheet.");
+  }
+}
+
+type Client = Awaited<ReturnType<typeof createClient>>;
+
+/**
+ * Every cost row one import source left on a job, page by page (an API read
+ * returns at most 1,000 rows at a time), so a re-import can keep the cost
+ * types picked on them.
+ */
+async function everyRow(supabase: Client, cols: string, projectId: string, source: string): Promise<Record<string, unknown>[]> {
+  const out: Record<string, unknown>[] = [];
+  let after: string | null = null;
+  for (;;) {
+    let q = supabase.from("cost_entries").select(cols).eq("project_id", projectId).eq("source", source);
+    if (after) q = q.gte("id", after);
+    const { data, error } = await q.order("id").limit(1000);
+    if (error) fail(error.message);
+    const page = ((data ?? []) as unknown as Record<string, unknown>[]).filter((r) => r.id !== after);
+    out.push(...page);
+    if (!page.length || (data ?? []).length < 1000) return out;
+    after = page[page.length - 1].id as string;
   }
 }
 
@@ -90,13 +111,7 @@ export async function importJobCost(fd: FormData) {
 
     // Billed-to-date is a snapshot: replace the last import's numbers, keeping
     // any cost type someone picked on a category's row.
-    const { data: typed, error: typedErr } = await supabase
-      .from("cost_entries")
-      .select("category, cost_type")
-      .eq("project_id", projectId)
-      .eq("source", "yardi_job_cost")
-      .in("cost_type", [...COST_TYPES]);
-    if (typedErr) fail(typedErr.message);
+    const typed = await everyRow(supabase, "id, category, cost_type", projectId, "yardi_job_cost");
     const { error: clearErr } = await supabase.from("cost_entries").delete().eq("project_id", projectId).eq("source", "yardi_job_cost");
     if (clearErr) fail(clearErr.message);
     const fresh = job.lines
@@ -111,7 +126,7 @@ export async function importJobCost(fd: FormData) {
         amount: l.billedToDate,
         source: "yardi_job_cost",
       }));
-    const entries = carryCostTypes(typed ?? [], fresh, snapshotKey).rows;
+    const entries = carryCostTypes(typed, fresh, snapshotKey).rows;
     if (entries.length) {
       const { error } = await supabase.from("cost_entries").insert(entries);
       if (error) fail(error.message);
@@ -158,13 +173,8 @@ export async function importLedger(fd: FormData) {
 
   // A re-import replaces the last one, so fixing the rules and importing again is
   // safe. Bills someone moved to another cost type keep it (src/lib/cost-type-carry.ts).
-  const { data: typed, error: typedError } = await supabase
-    .from("cost_entries")
-    .select("entry_date, vendor, invoice_no, amount, account, description, cost_type")
-    .eq("project_id", projectId)
-    .eq("source", "yardi_payee_ledger")
-    .in("cost_type", [...COST_TYPES]);
-  if (typedError) fail(typedError.message);
+  // Every old row, typed or not, so bills that can't be told apart are caught.
+  const typed = await everyRow(supabase, "id, entry_date, vendor, invoice_no, amount, account, description, cost_type", projectId, "yardi_payee_ledger");
   const { error: clearError } = await supabase
     .from("cost_entries")
     .delete()
@@ -187,7 +197,7 @@ export async function importLedger(fd: FormData) {
     source: "yardi_payee_ledger",
     import_batch: batch,
   }));
-  const carried = carryCostTypes(typed ?? [], parsed, ledgerKey);
+  const carried = carryCostTypes(typed, parsed, ledgerKey);
   const toInsert = carried.rows;
   for (let i = 0; i < toInsert.length; i += 200) {
     const { error } = await supabase.from("cost_entries").insert(toInsert.slice(i, i + 200));

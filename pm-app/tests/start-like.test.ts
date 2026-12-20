@@ -127,6 +127,8 @@ describe("scaleBudget", () => {
         { label: "Loan Interest", category: "Loan Interest", budget: 0, actual: 5000, spentByType: { interest: 4000, not_job_cost: 1000 } },
         { label: "Framing", category: "Framing", budget: 0, actual: 1000, spentByType: { hard: 900, soft: 100 } },
         { label: "After move-in", category: "After move-in", budget: 0, actual: 700 },
+        // Moved back to hard, but a new After move-in line would be left out, so not copied.
+        { label: "After move-in", category: "After move-in", budget: 0, actual: 500, spentByType: { hard: 500 } },
       ],
       { finished: true, pastSf: 1, newSf: 1, groups: ["hard", "interest", "not_job_cost"] },
     );

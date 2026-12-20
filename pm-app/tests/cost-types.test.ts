@@ -175,6 +175,13 @@ describe("keeping picked types through a Yardi re-import", () => {
     expect(r.rows[1].cost_type).toBeUndefined();
   });
 
+  it("doesn't move a twin bill that kept its category's type", () => {
+    const old = [bill({ cost_type: "not_job_cost", payment_no: "1" }), bill({ cost_type: null, payment_no: "2" })];
+    const r = carryCostTypes(old, [bill({ payment_no: "1" }), bill({ payment_no: "2" })], ledgerKey);
+    expect(r).toMatchObject({ kept: 0, unsure: 2 });
+    expect(r.rows.every((x) => x.cost_type === undefined)).toBe(true);
+  });
+
   it("leaves bills it can't tell apart on their category's type", () => {
     const old = [bill({ cost_type: "not_job_cost" }), bill({ cost_type: "interest" })];
     const r = carryCostTypes(old, [bill({}), bill({})], ledgerKey);
@@ -224,7 +231,8 @@ describe("in the database", () => {
   it("agrees with the app on which costs count", async () => {
     const samples: [string | null, string | null][] = [
       ["After move-in", null], ["  after MOVE-IN repairs", null], ["After move-in", "hard"], ["Loan Interest", "not_job_cost"],
-      ["Loan Interest", null], [null, null], ["", null], ["Framing", "soft"], [null, "not_job_cost"],
+      ["Loan Interest", null], [null, null], ["", null], ["Framing", "soft"], [null, "not_job_cost"], ["\tAfter move-in", null],
+      ["\n  After move-in", null],
     ];
     for (const [category, type] of samples) {
       const [{ ok }] = await q<{ ok: boolean }>("select public.cost_counts($1, $2) as ok", [category, type]);
