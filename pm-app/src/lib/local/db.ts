@@ -53,6 +53,16 @@ async function setTimeZone(db: PGlite) {
   await db.exec(`set timezone to '${tz}'`);
 }
 
+/** Where the sign-in secret waits, beside the data folder, while a new database is made. */
+export function secretAsidePath(dir: string): string {
+  return `${dir.replace(/[\\/]+$/, "")}.session-secret`;
+}
+
+/** True once the database has been made in this folder. */
+export function hasDatabase(dir: string): boolean {
+  return fs.existsSync(path.join(dir, "PG_VERSION"));
+}
+
 export function localDataDir(): string {
   return process.env.PM_LOCAL_DATA_DIR || path.join(process.cwd(), ".local-data");
 }
@@ -61,8 +71,22 @@ export function getLocalDb(): Promise<PGlite> {
   if (!holder.__pmLocalDb!.db) {
     holder.__pmLocalDb!.db = (async () => {
       const dataDir = localDataDir();
-      if (dataDir !== "memory") fs.mkdirSync(dataDir, { recursive: true });
+      // A new database needs an empty folder. An older version could leave the
+      // sign-in secret there first (a browser with an old cookie), which crashed
+      // start-up: move it beside the folder (never delete it) and move it back once
+      // the database is made. A move cut short is finished on the next start.
+      const secretFile = path.join(dataDir, "session-secret");
+      const aside = secretAsidePath(dataDir);
+      if (dataDir !== "memory") {
+        fs.mkdirSync(dataDir, { recursive: true });
+        if (!hasDatabase(dataDir) && fs.existsSync(secretFile)) fs.renameSync(secretFile, aside);
+      }
       const db = new PGlite({ dataDir: dataDir === "memory" ? undefined : dataDir, extensions: { pgcrypto }, parsers });
+      await db.waitReady;
+      if (dataDir !== "memory" && fs.existsSync(aside)) {
+        if (fs.existsSync(secretFile)) fs.rmSync(aside);
+        else fs.renameSync(aside, secretFile);
+      }
       await setTimeZone(db);
       await migrate(db);
       return db;

@@ -12,7 +12,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { STOP_WORDS, sentences } from "@/lib/jarvis/speech";
-import { pickVoice } from "./MorningGreeting";
+import { pickVoice } from "./jarvis-voice";
 
 type Msg = { id: string; role: "user" | "assistant"; content: string; tools?: string[] };
 type Mode = "idle" | "listening" | "thinking" | "speaking";
@@ -347,7 +347,7 @@ export function Jarvis() {
             ) : null}
             {!off && !msgs.length ? (
               <p className="jarvis-note">
-                Ask about any job, in plain words. For example: &ldquo;What&rsquo;s Harbor View cost per square foot?&rdquo;, &ldquo;Which bills are waiting on me?&rdquo;, &ldquo;What&rsquo;s
+                Ask about any job, in plain words. For example: &ldquo;What&rsquo;s this job&rsquo;s cost per square foot?&rdquo;, &ldquo;Which bills are waiting on me?&rdquo;, &ldquo;What&rsquo;s
                 late on the schedule?&rdquo; or &ldquo;Which subs are missing insurance?&rdquo;
               </p>
             ) : null}

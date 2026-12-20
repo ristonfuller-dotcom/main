@@ -2,6 +2,7 @@ import { runDailyChecksSoon } from "@/lib/sub-emails";
 import { SideNav } from "@/components/SideNav";
 import { loadPortal } from "@/lib/sub-portal";
 import { PaperworkBanner } from "@/components/PaperworkBanner";
+import { Presence } from "@/components/Presence";
 
 export default async function SubLayout({ children }: { children: React.ReactNode }) {
   const p = await loadPortal();
@@ -23,6 +24,7 @@ export default async function SubLayout({ children }: { children: React.ReactNod
         <PaperworkBanner status={p.paper} />
         {children}
       </main>
+      <Presence />
     </div>
   );
 }
