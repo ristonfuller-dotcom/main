@@ -18,5 +18,5 @@ Run relevant checks from pm-app. Use npm run typecheck, npm test and npm run lin
 
 - Prioritize concrete regressions. Give file, trigger, impact and a minimal test. Separate optional product ideas from defects. State when nothing material was found and what remains untested.
 - Check staff and owner permissions, project boundaries, server-side authorization and Supabase policies. Never trust client-supplied role or project membership.
-- For JARVIS, verify Alaska time, duplicate playback, browser autoplay failure, mute and replay. Financial details stay visual unless specifically requested. Check that spoken statements have a data source.
+- For JARVIS, verify Alaska time, duplicate playback, browser autoplay failure, mute and replay. Jarvis speaks figures, dollar amounts included: the owner's decision (Dec 19, 2026). Check that spoken statements, figures included, have a data source.
 - For mutations, check retries, duplicate actions and required user confirmation. Keep meeting capture opt-in.

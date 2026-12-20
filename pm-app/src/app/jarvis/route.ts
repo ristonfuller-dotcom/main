@@ -1,25 +1,25 @@
 // Talk to Jarvis (owner only). The page sends either a short recording (audio) or a
 // typed question (text). Jarvis works out the question, looks it up in Job Manager
 // with read-only tools, and answers: full text for the screen and, in the Jarvis
-// voice, a short spoken version. Dollar amounts are only spoken if the owner asked
-// about money (lib/jarvis/money.ts). Limits: lib/jarvis/limits.ts.
+// voice, a spoken version with the figures in it (the owner's decision, Dec 19 2026).
+// Limits: lib/jarvis/limits.ts.
 import { NextResponse, type NextRequest } from "next/server";
 import { getProfile } from "@/lib/auth";
 import { askJarvis, JarvisError } from "@/lib/jarvis/brain";
-import { speakableAnswer } from "@/lib/jarvis/money";
 import { claimQuestion, finishQuestion } from "@/lib/jarvis/limits";
-import { MAX_SPOKEN_CHARS, speak, transcribe, voiceReady, VoiceError } from "@/lib/jarvis/voice";
+import { clip, LISTEN_CENTS, MAX_SPOKEN_CHARS, SPEAK_CENTS_PER_CHAR, speak, transcribe, voiceReady, VoiceError } from "@/lib/jarvis/voice";
 import { requestOrigin } from "@/lib/origin";
 import { publicUrl } from "@/lib/notify";
 
-export const maxDuration = 60;
+// A weekly update takes a few rounds of lookups and a minute of speech.
+export const maxDuration = 120;
 
-/** A 30-second recording is well under this; anything bigger isn't a question. */
-const MAX_AUDIO_BYTES = 3 * 1024 * 1024;
+/**
+ * A 30-second recording is well under this (about 1 MB even at 256 kbps); anything bigger
+ * isn't a question. It also bounds what listening can cost (MAX_LISTEN_CENTS in voice.ts).
+ */
+const MAX_AUDIO_BYTES = 1.5 * 1024 * 1024;
 const MAX_TEXT = 500;
-// ElevenLabs, roughly: speaking about 0.03 cents a character, listening about half a cent a question.
-const SPEAK_CENTS_PER_CHAR = 0.03;
-const LISTEN_CENTS = 0.5;
 
 const fail = (status: number, error: string) => NextResponse.json({ error }, { status, headers: { "cache-control": "no-store" } });
 
@@ -71,7 +71,7 @@ export async function POST(req: NextRequest) {
     const origin = publicUrl(await requestOrigin());
     const answer = await askJarvis(question, { userId: me.id, origin, who: me.full_name ?? me.email ?? undefined });
     cost += answer.costCents;
-    const spoken = speakableAnswer(answer.spoken, question).slice(0, MAX_SPOKEN_CHARS);
+    const spoken = clip(answer.spoken, MAX_SPOKEN_CHARS);
 
     let audioOut: string | null = null;
     let voiceError: string | null = null;

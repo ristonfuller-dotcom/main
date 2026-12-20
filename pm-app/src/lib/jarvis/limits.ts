@@ -3,17 +3,20 @@
 // JARVIS_MONTHLY_CAP_USD of estimated spending a month (default $20).
 import "server-only";
 import { asAdmin } from "@/lib/local/db";
+import { MAX_QUESTION_CENTS } from "./brain";
+import { MAX_LISTEN_CENTS, MAX_SPOKEN_CHARS, SPEAK_CENTS_PER_CHAR } from "./voice";
 
 export const dailyLimit = () => Math.max(1, Number(process.env.JARVIS_DAILY_LIMIT) || 50);
 export const monthlyCapCents = () => Math.max(1, Number(process.env.JARVIS_MONTHLY_CAP_USD) || 20) * 100;
 
 /**
  * Held back from the monthly allowance when a question starts, before any paid call, so
- * questions asked at the same time can't spend the same money. It covers the worst case
- * (Claude stops at 30 cents plus one last round, about 18 cents; speaking 400 characters,
- * about 12 cents; listening, under a cent) and is replaced by the real cost when the answer is done.
+ * questions asked at the same time can't spend the same money. It covers the worst case:
+ * Claude never goes past MAX_QUESTION_CENTS ($1.00), speaking the longest answer
+ * (1,000 characters) is about 30 cents, and listening to the biggest recording is counted
+ * at 10 cents. It is replaced by the real cost when the answer is done.
  */
-export const RESERVE_CENTS = 65;
+export const RESERVE_CENTS = Math.ceil(MAX_QUESTION_CENTS + MAX_SPOKEN_CHARS * SPEAK_CENTS_PER_CHAR + MAX_LISTEN_CENTS);
 
 export type Claim = { ok: true; id: string } | { ok: false; reason: string };
 
