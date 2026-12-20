@@ -4,6 +4,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { createClient, isLocalMode } from "@/lib/supabase/server";
 import { safePath } from "@/lib/form";
+import { isLoopbackHost } from "@/lib/local/hosting";
 
 const safeNext = (next: FormDataEntryValue | null) => safePath(next);
 
@@ -19,6 +20,12 @@ export async function sendLoginLink(formData: FormData) {
     const online = await import("@/lib/local/online");
     // Online, people sign in with a password. A link only goes out to set one.
     if (online.isOnline()) redirect("/login?forgot=1&email=" + encodeURIComponent(email));
+    // No-password sign-in is for this computer only. Reached any other way (another
+    // device, a tunnel or proxy to the internet), refuse it.
+    const fwd = h.get("x-forwarded-host");
+    if (!isLoopbackHost(h.get("host")) || (fwd && !fwd.split(",").every((x) => isLoopbackHost(x)))) {
+      redirect("/login?error=" + encodeURIComponent("Sign-in without a password only works on the computer running Job Manager."));
+    }
     const { localSignIn } = await import("@/lib/local/client");
     await localSignIn(email);
     redirect(next);

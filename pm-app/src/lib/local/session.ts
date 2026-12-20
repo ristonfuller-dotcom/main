@@ -4,23 +4,36 @@ import "server-only";
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
-import { localDataDir } from "./db";
+import { hasDatabase, localDataDir, secretAsidePath } from "./db";
 
 const DAYS = 30;
 
 let cached: string | null = null;
+let saved = false;
 /** SESSION_SECRET from the environment, or a random one kept next to the data. */
 function secret(): string {
   if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16) return process.env.SESSION_SECRET;
-  if (cached) return cached;
   const dir = localDataDir();
   const file = path.join(dir === "memory" ? process.cwd() : dir, "session-secret");
-  try {
-    cached = fs.readFileSync(file, "utf8").trim();
-  } catch {
-    cached = crypto.randomBytes(32).toString("hex");
+  if (!cached) {
+    // While a new database is being made, the secret waits beside the folder.
+    for (const f of dir === "memory" ? [file] : [file, secretAsidePath(dir)]) {
+      try {
+        cached = fs.readFileSync(f, "utf8").trim();
+        saved = true;
+        break;
+      } catch {
+        // try the next place
+      }
+    }
+    cached ??= crypto.randomBytes(32).toString("hex");
+  }
+  // The database refuses to start in a folder that already has files in it, so the
+  // secret is only written once the database has made its folder (PG_VERSION).
+  if (!saved && (dir === "memory" || hasDatabase(dir))) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, cached, { mode: 0o600 });
+    saved = true;
   }
   return cached;
 }
