@@ -1310,19 +1310,15 @@ d("database rules", () => {
     await expect(as(owner, "update jarvis_questions set cost_cents = 0")).rejects.toThrow();
   });
 
-  it("keeps test logins owner-only, and test visits out of activity", async () => {
+  it("keeps test logins owner-only, written by the server alone", async () => {
     const [ts] = await as<{ id: string }>(owner, "insert into subs (name, email) values ('Test Sub', 'owner+testsub@example.com') returning id");
     const tsUser = await signUp("owner+testsub@example.com");
-    await admin("insert into test_logins (kind, user_id, added_by) values ('sub', $1, $2)", [tsUser, owner]);
+    await admin("insert into test_logins (kind, user_id, record_id, added_by) values ('sub', $1, $2, $3)", [tsUser, ts.id, owner]);
     expect(await as(owner, "select kind from test_logins")).toEqual([{ kind: "sub" }]);
     expect(await as(crew, "select kind from test_logins")).toEqual([]);
     expect(await as(tsUser, "select kind from test_logins")).toEqual([]);
-    await expect(as(owner, "insert into test_logins (kind, user_id, added_by) values ('client', $1, $1)", [owner])).rejects.toThrow();
+    await expect(as(owner, "insert into test_logins (kind, user_id, record_id, added_by) values ('client', $1, $1, $1)", [owner])).rejects.toThrow();
     await expect(as(crew, "update test_logins set user_id = $1", [crew])).rejects.toThrow();
-    // The test sub's check-ins record nothing and never ask to email the owner.
-    const r = (await as<{ r: unknown }>(tsUser, "select record_presence('/sub', 'Home', 30) as r"))[0].r;
-    expect(r).toBeNull();
-    expect(await as(owner, "select id from visits where user_id = $1", [tsUser])).toEqual([]);
     await admin("delete from test_logins");
     await admin("delete from subs where id = $1", [ts.id]);
   });

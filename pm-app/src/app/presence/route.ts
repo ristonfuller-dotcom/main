@@ -1,7 +1,7 @@
 // Sign-in activity check-ins (POST, any signed-in person) and "who's on now"
 // for the owner's desktop alerts (GET, owner only). See components/Presence.tsx.
 import { NextResponse, after, type NextRequest } from "next/server";
-import { createClient } from "@/lib/supabase/server";
+import { createClient, isLocalMode } from "@/lib/supabase/server";
 import { getProfile } from "@/lib/auth";
 import { loadVisits, pageName } from "@/lib/activity";
 import { emailOwnerSubVisit } from "@/lib/activity-email";
@@ -21,6 +21,11 @@ function sameSite(req: NextRequest): boolean {
 
 export async function POST(req: NextRequest) {
   if (!sameSite(req)) return new NextResponse("Forbidden", { status: 403 });
+  // The owner looking through a test login (Test logins) isn't a real visit: record nothing, email nobody.
+  if (isLocalMode()) {
+    const { viewingAs } = await import("@/lib/local/client");
+    if (await viewingAs()) return none();
+  }
   let body: { path?: unknown; title?: unknown; seconds?: unknown };
   try {
     body = await req.json();

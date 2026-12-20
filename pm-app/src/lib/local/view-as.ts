@@ -29,24 +29,43 @@ export function readViewAs(value: string | undefined): { ownerId: string; testUs
 
 /**
  * Who to act as, given the signed-in user and the "view as" cookie. Returns the test
- * account only when: the cookie was made for this signed-in user, that user is still the
- * owner, and the test account is still a registered test login of the right kind
- * (a sub login still linked to a sub, a client login still linked to a client).
+ * account only when: the cookie was made for this signed-in user; that user is still the
+ * owner; the account is still a registered test login; it is still linked, with the right
+ * role, to the exact sub or client record it was registered for; and that record's email
+ * and the login's email are both still one of the owner's own + addresses. Anything else:
+ * the owner is simply themself.
  */
 export async function effectiveUser(signedInId: string, cookie: string | undefined): Promise<{ id: string; kind: TestKind } | null> {
   const v = readViewAs(cookie);
   if (!v || v.ownerId !== signedInId || v.testUserId === signedInId) return null;
   const { rows } = await asAdmin((db) =>
-    db.query<{ kind: TestKind }>(
-      `select t.kind
+    db.query<{ kind: TestKind; owner_email: string; login_email: string; record_email: string | null }>(
+      `select t.kind, ou.email as owner_email, tu.email as login_email,
+              case when t.kind = 'sub' then s.email else c.email end as record_email
          from public.test_logins t
          join public.profiles o on o.id = $1 and o.role = 'owner'
+         join auth.users ou on ou.id = o.id
          join public.profiles p on p.id = t.user_id
+         join auth.users tu on tu.id = t.user_id
+         left join public.subs s on t.kind = 'sub' and s.id = t.record_id
+         left join public.clients c on t.kind = 'client' and c.id = t.record_id
         where t.user_id = $2
-          and ((t.kind = 'sub' and p.role = 'sub' and p.sub_id is not null)
-            or (t.kind = 'client' and p.role = 'client' and p.client_id is not null))`,
+          and ((t.kind = 'sub' and p.role = 'sub' and p.sub_id = t.record_id)
+            or (t.kind = 'client' and p.role = 'client' and p.client_id = t.record_id))`,
       [signedInId, v.testUserId],
     ),
   );
-  return rows[0] ? { id: v.testUserId, kind: rows[0].kind } : null;
+  const r = rows[0];
+  if (!r || !isOwnerAlias(r.owner_email, r.record_email) || !isOwnerAlias(r.owner_email, r.login_email)) return null;
+  return { id: v.testUserId, kind: r.kind };
+}
+
+/** Is `email` one of the owner's own "+" addresses (owner+something@same domain)? */
+export function isOwnerAlias(ownerEmail: string, email: string | null | undefined): boolean {
+  if (!email) return false;
+  const [local, domain] = ownerEmail.trim().toLowerCase().split("@");
+  const e = email.trim().toLowerCase();
+  if (!local || !domain) return false;
+  const m = e.match(/^([^@+]+)\+([^@]+)@([^@]+)$/);
+  return !!m && m[1] === local.split("+")[0] && m[3] === domain;
 }

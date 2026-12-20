@@ -7,7 +7,9 @@
 import "server-only";
 import { asAdmin } from "@/lib/local/db";
 import { signedInUserId } from "@/lib/local/client";
-import type { TestKind } from "@/lib/local/view-as";
+import { isOwnerAlias, type TestKind } from "@/lib/local/view-as";
+
+export { isOwnerAlias };
 
 export type Owner = { id: string; email: string };
 
@@ -19,16 +21,6 @@ export async function realOwner(): Promise<Owner | null> {
     db.query<Owner>("select p.id, u.email from public.profiles p join auth.users u on u.id = p.id where p.id = $1 and p.role = 'owner'", [id]),
   );
   return rows[0] ?? null;
-}
-
-/** Is `email` one of the owner's own "+" addresses (owner+something@same domain)? */
-export function isOwnerAlias(ownerEmail: string, email: string | null | undefined): boolean {
-  if (!email) return false;
-  const [local, domain] = ownerEmail.trim().toLowerCase().split("@");
-  const e = email.trim().toLowerCase();
-  if (!local || !domain) return false;
-  const m = e.match(/^([^@+]+)\+([^@]+)@([^@]+)$/);
-  return !!m && m[1] === local.split("+")[0] && m[3] === domain;
 }
 
 export type Registered = { kind: TestKind; user_id: string; name: string; email: string };
@@ -69,33 +61,49 @@ export async function testLoginCandidates(owner: Owner): Promise<Candidate[]> {
  */
 export async function registerTestLogin(owner: Owner, kind: TestKind, recordId: string): Promise<string | null> {
   if (kind !== "sub" && kind !== "client") return "Pick a test sub or a test owner.";
-  return asAdmin((db) =>
-    db.transaction(async (tx) => {
-      const table = kind === "sub" ? "public.subs" : "public.clients";
-      const rec = (await tx.query<{ id: string; email: string | null }>(`select id, email from ${table} where id = $1`, [recordId])).rows[0];
-      if (!rec) return "That record isn't there anymore.";
-      if (!isOwnerAlias(owner.email, rec.email)) return "Only a record with one of your own + email addresses can be a test login.";
-      const email = rec.email!.trim().toLowerCase();
-      const others = await tx.query<{ n: number }>(`select count(*)::int as n from ${table} where lower(email) = $1`, [email]);
-      if ((others.rows[0]?.n ?? 0) !== 1) return "More than one record uses that email. Give the test one its own address first.";
-      let uid = (await tx.query<{ id: string }>("select id from auth.users where lower(email) = $1", [email])).rows[0]?.id;
-      // No login yet: make one. Signing up links it to the record with the same email.
-      uid ??= (await tx.query<{ id: string }>("insert into auth.users (email) values ($1) returning id", [email])).rows[0].id;
-      const prof = (await tx.query<{ role: string; sub_id: string | null; client_id: string | null }>(
-        "select role::text as role, sub_id, client_id from public.profiles where id = $1",
-        [uid],
-      )).rows[0];
-      const linked = kind === "sub" ? prof?.role === "sub" && prof.sub_id === recordId : prof?.role === "client" && prof.client_id === recordId;
-      if (!linked) return "That login is set up as something else, so it can't be a test login.";
-      await tx.query(
-        `insert into public.test_logins (kind, user_id, added_by) values ($1, $2, $3)
-         on conflict (kind) do update set user_id = excluded.user_id, added_by = excluded.added_by, added_at = now()`,
-        [kind, uid, owner.id],
-      );
-      return null;
-    }),
-  );
+  if (!/^[0-9a-f-]{36}$/i.test(recordId)) return "That record isn't there anymore.";
+  try {
+    await asAdmin((db) =>
+      db.transaction(async (tx) => {
+        // Any problem throws, so the whole setup is undone (no stray login is left behind).
+        const fail = (msg: string): never => {
+          throw new SetupProblem(msg);
+        };
+        const table = kind === "sub" ? "public.subs" : "public.clients";
+        const rec = (await tx.query<{ email: string | null }>(`select email from ${table} where id = $1`, [recordId])).rows[0];
+        if (!rec) fail("That record isn't there anymore.");
+        if (!isOwnerAlias(owner.email, rec!.email)) fail("Only a record with one of your own + email addresses can be a test login.");
+        const email = rec!.email!.trim().toLowerCase();
+        // The email must belong to this one record only, across subs and clients.
+        const uses = await tx.query<{ n: number }>(
+          "select (select count(*) from public.subs where lower(email) = $1) + (select count(*) from public.clients where lower(email) = $1) as n",
+          [email],
+        );
+        if (Number(uses.rows[0]?.n ?? 0) !== 1) fail("More than one sub or client uses that email. Give the test one its own address first.");
+        let uid = (await tx.query<{ id: string }>("select id from auth.users where lower(email) = $1", [email])).rows[0]?.id;
+        // No login yet: make one. Signing up links it to the record with the same email.
+        uid ??= (await tx.query<{ id: string }>("insert into auth.users (email) values ($1) returning id", [email])).rows[0].id;
+        const prof = (await tx.query<{ role: string; sub_id: string | null; client_id: string | null }>(
+          "select role::text as role, sub_id, client_id from public.profiles where id = $1",
+          [uid],
+        )).rows[0];
+        const linked = kind === "sub" ? prof?.role === "sub" && prof.sub_id === recordId : prof?.role === "client" && prof.client_id === recordId;
+        if (!linked) fail("That login is set up as something else, so it can't be a test login.");
+        await tx.query(
+          `insert into public.test_logins (kind, user_id, record_id, added_by) values ($1, $2, $3, $4)
+           on conflict (kind) do update set user_id = excluded.user_id, record_id = excluded.record_id, added_by = excluded.added_by, added_at = now()`,
+          [kind, uid, recordId, owner.id],
+        );
+      }),
+    );
+    return null;
+  } catch (e) {
+    if (e instanceof SetupProblem) return e.message;
+    throw e;
+  }
 }
+
+class SetupProblem extends Error {}
 
 /** Should this sign-in land on the chooser? Owner, with at least one test login, going to the default page. */
 export async function chooserAfterSignIn(email: string, next: string): Promise<boolean> {

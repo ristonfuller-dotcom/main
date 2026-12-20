@@ -77,12 +77,6 @@ async function namesFor(supabase: DB, userIds: string[]) {
   return out;
 }
 
-/** The owner's test logins (Test Sub, Test Owner): left out of activity. Empty if the table isn't there. */
-async function testLoginIds(supabase: DB): Promise<Set<string>> {
-  const { data, error } = await supabase.from("test_logins").select("user_id");
-  return new Set(error ? [] : ((data ?? []) as { user_id: string }[]).map((r) => r.user_id));
-}
-
 /** Visits that checked in within the last `days` days, newest first, with their pages. */
 export async function loadVisits(supabase: DB, opts: { days?: number; onNowOnly?: boolean } = {}): Promise<Visit[]> {
   const since = opts.onNowOnly
@@ -95,8 +89,7 @@ export async function loadVisits(supabase: DB, opts: { days?: number; onNowOnly?
     .order("last_seen_at", { ascending: false })
     .limit(500);
   if (error) throw new Error(`Couldn't read sign-in activity: ${error.message}`);
-  const tests = await testLoginIds(supabase);
-  const list = ((visits ?? []) as Omit<Visit, "name" | "email" | "pages">[]).filter((v) => !tests.has(v.user_id));
+  const list = (visits ?? []) as Omit<Visit, "name" | "email" | "pages">[];
   const ids = list.map((v) => v.id);
   const [names, pagesRes] = await Promise.all([
     namesFor(supabase, [...new Set(list.map((v) => v.user_id))]),
@@ -118,8 +111,7 @@ export async function loadSignIns(supabase: DB, days = 30): Promise<SignIn[]> {
   const since = new Date(Date.now() - days * 86400000).toISOString();
   const { data, error } = await supabase.from("sign_ins").select("id, user_id, at, how").gte("at", since).order("at", { ascending: false }).limit(500);
   if (error) throw new Error(`Couldn't read sign-ins: ${error.message}`);
-  const tests = await testLoginIds(supabase);
-  const rows = ((data ?? []) as { id: number; user_id: string; at: string; how: string }[]).filter((r) => !tests.has(r.user_id));
+  const rows = (data ?? []) as { id: number; user_id: string; at: string; how: string }[];
   const names = await namesFor(supabase, [...new Set(rows.map((r) => r.user_id))]);
   return rows.map((r) => ({
     ...r,
