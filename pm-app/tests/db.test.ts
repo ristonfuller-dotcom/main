@@ -1301,6 +1301,15 @@ d("database rules", () => {
     await admin("delete from subs where id = $1", [s.id]);
   });
 
+  it("keeps Jarvis's question log for the owner's eyes only, written by the server alone", async () => {
+    await admin("insert into jarvis_questions (user_id, how, question, status) values ($1, 'typed', 'What is on today?', 'answered')", [owner]);
+    expect(await as(owner, "select question from jarvis_questions")).toEqual([{ question: "What is on today?" }]);
+    expect(await as(crew, "select question from jarvis_questions")).toEqual([]);
+    expect(await as(stranger, "select question from jarvis_questions")).toEqual([]);
+    await expect(as(owner, "insert into jarvis_questions (user_id, how) values ($1, 'typed')", [owner])).rejects.toThrow();
+    await expect(as(owner, "update jarvis_questions set cost_cents = 0")).rejects.toThrow();
+  });
+
   it("anonymous visitors get nothing", async () => {
     await db.query("begin");
     await db.query("set local role anon");

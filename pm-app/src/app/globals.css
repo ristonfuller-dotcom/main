@@ -594,3 +594,12 @@ a.sub-money:hover .stat { border-color: var(--gold); }
 .paper-ok span { display: inline-grid; place-items: center; width: 1.3rem; height: 1.3rem; border-radius: 50%; background: var(--good); color: #fff; margin-right: 0.3rem; }
 /* A form whose save is running (SubmitGuard): its buttons wait. */
 form[aria-busy="true"] button, form[aria-busy="true"] .btn { opacity: 0.6; cursor: progress; }
+
+/* Ask Jarvis (Today, owner only) */
+.jarvis-talk .jarvis-row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.jarvis-talk .jarvis-mic { font-weight: 600; }
+.jarvis-talk .jarvis-mic.on { background: var(--bad); border-color: var(--bad); color: #fff; }
+.jarvis-talk .jarvis-typed { display: flex; gap: 0.4rem; flex: 1 1 16rem; min-width: 0; }
+.jarvis-talk .jarvis-typed input { flex: 1; min-width: 0; }
+.jarvis-talk .jarvis-answer { margin-top: 0.6rem; }
+.jarvis-talk .jarvis-answer p { margin: 0.3rem 0; }
