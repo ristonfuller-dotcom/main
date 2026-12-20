@@ -117,6 +117,7 @@ export class WakeListener {
   private enableTurn = 0;
   private installing = false;
   private visible = true;
+  private verified = true;
   private destroyed = false;
   private readonly holds = new Set<string>();
   private rec: RecognitionLike | null = null;
@@ -134,8 +135,9 @@ export class WakeListener {
 
   get status(): WakeStatus {
     if (!this.enabled) return this.enabling ? (this.installing ? "installing" : "checking") : "off";
+    if (!this.visible || !this.verified) return "paused";
     if (!this.hasTurn()) return "other-tab";
-    if (!this.visible || this.holds.size) return "paused";
+    if (this.holds.size) return "paused";
     return "listening";
   }
 
@@ -200,6 +202,16 @@ export class WakeListener {
     this.update(0);
   }
 
+  /**
+   * False while the page is checking who is signed in. Unlike a hold, it also gives
+   * up the tab lock, so a check that never answers can't keep other tabs waiting.
+   */
+  setVerified(v: boolean) {
+    if (v === this.verified) return;
+    this.verified = v;
+    this.update(0);
+  }
+
   /** Page gone: stop, give up the tab lock, never start again. */
   destroy() {
     this.destroyed = true;
@@ -213,7 +225,7 @@ export class WakeListener {
   }
 
   private wanted() {
-    return this.enabled && !this.destroyed && this.visible && (this.o.allowed?.() ?? true);
+    return this.enabled && !this.destroyed && this.visible && this.verified && (this.o.allowed?.() ?? true);
   }
 
   private shouldRun() {
@@ -437,7 +449,19 @@ export function browserTabLock(name = "jm-hey-jarvis"): TabLock | undefined {
 
 export const SIGNED_OUT = "You're signed out, so Hey Jarvis is off.";
 
-/** A reply from /jarvis that means the owner isn't signed in any more (sent to the login page, or not the owner). */
-export function signedOut(res: { type: string; redirected: boolean; status: number }): boolean {
-  return res.type === "opaqueredirect" || res.redirected || res.status === 401 || res.status === 404;
+export type SessionVerdict = "in" | "out" | "unknown";
+
+/**
+ * Reads GET /jarvis/wake: "in" only when this card's owner is the one signed in now;
+ * "out" when nobody is, or someone else is; "unknown" when the server couldn't tell.
+ */
+export async function sessionVerdict(
+  res: { type: string; redirected: boolean; status: number; ok: boolean; json(): Promise<unknown> },
+  ownerId: string,
+): Promise<SessionVerdict> {
+  if (res.type === "opaqueredirect" || res.redirected || res.status === 401 || res.status === 403) return "out";
+  if (!res.ok) return "unknown";
+  const j = (await res.json().catch(() => null)) as { id?: unknown; owner?: unknown } | null;
+  if (!j || typeof j.id !== "string") return "unknown";
+  return j.id === ownerId && j.owner === true ? "in" : "out";
 }

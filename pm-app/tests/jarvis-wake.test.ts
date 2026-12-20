@@ -10,7 +10,7 @@ import {
   MIC_BLOCKED,
   crossTabSpeaking,
   onDeviceRecognition,
-  signedOut,
+  sessionVerdict,
   WakeListener,
   type Availability,
   type RecognitionEventLike,
@@ -524,14 +524,51 @@ describe("across tabs (Codex review)", () => {
     opened.close();
   });
 
-  it("knows a signed-out reply", () => {
-    const res = (type: string, redirected: boolean, status: number) => ({ type, redirected, status });
-    expect(signedOut(res("opaqueredirect", false, 0))).toBe(true);
-    expect(signedOut(res("basic", true, 200))).toBe(true);
-    expect(signedOut(res("basic", false, 404))).toBe(true);
-    expect(signedOut(res("basic", false, 401))).toBe(true);
-    expect(signedOut(res("basic", false, 405))).toBe(false); // signed in: GET isn't a thing there
-    expect(signedOut(res("basic", false, 200))).toBe(false);
-    expect(signedOut(res("basic", false, 503))).toBe(false);
+  it("reads the session check: only this owner, signed in now, counts as in", async () => {
+    const res = (status: number, body: unknown = {}, type = "basic", redirected = false) => ({
+      type,
+      redirected,
+      status,
+      ok: status >= 200 && status < 300,
+      json: async () => body,
+    });
+    expect(await sessionVerdict(res(200, { id: "owner-1", owner: true }), "owner-1")).toBe("in");
+    expect(await sessionVerdict(res(0, null, "opaqueredirect"), "owner-1")).toBe("out"); // sent to /login
+    expect(await sessionVerdict(res(200, {}, "basic", true), "owner-1")).toBe("out");
+    expect(await sessionVerdict(res(401), "owner-1")).toBe("out");
+    // Someone else signed in since this tab loaded, or the owner lost the owner role.
+    expect(await sessionVerdict(res(200, { id: "staff-2", owner: false }), "owner-1")).toBe("out");
+    expect(await sessionVerdict(res(200, { id: "owner-3", owner: true }), "owner-1")).toBe("out");
+    expect(await sessionVerdict(res(200, { id: "owner-1", owner: false }), "owner-1")).toBe("out");
+    // Couldn't tell: never turns Hey Jarvis off.
+    expect(await sessionVerdict(res(503), "owner-1")).toBe("unknown");
+    expect(await sessionVerdict(res(500), "owner-1")).toBe("unknown");
+    expect(await sessionVerdict(res(200, "not json"), "owner-1")).toBe("unknown");
+    expect(await sessionVerdict({ ...res(200), json: async () => Promise.reject(new Error("bad")) }, "owner-1")).toBe("unknown");
+  });
+
+  it("while the session is being checked it doesn't listen and gives up the tab lock", async () => {
+    const lock = memoryLock();
+    const a = fakeApi();
+    const b = fakeApi();
+    const tabA = new WakeListener({ Recognition: a.Fake, lock, onQuestion: () => {} });
+    const tabB = new WakeListener({ Recognition: b.Fake, lock, onQuestion: () => {} });
+    await on(tabA);
+    await on(tabB);
+    expect(a.made).toHaveLength(1);
+    tabA.setVerified(false); // a check that never answers
+    await vi.advanceTimersByTimeAsync(0);
+    expect(a.last().aborted).toBe(true);
+    expect(tabA.status).toBe("paused");
+    expect(b.made).toHaveLength(1); // the other tab isn't stuck behind it
+    // Off and on again in tab A while unverified: still doesn't start.
+    tabA.disable();
+    await on(tabA);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(a.made).toHaveLength(1);
+    tabB.destroy();
+    tabA.setVerified(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(a.made).toHaveLength(2);
   });
 });

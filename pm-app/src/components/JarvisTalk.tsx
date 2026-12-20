@@ -7,8 +7,9 @@ import {
   crossTabSpeaking,
   onDeviceRecognition,
   SIGNED_OUT,
-  signedOut,
+  sessionVerdict,
   WakeListener,
+  type SessionVerdict,
   type WakeStatus,
 } from "@/lib/jarvis/wake";
 
@@ -27,6 +28,10 @@ import {
 
 const MUTE_KEY = "jm_jarvis_mute";
 const WAKE_KEY = "jm_hey_jarvis:";
+/** Who-is-signed-in checks for Hey Jarvis: give up after, retry after, and check this often while on. */
+const SESSION_TIMEOUT_MS = 10_000;
+const SESSION_RETRY_MS = 30_000;
+const SESSION_EVERY_MS = 2 * 60_000;
 const MAX_SECONDS = 30;
 
 type Answer = { question: string; screen: string; spoken: string; audio: string | null; voiceError: string | null };
@@ -65,6 +70,7 @@ export function JarvisTalk({ ownerId }: { ownerId: string }) {
   const speaking = useRef<HTMLAudioElement | null>(null);
   const wake = useRef<WakeListener | null>(null);
   const talk = useRef<ReturnType<typeof crossTabSpeaking> | null>(null);
+  const session = useRef<{ check: (wait: boolean) => void; cancel: () => void } | null>(null);
   const wakeKey = WAKE_KEY + ownerId;
   const [wakeOn, setWakeOn] = useState(false);
   const [wakeStatus, setWakeStatus] = useState<WakeStatus>("off");
@@ -122,25 +128,59 @@ export function JarvisTalk({ ownerId }: { ownerId: string }) {
       });
     };
 
-    // Back to this tab: make sure the owner is still signed in before listening again.
+    // Who is signed in here now? Checked when this tab comes back, when Hey Jarvis is turned on
+    // here or in another tab, after a question is refused, and every few minutes while on.
+    // A waiting check pauses listening (and gives up the tab lock) until it answers; Hey Jarvis
+    // turns off only on a clear "signed out" or "someone else", never on "couldn't tell".
     let check = 0;
-    const checkSession = async () => {
-      if (!recall(key)) return;
-      const n = ++check;
-      w.setHold("session", true);
-      let out = false;
-      try {
-        const res = await fetch("/jarvis", { method: "GET", cache: "no-store", redirect: "manual" });
-        out = signedOut(res);
-      } catch {}
-      if (n !== check || wake.current !== w) return;
-      if (out) endWake(SIGNED_OUT);
-      else w.setHold("session", false);
+    let probe: AbortController | null = null;
+    let retry: ReturnType<typeof setTimeout> | null = null;
+    const cancelCheck = () => {
+      check++;
+      probe?.abort();
+      probe = null;
+      if (retry) clearTimeout(retry);
+      retry = null;
     };
+    const checkSession = async (wait: boolean) => {
+      if (!recall(key)) return;
+      if (wait) {
+        cancelCheck();
+        w.setVerified(false);
+      } else if (probe || retry) return; // a waiting check is already out
+      const n = ++check;
+      const ctl = new AbortController();
+      probe = ctl;
+      const timeout = setTimeout(() => ctl.abort(), SESSION_TIMEOUT_MS);
+      let verdict: SessionVerdict = "unknown";
+      try {
+        const res = await fetch("/jarvis/wake", { cache: "no-store", redirect: "manual", signal: ctl.signal });
+        verdict = await sessionVerdict(res, ownerId);
+      } catch {
+      } finally {
+        clearTimeout(timeout);
+      }
+      if (n !== check || wake.current !== w) return;
+      probe = null;
+      if (verdict === "out") return endWake(SIGNED_OUT);
+      if (verdict === "in") return w.setVerified(true);
+      if (wait) retry = setTimeout(() => void checkSession(true), SESSION_RETRY_MS);
+    };
+    const guard = {
+      check: (wait: boolean) => void checkSession(wait),
+      cancel: () => {
+        cancelCheck();
+        w.setVerified(true);
+      },
+    };
+    session.current = guard;
+    const every = setInterval(() => {
+      if (document.visibilityState === "visible" && recall(key) && w.status !== "off") void checkSession(false);
+    }, SESSION_EVERY_MS);
     const shown = () => {
       const visible = document.visibilityState === "visible";
       w.setVisible(visible);
-      if (visible) void checkSession();
+      if (visible) void checkSession(true);
     };
     const hidden = () => {
       w.setVisible(false);
@@ -149,9 +189,14 @@ export function JarvisTalk({ ownerId }: { ownerId: string }) {
     const changed = (e: StorageEvent) => {
       if (e.key !== key && e.key !== null) return;
       if (!recall(key)) {
+        cancelCheck();
+        w.setVerified(true);
         w.disable();
         setWakeOn(false);
-      } else turnOn();
+      } else {
+        void checkSession(true);
+        turnOn();
+      }
     };
     // Signing out from this page turns Hey Jarvis off in every tab.
     const signingOut = (e: Event) => {
@@ -175,7 +220,9 @@ export function JarvisTalk({ ownerId }: { ownerId: string }) {
       window.removeEventListener("pageshow", shown);
       window.removeEventListener("storage", changed);
       document.removeEventListener("submit", signingOut, true);
-      check++;
+      clearInterval(every);
+      cancelCheck();
+      if (session.current === guard) session.current = null;
       w.destroy();
       others.close();
       if (wake.current === w) wake.current = null;
@@ -197,6 +244,7 @@ export function JarvisTalk({ ownerId }: { ownerId: string }) {
   /** Turn Hey Jarvis off here and in this owner's other tabs, with a reason on screen. */
   function endWake(message: string | null) {
     remember(wakeKey, false);
+    session.current?.cancel();
     wake.current?.disable();
     if (!mounted.current) return;
     setWakeOn(false);
@@ -211,6 +259,8 @@ export function JarvisTalk({ ownerId }: { ownerId: string }) {
     // Saved first: every start checks it.
     setWakeOn(true);
     remember(wakeKey, true);
+    // This tab may have sat open across a sign-out: check who's signed in before it listens.
+    session.current?.check(true);
     const r = await w.enable({ install: true });
     if (r === "on" || r === "cancelled" || wake.current !== w) return;
     endWake(CANT_LISTEN);
@@ -262,12 +312,14 @@ export function JarvisTalk({ ownerId }: { ownerId: string }) {
       const res = await fetch("/jarvis", { method: "POST", body, signal: ctrl.signal });
       const json = (await res.json().catch(() => ({}))) as Partial<Answer> & { error?: string };
       if (!mounted.current) return;
-      if (signedOut(res)) {
-        // Signed out (in another tab, or the session ran out): stop listening for good.
+      if (res.redirected) {
+        // Sent to the login page: signed out (in another tab, or the session ran out).
         if (recall(wakeKey)) endWake(SIGNED_OUT);
         setError("You're signed out. Sign in again to ask Jarvis.");
         return;
       }
+      // Refused as not the owner: maybe signed out or someone else, maybe a hiccup. Check before listening on.
+      if ((res.status === 401 || res.status === 404) && recall(wakeKey)) session.current?.check(true);
       if (!res.ok || json.error) {
         setError(json.error || "Jarvis didn't answer. Try again.");
         return;
