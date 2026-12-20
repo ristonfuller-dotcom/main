@@ -2,7 +2,9 @@
 // trade, per square foot, so the next job can be priced from real numbers.
 // Pure functions; the page loads each job's budget rows and hands them in.
 import { round2 } from "./estimate-math";
-import { COST_GROUPS, costGroup, type CostGroup } from "./cost-groups";
+import { JOB_COST_TYPES, defaultType, type CostType } from "./cost-groups";
+
+type JobCostType = Exclude<CostType, "not_job_cost">;
 
 /** Building types offered on a job. Any other text typed in is kept as its own type. */
 export const BUILDING_TYPES = [
@@ -128,8 +130,14 @@ export type HistoryJob = {
   buildingType: string | null;
   squareFeet: number | null;
   units: number | null;
-  /** Dollars per budget category (spent, or the expected final for jobs still building). */
-  rows: { label: string; amount: number }[];
+  /**
+   * Dollars per budget category (spent, or the expected final for jobs still
+   * building), split by cost type where the category's costs were moved to
+   * other types (type left out = the category's own type).
+   */
+  rows: { label: string; amount: number; type?: CostType }[];
+  /** Spent on the job but marked Not job cost: shown, never added in. */
+  notJobCost?: number;
 };
 
 export type JobSummary = {
@@ -139,11 +147,12 @@ export type JobSummary = {
   buildingType: string;
   squareFeet: number | null;
   units: number | null;
-  byGroup: Record<CostGroup, number>;
-  /** Everything except After move-in. */
+  byType: Record<JobCostType, number>;
+  /** Every job cost: the same as "Spent" on its Budget page (Not job cost left out). */
   buildCost: number;
-  /** Every cost on the job, After move-in included: the same as "Spent" on its Budget page. */
-  totalCost: number;
+  /** Left out as Not job cost (rental operations). */
+  notJobCost: number;
+  /** Hard and soft costs by trade. */
   byTrade: Map<string, number>;
 };
 
@@ -164,30 +173,34 @@ export type TypeAverage = {
   jobsWithSf: number;
   squareFeet: number;
   /** Total $ ÷ total sq ft for each cost type, jobs without square feet left out. */
-  perSf: Record<CostGroup, number | null>;
+  perSf: Record<JobCostType, number | null>;
   buildPerSf: number | null;
   buildCost: number;
 };
 
-const zeroGroups = () => Object.fromEntries(COST_GROUPS.map((g) => [g, 0])) as Record<CostGroup, number>;
+const zeroTypes = () => Object.fromEntries(JOB_COST_TYPES.map((t) => [t, 0])) as Record<JobCostType, number>;
 const perSf = (amount: number, sf: number) => (sf > 0 ? round2(amount / sf) : null);
 
 export function summarizeJob(j: HistoryJob): JobSummary {
-  const byGroup = zeroGroups();
+  const byType = zeroTypes();
   const byTrade = new Map<string, number>();
+  let notJobCost = j.notJobCost ?? 0;
   for (const r of j.rows) {
     if (!r.amount) continue;
-    const g = costGroup(r.label);
-    byGroup[g] += r.amount;
-    if (g === "Construction") {
+    const t = r.type ?? defaultType(r.label);
+    if (t === "not_job_cost") {
+      notJobCost += r.amount;
+      continue;
+    }
+    byType[t] += r.amount;
+    if (t === "hard" || t === "soft") {
       const { trade } = tradeOf(r.label);
       byTrade.set(trade, (byTrade.get(trade) ?? 0) + r.amount);
     }
   }
-  for (const g of COST_GROUPS) byGroup[g] = round2(byGroup[g]);
+  for (const t of JOB_COST_TYPES) byType[t] = round2(byType[t]);
   for (const [t, v] of byTrade) byTrade.set(t, round2(v));
-  const buildCost = round2(COST_GROUPS.filter((g) => g !== "After move-in").reduce((s, g) => s + byGroup[g], 0));
-  const totalCost = round2(buildCost + byGroup["After move-in"]);
+  const buildCost = round2(JOB_COST_TYPES.reduce((s, t) => s + byType[t], 0));
   return {
     id: j.id,
     name: j.name,
@@ -195,9 +208,9 @@ export function summarizeJob(j: HistoryJob): JobSummary {
     buildingType: normalizeType(j.buildingType),
     squareFeet: j.squareFeet && j.squareFeet > 0 ? j.squareFeet : null,
     units: j.units && j.units > 0 ? j.units : null,
-    byGroup,
+    byType,
     buildCost,
-    totalCost,
+    notJobCost: round2(notJobCost),
     byTrade,
   };
 }
@@ -251,14 +264,14 @@ export function typeAverages(jobs: JobSummary[]): TypeAverage[] {
       const sf = withSf.reduce((s, j) => s + (j.squareFeet ?? 0), 0);
       const sum = (f: (j: JobSummary) => number) => withSf.reduce((s, j) => s + f(j), 0);
       const groups = Object.fromEntries(
-        COST_GROUPS.map((g) => [
-          g,
+        JOB_COST_TYPES.map((t) => [
+          t,
           perSf(
-            sum((j) => j.byGroup[g]),
+            sum((j) => j.byType[t]),
             sf,
           ),
         ]),
-      ) as Record<CostGroup, number | null>;
+      ) as Record<JobCostType, number | null>;
       return {
         buildingType,
         jobs: list.length,
