@@ -187,7 +187,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
       )}
       {error && <p className="error">{error}</p>}
       {me.role === "owner" ? <OnNowStrip myId={me.id} /> : null}
-      {me.role === "owner" ? <JarvisTalk /> : null}
+      {me.role === "owner" ? <JarvisTalk ownerId={me.id} /> : null}
       {me.role === "owner" ? (
         <div>
           <OpenBriefingButton />

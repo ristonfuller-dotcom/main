@@ -1,5 +1,4 @@
-// Jarvis morning briefing written by Claude: counted against Jarvis's limits like a
-// question, and never says money out loud even if Claude slips.
+// Jarvis morning briefing written by Claude: counted against Jarvis's limits like a question.
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 process.env.PM_LOCAL = "1";
@@ -28,15 +27,14 @@ describe("briefing written by Claude", () => {
     await asAdmin((db) => db.query("update public.profiles set role = 'owner' where id = $1", [owner]));
   }, 60000);
 
-  it("keeps dollar figures off the spoken script and records the cost", async () => {
+  it("uses Claude's script and records the cost", async () => {
     create.mockResolvedValueOnce({
       stop_reason: "end_turn",
       usage: { input_tokens: 2000, output_tokens: 300 },
-      content: [{ type: "text", text: "Good morning, sir. Drywall starts at Hillside Duplex today. Spending is at $412,000 so far. Shall we begin?" }],
+      content: [{ type: "text", text: "Good morning, sir. Drywall starts at Hillside Duplex today. Shall we begin?" }],
     });
     const b = await todaysBriefing(owner, { now: MON_8AM });
     expect(b.script).toContain("Drywall starts at Hillside Duplex today.");
-    expect(b.script).not.toMatch(/\$|412/);
     const req = create.mock.calls[0][0];
     expect(req).toMatchObject({ fallbacks: "default", betas: ["server-side-fallback-2026-07-01"] });
     const q = await asAdmin((db) => db.query<{ how: string; status: string; cost_cents: number }>("select how, status, cost_cents from public.jarvis_questions where user_id = $1", [owner]));

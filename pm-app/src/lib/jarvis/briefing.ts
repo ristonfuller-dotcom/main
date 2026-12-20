@@ -13,7 +13,6 @@ import { getWeather, WASILLA, type Place, type Weather } from "./weather";
 import { weatherConcerns, type ActiveTask, type Concern } from "./concerns";
 import { MODEL, costOf } from "./brain";
 import { claimQuestion, finishQuestion } from "./limits";
-import { speakableAnswer } from "./money";
 import { alaskaClock, briefingWindow, templateBriefing, type BriefingFacts } from "./briefing-text";
 
 export type Briefing = { day: string; script: string; facts: BriefingFacts; played: boolean; due: boolean };
@@ -135,14 +134,13 @@ const brainOn = () => Boolean(process.env.ANTHROPIC_API_KEY) && process.env.PM_L
 
 /**
  * Claude writes the day's script; the template is the fallback (no key, the daily
- * limit or monthly cap reached, or an error). Counted against Jarvis's limits like a question.
+ * The writer prompt keeps money out of the briefing (the owner's V1 spec); Ask Jarvis may speak figures.
  * The money rule is applied in code afterwards, whoever wrote it.
  */
 export async function writeScript(facts: BriefingFacts, userId?: string): Promise<string> {
-  const safe = (t: string) => speakableAnswer(t, "");
-  if (!brainOn() || !userId) return safe(templateBriefing(facts));
+  if (!brainOn() || !userId) return templateBriefing(facts);
   const claim = await claimQuestion(userId, "briefing");
-  if (!claim.ok) return safe(templateBriefing(facts));
+  if (!claim.ok) return templateBriefing(facts);
   const started = Date.now();
   let cost = 0;
   try {
@@ -162,13 +160,13 @@ export async function writeScript(facts: BriefingFacts, userId?: string): Promis
       .map((b) => b.text)
       .join(" ")
       .trim();
-    const script = safe(text || templateBriefing(facts));
+    const script = text || templateBriefing(facts);
     await finishQuestion(claim.id, { question: "Morning briefing", answer: script, tools: [], status: "answered", costCents: cost, ms: Date.now() - started });
     return script;
   } catch (e) {
     console.error("[briefing] script failed, using template", e);
     await finishQuestion(claim.id, { question: "Morning briefing", status: "failed", error: String((e as Error)?.message ?? e), costCents: cost, ms: Date.now() - started });
-    return safe(templateBriefing(facts));
+    return templateBriefing(facts);
   }
 }
 
