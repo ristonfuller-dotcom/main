@@ -1,14 +1,30 @@
 // Database rules: logins and roles, row-level security, signing and the budget.
-// Runs against a throwaway Postgres prepared by scripts/test-db.sh, which sets
-// TEST_DATABASE_URL. Skipped when that is not set.
+// Runs in every `npm test` on a built-in Postgres (PGlite, the same database the
+// app uses on Railway) with the migrations and seed applied. scripts/test-db.sh
+// sets TEST_DATABASE_URL to run the same tests on a full Postgres server instead.
+import fs from "fs";
+import path from "path";
 import { Client } from "pg";
+import { PGlite } from "@electric-sql/pglite";
+import { pgcrypto } from "@electric-sql/pglite/contrib/pgcrypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { estimateTotals } from "@/lib/estimate-math";
 
 const url = process.env.TEST_DATABASE_URL;
-const d = url ? describe : describe.skip;
+const d = describe;
 
-let db: Client;
+type Db = { query(sql: string, params?: unknown[]): Promise<{ rows: unknown[] }>; end(): Promise<void> };
+let db: Db;
+
+/** A fresh in-memory database: the Supabase auth stand-in, every migration, then the seed. */
+async function builtInDb(): Promise<Db> {
+  const dir = path.join(__dirname, "..", "supabase");
+  const pg = new PGlite({ extensions: { pgcrypto } });
+  const migrations = fs.readdirSync(path.join(dir, "migrations")).filter((f) => f.endsWith(".sql")).sort();
+  const files = [path.join(dir, "tests", "auth_stub.sql"), ...migrations.map((f) => path.join(dir, "migrations", f)), path.join(dir, "seed.sql")];
+  for (const f of files) await pg.exec(fs.readFileSync(f, "utf8"));
+  return { query: (sql, params) => pg.query(sql, params), end: () => pg.close() };
+}
 
 async function admin<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T[]> {
   return (await db.query(sql, params)).rows as T[];
@@ -42,9 +58,14 @@ d("database rules", () => {
   let optLineId: string;
 
   beforeAll(async () => {
-    db = new Client({ connectionString: url });
-    await db.connect();
-  });
+    if (url) {
+      const c = new Client({ connectionString: url });
+      await c.connect();
+      db = c;
+    } else {
+      db = await builtInDb();
+    }
+  }, 120000);
   afterAll(async () => {
     await db?.end();
   });

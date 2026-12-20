@@ -53,6 +53,11 @@ async function setTimeZone(db: PGlite) {
   await db.exec(`set timezone to '${tz}'`);
 }
 
+/** True once the database has been made in this folder. */
+export function hasDatabase(dir: string): boolean {
+  return fs.existsSync(path.join(dir, "PG_VERSION"));
+}
+
 export function localDataDir(): string {
   return process.env.PM_LOCAL_DATA_DIR || path.join(process.cwd(), ".local-data");
 }
@@ -61,8 +66,21 @@ export function getLocalDb(): Promise<PGlite> {
   if (!holder.__pmLocalDb!.db) {
     holder.__pmLocalDb!.db = (async () => {
       const dataDir = localDataDir();
-      if (dataDir !== "memory") fs.mkdirSync(dataDir, { recursive: true });
+      // A new database needs an empty folder. An older version could leave the
+      // sign-in secret there first (a browser with an old cookie), which crashed
+      // start-up: set it aside and put it back once the database is made.
+      let secret: Buffer | null = null;
+      const secretFile = path.join(dataDir, "session-secret");
+      if (dataDir !== "memory") {
+        fs.mkdirSync(dataDir, { recursive: true });
+        if (!hasDatabase(dataDir) && fs.existsSync(secretFile)) {
+          secret = fs.readFileSync(secretFile);
+          fs.rmSync(secretFile);
+        }
+      }
       const db = new PGlite({ dataDir: dataDir === "memory" ? undefined : dataDir, extensions: { pgcrypto }, parsers });
+      await db.waitReady;
+      if (secret && !fs.existsSync(secretFile)) fs.writeFileSync(secretFile, secret, { mode: 0o600 });
       await setTimeZone(db);
       await migrate(db);
       return db;
