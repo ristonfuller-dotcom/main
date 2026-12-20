@@ -7,6 +7,14 @@ import { asAdmin } from "@/lib/local/db";
 export const dailyLimit = () => Math.max(1, Number(process.env.JARVIS_DAILY_LIMIT) || 50);
 export const monthlyCapCents = () => Math.max(1, Number(process.env.JARVIS_MONTHLY_CAP_USD) || 20) * 100;
 
+/**
+ * Held back from the monthly allowance when a question starts, before any paid call, so
+ * questions asked at the same time can't spend the same money. It covers the worst case
+ * (Claude stops at 30 cents plus one last round, about 18 cents; speaking 400 characters,
+ * about 12 cents; listening, under a cent) and is replaced by the real cost when the answer is done.
+ */
+export const RESERVE_CENTS = 65;
+
 export type Claim = { ok: true; id: string } | { ok: false; reason: string };
 
 /** Take one question from today's allowance, or say why not. */
@@ -24,10 +32,10 @@ export async function claimQuestion(userId: string, how: "voice" | "typed"): Pro
       const today = rows[0]?.today ?? 0;
       const month = Number(rows[0]?.month_cents ?? 0);
       if (today >= dailyLimit()) return { ok: false as const, reason: `That's ${dailyLimit()} questions today, Jarvis's daily limit. Ask again tomorrow.` };
-      if (month >= monthlyCapCents()) {
+      if (month + RESERVE_CENTS > monthlyCapCents()) {
         return { ok: false as const, reason: `Jarvis has reached this month's spending cap ($${(monthlyCapCents() / 100).toFixed(0)}). It resets on the 1st.` };
       }
-      const ins = await tx.query<{ id: string }>("insert into public.jarvis_questions (user_id, how) values ($1, $2) returning id", [userId, how]);
+      const ins = await tx.query<{ id: string }>("insert into public.jarvis_questions (user_id, how, cost_cents) values ($1, $2, $3) returning id", [userId, how, RESERVE_CENTS]);
       return { ok: true as const, id: ins.rows[0].id };
     }),
   );

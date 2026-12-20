@@ -33,19 +33,34 @@ export function JarvisTalk() {
   const [blocked, setBlocked] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const recorder = useRef<MediaRecorder | null>(null);
-  const chunks = useRef<Blob[]>([]);
   const stream = useRef<MediaStream | null>(null);
   const timer = useRef<number | null>(null);
   const player = useRef<HTMLAudioElement | null>(null);
+  // Refs, not state, for anything a callback checks later: a reply that arrives after
+  // Mute was pressed, or after leaving the page, must see the current value.
   const busy = useRef(false);
+  const starting = useRef(false);
+  const mounted = useRef(false);
+  const mutedNow = useRef(false);
+  const request = useRef<AbortController | null>(null);
+  /** Set when a recording is thrown away (page left), so it is never sent. */
+  const discard = useRef(false);
 
   useEffect(() => {
+    mounted.current = true;
     try {
-      setMuted(window.localStorage.getItem(MUTE_KEY) === "1");
+      const m = window.localStorage.getItem(MUTE_KEY) === "1";
+      mutedNow.current = m;
+      setMuted(m);
     } catch {}
     return () => {
+      mounted.current = false;
+      discard.current = true;
+      stopListening();
       stopMic();
+      request.current?.abort();
       player.current?.pause();
+      player.current = null;
     };
   }, []);
 
@@ -56,24 +71,30 @@ export function JarvisTalk() {
     stream.current = null;
   }
 
+  /** Play an answer: only one at a time, never when muted or after leaving the page. */
   function play(a: Answer | null) {
     player.current?.pause();
     player.current = null;
     setBlocked(false);
-    if (!a?.audio || muted) return;
+    if (!a?.audio || mutedNow.current || !mounted.current) return;
     const el = new Audio(`data:audio/mpeg;base64,${a.audio}`);
     player.current = el;
-    el.play().catch(() => setBlocked(true));
+    el.play().catch(() => {
+      if (mounted.current && player.current === el) setBlocked(true);
+    });
   }
 
   async function send(body: FormData) {
-    if (busy.current) return;
+    if (busy.current || !mounted.current) return;
     busy.current = true;
+    const ctrl = new AbortController();
+    request.current = ctrl;
     setState("thinking");
     setError(null);
     try {
-      const res = await fetch("/jarvis", { method: "POST", body });
+      const res = await fetch("/jarvis", { method: "POST", body, signal: ctrl.signal });
       const json = (await res.json().catch(() => ({}))) as Partial<Answer> & { error?: string };
+      if (!mounted.current) return;
       if (!res.ok || json.error) {
         setError(json.error || "Jarvis didn't answer. Try again.");
         return;
@@ -88,54 +109,72 @@ export function JarvisTalk() {
       setAnswer(a);
       play(a);
     } catch {
-      setError("Couldn't reach Job Manager. Check the connection.");
+      if (mounted.current) setError("Couldn't reach Job Manager. Check the connection.");
     } finally {
       busy.current = false;
-      setState("idle");
+      if (request.current === ctrl) request.current = null;
+      if (mounted.current) setState("idle");
     }
   }
 
   async function startListening() {
-    if (busy.current || state !== "idle") return;
+    // Taken right away, before the browser asks about the mic, so a double tap can't open two recordings.
+    if (busy.current || starting.current || recorder.current) return;
+    starting.current = true;
     setError(null);
     player.current?.pause();
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-      setError("This browser can't record. Type the question below.");
-      return;
-    }
     try {
-      stream.current = await navigator.mediaDevices.getUserMedia({ audio: true });
-    } catch {
-      setError("Microphone is blocked. Allow it in the browser, or type the question below.");
-      return;
-    }
-    const mime = pickMime();
-    const rec = new MediaRecorder(stream.current, mime ? { mimeType: mime } : undefined);
-    chunks.current = [];
-    rec.ondataavailable = (e) => e.data.size && chunks.current.push(e.data);
-    rec.onstop = () => {
-      stopMic();
-      const blob = new Blob(chunks.current, { type: rec.mimeType || mime || "audio/webm" });
-      chunks.current = [];
-      if (blob.size < 1000) {
-        setState("idle");
-        setError("That was too short. Tap, ask, then tap again.");
+      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+        setError("This browser can't record. Type the question below.");
         return;
       }
-      const fd = new FormData();
-      fd.append("audio", blob);
-      void send(fd);
-    };
-    recorder.current = rec;
-    rec.start();
-    setSeconds(0);
-    setState("listening");
-    const began = Date.now();
-    timer.current = window.setInterval(() => {
-      const s = Math.floor((Date.now() - began) / 1000);
-      setSeconds(s);
-      if (s >= MAX_SECONDS) stopListening();
-    }, 250);
+      let mic: MediaStream;
+      try {
+        mic = await navigator.mediaDevices.getUserMedia({ audio: true });
+      } catch {
+        if (mounted.current) setError("Microphone is blocked. Allow it in the browser, or type the question below.");
+        return;
+      }
+      if (!mounted.current) {
+        // Left the page while the browser was asking: turn the mic straight back off.
+        mic.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      stream.current = mic;
+      const mime = pickMime();
+      const rec = new MediaRecorder(mic, mime ? { mimeType: mime } : undefined);
+      const parts: Blob[] = [];
+      rec.ondataavailable = (e) => {
+        if (e.data.size) parts.push(e.data);
+      };
+      rec.onstop = () => {
+        mic.getTracks().forEach((t) => t.stop());
+        if (stream.current === mic) stopMic();
+        if (discard.current || !mounted.current) return;
+        const blob = new Blob(parts, { type: rec.mimeType || mime || "audio/webm" });
+        if (blob.size < 1000) {
+          setState("idle");
+          setError("That was too short. Tap, ask, then tap again.");
+          return;
+        }
+        const fd = new FormData();
+        fd.append("audio", blob);
+        void send(fd);
+      };
+      recorder.current = rec;
+      discard.current = false;
+      rec.start();
+      setSeconds(0);
+      setState("listening");
+      const began = Date.now();
+      timer.current = window.setInterval(() => {
+        const s = Math.floor((Date.now() - began) / 1000);
+        setSeconds(s);
+        if (s >= MAX_SECONDS) stopListening();
+      }, 250);
+    } finally {
+      starting.current = false;
+    }
   }
 
   function stopListening() {
@@ -157,7 +196,8 @@ export function JarvisTalk() {
   }
 
   function toggleMute() {
-    const next = !muted;
+    const next = !mutedNow.current;
+    mutedNow.current = next;
     setMuted(next);
     try {
       window.localStorage.setItem(MUTE_KEY, next ? "1" : "0");

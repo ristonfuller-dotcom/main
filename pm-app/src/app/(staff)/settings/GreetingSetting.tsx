@@ -53,8 +53,8 @@ export function GreetingSetting({ fullName, music, voice, night: nightFile }: { 
         <p className="small muted" style={{ margin: "0.25rem 0 0" }}>
           Mornings (4 AM to noon, Alaska time), the first time you open Job Manager, {opening} plays, then {says} If your browser holds the
           sound back, it plays on your first click on the page. At your evening shutdown, press <strong>Good night</strong> on the Today page
-          and your recorded good night plays{nightFile ? "" : " (the button shows once you upload it below)"}. Jarvis only ever speaks in
-          your uploaded recordings; there is no computer voice. On/off and the sound are set separately on each
+          and your recorded good night plays{nightFile ? "" : " (the button shows once you upload it below)"}. The greeting and good night are
+          always your own recordings. On/off and the sound are set separately on each
           computer or phone.
         </p>
       </div>

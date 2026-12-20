@@ -100,6 +100,8 @@ export async function POST(req: NextRequest) {
       { headers: { "cache-control": "no-store" } },
     );
   } catch (e) {
+    // Claude calls made before the failure are still paid for.
+    if (e instanceof JarvisError) cost += e.costCents;
     const known = e instanceof JarvisError || e instanceof VoiceError;
     if (!known) console.error("[jarvis] failed", e);
     const message = known ? (e as Error).message : "Jarvis hit a problem. Try again.";

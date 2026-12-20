@@ -23,7 +23,12 @@ export type JarvisAnswer = {
   costCents: number;
 };
 
-export class JarvisError extends Error {}
+/** A problem Jarvis can explain. costCents is what was already spent on the question. */
+export class JarvisError extends Error {
+  costCents = 0;
+}
+/** Most one question may spend on Claude before Jarvis stops looking things up. */
+export const MAX_QUESTION_CENTS = 30;
 
 const SYSTEM = `You are Jarvis, the voice assistant inside Job Manager, the construction job software for MARS Investments LLC, a small builder in Alaska.
 The owner talks to you out loud. Answer the question using the tools, which read Job Manager's live data (jobs, schedules, daily logs, the Today list, what needs attention, costs, bids, subs and bills).
@@ -88,7 +93,19 @@ export async function askJarvis(
   const used: string[] = [];
   let cost = 0;
 
+  try {
+    return await loop();
+  } catch (e) {
+    // Whatever went wrong, the Claude calls already made are still paid for: pass that on.
+    const err = e instanceof JarvisError ? e : new JarvisError("Jarvis hit a problem. Try again.");
+    if (!(e instanceof JarvisError)) console.error("[jarvis] failed", e);
+    err.costCents = cost;
+    throw err;
+  }
+
+  async function loop(): Promise<JarvisAnswer> {
   for (let round = 0; round <= MAX_TOOL_CALLS; round++) {
+    if (cost >= MAX_QUESTION_CENTS) throw new JarvisError("That question took too much looking up. Try a narrower one.");
     let res: Anthropic.Beta.BetaMessage;
     try {
       res = await client.beta.messages.create({
@@ -139,7 +156,7 @@ export async function askJarvis(
       try {
         const out = await tool.run(args, ctx);
         const json = JSON.stringify(out);
-        results.push({ type: "tool_result", tool_use_id: call.id, content: json.length > 60_000 ? json.slice(0, 60_000) + " …(cut off)" : json });
+        results.push({ type: "tool_result", tool_use_id: call.id, content: json.length > 20_000 ? json.slice(0, 20_000) + " …(cut off)" : json });
       } catch (e) {
         const msg = e instanceof ToolInputError ? e.message : "Job Manager couldn't look that up just now.";
         if (!(e instanceof ToolInputError)) console.error(`[jarvis] ${call.name} failed`, e);
@@ -149,4 +166,5 @@ export async function askJarvis(
     messages.push({ role: "user", content: results });
   }
   throw new JarvisError("Jarvis needed too many lookups for that. Try a narrower question.");
+  }
 }

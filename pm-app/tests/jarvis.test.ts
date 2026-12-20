@@ -24,9 +24,9 @@ vi.mock("@/lib/mcp/tools", () => {
 });
 
 import { asksAboutMoney, hasDollarFigure, speakableAnswer } from "@/lib/jarvis/money";
-import { askJarvis, readAnswer, READ_TOOLS, MAX_TOOL_CALLS } from "@/lib/jarvis/brain";
+import { askJarvis, costOf, JarvisError, readAnswer, READ_TOOLS, MAX_TOOL_CALLS } from "@/lib/jarvis/brain";
 import { speak, transcribe } from "@/lib/jarvis/voice";
-import { claimQuestion, finishQuestion } from "@/lib/jarvis/limits";
+import { claimQuestion, finishQuestion, RESERVE_CENTS } from "@/lib/jarvis/limits";
 
 describe("Jarvis money rule", () => {
   it("knows when the owner asked about money", () => {
@@ -41,10 +41,30 @@ describe("Jarvis money rule", () => {
     const said = "Harbor View is done. It came in at $2,946,427.47, about $184.15 per square foot, and 12 thousand dollars over.";
     const out = speakableAnswer(said, "How's Harbor View doing?");
     expect(hasDollarFigure(out)).toBe(false);
-    expect(out).toContain("on screen");
-    expect(out).toContain("Harbor View is done.");
-    expect(speakableAnswer("Spent $1.2M so far.", "What's on today?")).toBe("Spent an amount on screen so far.");
-    expect(speakableAnswer("Between $5k and $9k.", "anything new?")).toBe("Between amounts on screen.");
+    expect(out).toBe("Harbor View is done. The numbers are on screen.");
+    expect(speakableAnswer("Spent $1.2M so far.", "What's on today?")).toBe("The numbers are on screen.");
+    // Figures said without a dollar sign are money too.
+    for (const s of ["It came in at 2.9 million.", "That's about 184 a square foot.", "Twelve thousand over budget.", "Eighteen hundred dollars is due."]) {
+      expect(speakableAnswer(`Framing is done. ${s}`, "How's it going?")).toBe("Framing is done. The numbers are on screen.");
+    }
+    // Numbers that aren't money stay.
+    expect(speakableAnswer("It's 4,000 square feet with 3 units.", "How big is it?")).toBe("It's 4,000 square feet with 3 units.");
+  });
+
+  it("doesn't take ordinary words as asking about money", () => {
+    const said = "There's $12,500 left on that.";
+    for (const q of ["How much concrete is left?", "Is Bill on site?", "What's the balance of the week look like?", "Do not say dollar amounts. What's over budget?", "Don't read the numbers, how are costs?"]) {
+      expect(asksAboutMoney(q)).toBe(false);
+      expect(speakableAnswer(said, q)).toBe("The numbers are on screen.");
+    }
+    expect(asksAboutMoney("How much did the roof cost?")).toBe(true);
+    expect(asksAboutMoney("What bills are due this week?")).toBe(true);
+  });
+
+  it("catches spelled-out, USD and short figures", () => {
+    for (const s of ["The repair is twelve thousand dollars.", "It's 12,500 USD.", "Roughly 12k on that.", "Fifty cents a foot."]) {
+      expect(speakableAnswer(s, "What needs attention?")).toBe("The numbers are on screen.");
+    }
   });
 
   it("says the figures when the owner asked about money", () => {
@@ -125,6 +145,25 @@ describe("Jarvis answers", () => {
     expect(readRan).toHaveBeenCalledTimes(MAX_TOOL_CALLS);
   });
 
+  it("keeps what a failed question already cost", async () => {
+    const { client } = fakeClaude([
+      { stop_reason: "tool_use", content: [{ type: "tool_use", id: "t1", name: "list_jobs", input: {} }] },
+      { stop_reason: "refusal", content: [] },
+    ]);
+    const err = await askJarvis("?", ctx, client).catch((e) => e);
+    expect(err).toBeInstanceOf(JarvisError);
+    // Two Claude calls were made and paid for before the refusal.
+    expect(err.costCents).toBeCloseTo(2 * costOf({ input_tokens: 1000, output_tokens: 100 }));
+  });
+
+  it("stops looking things up once a question has cost too much", async () => {
+    const loop = { stop_reason: "tool_use", content: [{ type: "tool_use", id: "x", name: "list_jobs", input: {} }] };
+    const big = { beta: { messages: { create: vi.fn(async () => ({ ...loop, usage: { input_tokens: 60_000, output_tokens: 1000 } })) } } };
+    const err = await askJarvis("?", ctx, big as never).catch((e) => e);
+    expect(err.message).toMatch(/too much looking up/);
+    expect(big.beta.messages.create).toHaveBeenCalledTimes(2);
+  });
+
   it("says no when Claude declines", async () => {
     const { client } = fakeClaude([{ stop_reason: "refusal", content: [] }]);
     await expect(askJarvis("?", ctx, client)).rejects.toThrow(/declined/);
@@ -168,7 +207,7 @@ describe("Jarvis limits", () => {
       how text not null, question text, answer text, spoken text, tools text[] not null default '{}',
       status text not null default 'started', error text, cost_cents numeric(10,2) not null default 0, ms integer)`);
     process.env.JARVIS_DAILY_LIMIT = "3";
-    process.env.JARVIS_MONTHLY_CAP_USD = "1";
+    process.env.JARVIS_MONTHLY_CAP_USD = "100";
   });
   afterAll(() => {
     delete process.env.JARVIS_DAILY_LIMIT;
@@ -187,11 +226,26 @@ describe("Jarvis limits", () => {
   });
 
   it("stops at the monthly spending cap and records what each answer cost", async () => {
+    process.env.JARVIS_MONTHLY_CAP_USD = "1";
     const c = await claimQuestion(v, "typed");
     if (!c.ok) throw new Error("expected a claim");
     await finishQuestion(c.id, { question: "q", answer: "a", spoken: "s", tools: ["list_jobs"], status: "answered", costCents: 100.456, ms: 5 });
     const [row] = (await pg.current.query<{ cost_cents: string; tools: string[]; status: string }>("select cost_cents::text, tools, status from public.jarvis_questions where id = $1", [c.id])).rows;
     expect(row).toEqual({ cost_cents: "100.46", tools: ["list_jobs"], status: "answered" });
     expect(await claimQuestion(v, "typed")).toMatchObject({ ok: false, reason: expect.stringMatching(/spending cap/) });
+  });
+
+  it("holds back each question's cost up front, so questions at the same time can't overspend", async () => {
+    process.env.JARVIS_MONTHLY_CAP_USD = "1";
+    const w = "00000000-0000-0000-0000-000000000003";
+    // $1 a month covers one question's reserve, not two.
+    const claims = await Promise.all([1, 2, 3].map(() => claimQuestion(w, "voice")));
+    expect(claims.filter((c) => c.ok).length).toBe(1);
+    const [row] = (await pg.current.query<{ cost_cents: string }>("select cost_cents::text from public.jarvis_questions where user_id = $1", [w])).rows;
+    expect(Number(row.cost_cents)).toBe(RESERVE_CENTS);
+    // When it finishes cheaply, the rest of the allowance comes back.
+    const ok = claims.find((c) => c.ok) as { ok: true; id: string };
+    await finishQuestion(ok.id, { status: "answered", costCents: 3, ms: 1 });
+    expect((await claimQuestion(w, "voice")).ok).toBe(true);
   });
 });
