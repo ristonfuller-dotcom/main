@@ -51,8 +51,10 @@ create policy visit_pages_owner_read on public.visit_pages for select to authent
 create policy sign_ins_owner_read on public.sign_ins for select to authenticated using (public.is_owner());
 
 -- The signed-in person checks in. Identity and role come from the session, never from the browser.
--- p_seconds: seconds this page was on screen since its last check-in (capped at 60, and at the real
--- time since the visit's last check-in). Returns the visit and whether it just started.
+-- p_seconds: seconds this page was on screen since its last check-in (at most 60 a call). The visit's
+-- total can never pass the real time since it started, however often the browser checks in.
+-- Returns the visit, whether it just started, and whether the owner still needs telling (a sub's visit
+-- in its first 10 minutes that nobody has claimed the alert for yet).
 create function public.record_presence(p_path text, p_title text, p_seconds integer)
 returns json
 language plpgsql security definer set search_path = public, pg_temp as $$
@@ -84,7 +86,7 @@ begin
     delete from public.visits where last_seen_at < now() - interval '90 days';
     delete from public.sign_ins where at < now() - interval '90 days';
   else
-    v_secs := least(v_secs, greatest(0, ceil(extract(epoch from now() - v.last_seen_at))::integer + 5));
+    v_secs := least(v_secs, greatest(0, floor(extract(epoch from now() - v.started_at))::integer - v.active_seconds));
     update public.visits
        set last_seen_at = now(), active_seconds = active_seconds + v_secs, current_page = coalesce(v_title, v_path)
      where id = v.id;
@@ -95,7 +97,12 @@ begin
   on conflict (visit_id, path) do update
      set last_at = now(), title = coalesce(excluded.title, p.title), active_seconds = p.active_seconds + excluded.active_seconds;
 
-  return json_build_object('visit_id', v.id, 'is_new', is_new, 'role', r);
+  return json_build_object(
+    'visit_id', v.id,
+    'is_new', is_new,
+    'role', r,
+    'alert_due', r = 'sub' and v.alerted_at is null and v.started_at > now() - interval '10 minutes'
+  );
 end;
 $$;
 revoke all on function public.record_presence(text, text, integer) from public, anon;
@@ -111,3 +118,12 @@ language sql security definer set search_path = public, pg_temp as $$
 $$;
 revoke all on function public.claim_visit_alert(uuid) from public, anon;
 grant execute on function public.claim_visit_alert(uuid) to authenticated;
+
+-- The alert email failed: let a later check-in try again.
+create function public.release_visit_alert(p_visit uuid)
+returns void
+language sql security definer set search_path = public, pg_temp as $$
+  update public.visits set alerted_at = null where id = p_visit and user_id = auth.uid()
+$$;
+revoke all on function public.release_visit_alert(uuid) from public, anon;
+grant execute on function public.release_visit_alert(uuid) to authenticated;

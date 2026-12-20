@@ -35,15 +35,15 @@ export async function POST(req: NextRequest) {
   // Activity must never get in the way of using the app: failures are quiet.
   const { data, error } = await supabase.rpc("record_presence", { p_path: path, p_title: title, p_seconds: seconds });
   if (error || !data) return none();
-  const r = (typeof data === "string" ? JSON.parse(data) : data) as { visit_id: string; is_new: boolean; role: string };
-  if (r.is_new && r.role === "sub") {
+  const r = (typeof data === "string" ? JSON.parse(data) : data) as { visit_id: string; is_new: boolean; role: string; alert_due: boolean };
+  // A sub's visit nobody has been told about yet: claim it (one tab wins), email, and if the
+  // email fails, give the claim back so the next check-in (within 10 minutes) tries again.
+  if (r.alert_due) {
     after(async () => {
-      try {
-        const { data: claimed } = await supabase.rpc("claim_visit_alert", { p_visit: r.visit_id });
-        if (claimed === true) await emailOwnerSubVisit(r.visit_id, pageName({ title, path }));
-      } catch {
-        // an alert email is a nice-to-have
-      }
+      const { data: claimed, error: claimError } = await supabase.rpc("claim_visit_alert", { p_visit: r.visit_id });
+      if (claimError || claimed !== true) return;
+      const sent = await emailOwnerSubVisit(r.visit_id, pageName({ title, path })).catch(() => "failed" as const);
+      if (sent === "failed") await supabase.rpc("release_visit_alert", { p_visit: r.visit_id });
     });
   }
   return none();

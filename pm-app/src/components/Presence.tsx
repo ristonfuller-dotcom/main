@@ -5,6 +5,7 @@
 // owner's copy also watches for subs signing in and can pop a desktop alert.
 import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
+import { ScreenTimer } from "@/lib/screen-time";
 
 const TICK_MS = 60_000;
 const SEEN_KEY = "jm_seen_sub_visits";
@@ -27,32 +28,21 @@ export function Presence({ watch = false }: { watch?: boolean }) {
   useEffect(() => {
     const visible = () => document.visibilityState === "visible";
     let title = document.title;
-    let seconds = 0;
-    let last = Date.now();
-    const count = () => {
-      const now = Date.now();
-      if (visible()) seconds += (now - last) / 1000;
-      last = now;
-    };
+    const timer = new ScreenTimer(visible());
     const flush = () => {
-      count();
-      if (seconds >= 1) checkIn(pathname, title, seconds);
-      seconds = 0;
+      // Sent in pieces of at most a minute, which is all the server accepts at once.
+      for (let s = timer.take(); s > 0; s -= 60) checkIn(pathname, title, Math.min(s, 60));
     };
     // Give the new page a moment to set its title, then say "I'm here".
     const arrive = setTimeout(() => {
       title = document.title;
       if (visible()) checkIn(pathname, title, 0);
     }, 600);
-    const every = setInterval(() => {
-      if (visible()) flush();
-      else count();
-    }, TICK_MS);
+    const every = setInterval(flush, TICK_MS);
     const onVisibility = () => {
-      if (visible()) {
-        last = Date.now();
-        checkIn(pathname, title, 0);
-      } else flush();
+      timer.setShown(visible());
+      if (visible()) checkIn(pathname, title, 0);
+      else flush();
     };
     // Leaving the page (closing the tab, a full page load): send the time it was on screen.
     window.addEventListener("pagehide", flush);
