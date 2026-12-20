@@ -25,6 +25,15 @@ describe("on-screen time", () => {
     expect(timer.take()).toBe(1);
   });
 
+  it("doesn't count a night asleep with the page open", () => {
+    let t = 0;
+    const timer = new ScreenTimer(true, () => t);
+    t = 8 * 3600_000;
+    expect(timer.take(60)).toBe(60);
+    t += 30_000;
+    expect(timer.take(60)).toBe(30);
+  });
+
   it("counts nothing for a page opened in the background until it's shown", () => {
     let t = 0;
     const timer = new ScreenTimer(false, () => t);

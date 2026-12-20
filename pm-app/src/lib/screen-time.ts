@@ -22,11 +22,15 @@ export class ScreenTimer {
     this.count();
     this.shown = shown;
   }
-  /** Seconds on screen since the last take (whole seconds; leftovers carry over). */
-  take(): number {
+  /**
+   * Seconds on screen since the last take (whole seconds; parts of a second carry over),
+   * at most `max`. Anything past `max` is dropped: a computer that slept with the page
+   * open shouldn't count the night.
+   */
+  take(max = 60): number {
     this.count();
     const whole = Math.floor(this.seconds);
     this.seconds -= whole;
-    return whole;
+    return Math.min(whole, max);
   }
 }

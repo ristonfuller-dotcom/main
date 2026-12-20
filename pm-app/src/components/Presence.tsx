@@ -30,8 +30,10 @@ export function Presence({ watch = false }: { watch?: boolean }) {
     let title = document.title;
     const timer = new ScreenTimer(visible());
     const flush = () => {
-      // Sent in pieces of at most a minute, which is all the server accepts at once.
-      for (let s = timer.take(); s > 0; s -= 60) checkIn(pathname, title, Math.min(s, 60));
+      // One request, at most a minute (what the server takes at once). A longer gap means the
+      // computer slept or the browser paused the page, and isn't counted.
+      const s = timer.take(60);
+      if (s > 0) checkIn(pathname, title, s);
     };
     // Give the new page a moment to set its title, then say "I'm here".
     const arrive = setTimeout(() => {
