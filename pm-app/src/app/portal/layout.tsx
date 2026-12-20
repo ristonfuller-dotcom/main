@@ -1,8 +1,10 @@
 import { requireClient } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { PortalNav } from "@/components/PortalNav";
+import { Presence } from "@/components/Presence";
 import { loadOwnerJobs } from "@/lib/owner-portal";
 import { PreviewBanner } from "@/components/PreviewBanner";
+import { getPreview } from "@/lib/preview";
 
 export default async function PortalLayout({ children }: { children: React.ReactNode }) {
   const profile = await requireClient();
@@ -28,6 +30,8 @@ export default async function PortalLayout({ children }: { children: React.React
     <div className="shell portal-shell">
       <PortalNav brand={brand} items={items} who={profile.full_name || profile.email} />
       <main className="page">{children}</main>
+      {/* The owner looking at this portal isn't the client: don't log it as their visit. */}
+      {!(await getPreview()) && <Presence />}
     </div>
     </>
   );

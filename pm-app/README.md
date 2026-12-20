@@ -30,7 +30,8 @@ Our own web app for running construction jobs. This first part covers the
 
 ## Stack
 
-Next.js 15 (App Router, TypeScript) · Supabase (Postgres, email sign-in links, row-level security) · deploys to Vercel.
+Next.js 15 (App Router, TypeScript) · Postgres with row-level security · runs on Railway (built-in database on a
+volume, the online version below). The same code also runs on Supabase.
 
 Security lives in the database (`supabase/migrations`): row-level security decides who sees what, and signing runs
 in one database function so the contract price, budget and lock can't get out of step.
@@ -64,10 +65,11 @@ and hosting below.
 The online version runs the same built-in database as the PC copy, kept on a
 Railway volume so it survives restarts and redeploys.
 
-1. Service settings: Root Directory `pm-app`, branch `main`, and a
+1. Service settings: Root Directory `pm-app`, branch `claude/Rep` (every merge into it deploys), and a
    volume mounted at `/data`. `railway.json` sets the build and start commands.
 2. Variables:
-   - `PM_LOCAL=1`, `PM_ONLINE=1`, `PM_LOCAL_DATA_DIR=/data/app`
+   - `PM_LOCAL=1`, `PM_ONLINE=1`, `PM_LOCAL_DATA_DIR=/data/app`. `PM_ONLINE=1` is required: without it the
+     app refuses to start on a server, because the PC version signs people in with no password
    - `OWNER_EMAIL`: the only email that can sign in before anyone else has
    - `SESSION_SECRET`: a long random string (signs the sign-in cookie)
    - `APP_URL`: the public address, e.g. `https://….up.railway.app`
@@ -113,9 +115,10 @@ callback, list it in `MCP_EXTRA_REDIRECT_URIS` (comma-separated).
 
 ## Tests
 
-- `npm test` runs the money-math tests.
-- `npm run test:db` starts a throwaway local Postgres, applies the migration and seed, and checks logins, roles,
-  row-level security, signing, the budget and the lock (needs Postgres server binaries installed).
+- `npm test` runs every test, including the database rules: it builds a fresh in-memory database (PGlite) with
+  the migrations and seed, and checks logins, roles, row-level security, signing, the budget and the lock.
+- `npm run test:db` runs the same database tests on a full Postgres server instead (needs Postgres server binaries
+  installed).
 - `npm run typecheck`, `npm run lint`, `npm run build`.
 - `npm run test:smoke` (after `npm run build`) starts the app on an empty throwaway database and uses a real
   browser to walk the whole sub flow: bid package, two bids, award, contract, sign, two invoices, waivers, approve,

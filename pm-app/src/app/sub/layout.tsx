@@ -4,10 +4,12 @@ import { loadPortal } from "@/lib/sub-portal";
 import { PaperworkBanner } from "@/components/PaperworkBanner";
 import { PreviewBanner } from "@/components/PreviewBanner";
 import { getPreview } from "@/lib/preview";
+import { Presence } from "@/components/Presence";
 
 export default async function SubLayout({ children }: { children: React.ReactNode }) {
   const p = await loadPortal();
-  if (!(await getPreview())) runDailyChecksSoon(); // bid-due and paperwork reminders, at most once an hour
+  const looking = !!(await getPreview());
+  if (!looking) runDailyChecksSoon(); // bid-due and paperwork reminders, at most once an hour
   // Left menu on a PC, bottom tabs on a phone (Home, Bids, Jobs, Money, More).
   const main = [
     { href: "/sub", label: "Home" },
@@ -27,6 +29,8 @@ export default async function SubLayout({ children }: { children: React.ReactNod
         <PaperworkBanner status={p.paper} />
         {children}
       </main>
+      {/* The owner looking at this portal isn't the sub: don't log it as their visit. */}
+      {!looking && <Presence />}
     </div>
     </>
   );
