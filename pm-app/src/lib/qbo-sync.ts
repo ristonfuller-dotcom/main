@@ -1,4 +1,5 @@
 import "server-only";
+import crypto from "crypto";
 import { billPayload, invoicePayload, qboClient, type BillInput, type InvoiceInput } from "./qbo";
 import type { createClient } from "./supabase/server";
 import { todayLocal } from "./format";
@@ -13,11 +14,16 @@ export function must<T>(res: { data: T[] | null; error: { message: string } | nu
   return res.data ?? [];
 }
 
+/** The same id for the same bill or invoice every time, so QuickBooks never makes it twice. */
+export function qboRequestId(entity: string, localId: string): string {
+  return crypto.createHash("sha256").update(`${entity}:${localId}`).digest("hex").slice(0, 36);
+}
+
 async function clientNames(supabase: DB, projects: { id: unknown; client_id?: unknown }[]): Promise<Map<string, string>> {
   const ids = [...new Set(projects.map((p) => p.client_id as string | null).filter(Boolean))] as string[];
   if (!ids.length) return new Map();
-  const { data } = await supabase.from("clients").select("id, name").in("id", ids);
-  const name = new Map((data ?? []).map((c) => [c.id as string, c.name as string]));
+  const data = must(await supabase.from("clients").select("id, name").in("id", ids), "clients");
+  const name = new Map(data.map((c) => [c.id as string, c.name as string]));
   return new Map(projects.filter((p) => p.client_id).map((p) => [p.id as string, name.get(p.client_id as string) ?? ""]));
 }
 
@@ -28,23 +34,28 @@ async function synced(supabase: DB, entity: string): Promise<Set<string>> {
 }
 
 /** Approved or paid sub invoices, as bills. */
-export async function gatherBills(supabase: DB, onlyUnsent: boolean): Promise<(BillInput & { id: string })[]> {
-  const [invRes, { data: subs }, { data: projects }, { data: contracts }, done] = await Promise.all([
+export async function gatherBills(supabase: DB, onlyUnsent: boolean): Promise<(BillInput & { id: string; unresolved: boolean })[]> {
+  const [invRes, subsRes, projectsRes, contractsRes, done] = await Promise.all([
     supabase.from("sub_invoices").select("*").in("status", ["approved", "paid"]).order("invoice_date"),
     supabase.from("subs").select("id, name"),
     supabase.from("projects").select("id, name, client_id"),
     supabase.from("subcontracts").select("id, title"),
     onlyUnsent ? synced(supabase, "sub_invoice") : Promise.resolve(new Set<string>()),
   ]);
+  // Names become the QuickBooks vendor and job: a failed read must not send a bill to "Unknown sub".
   const invs = must(invRes, "sub invoices");
-  const sub = new Map((subs ?? []).map((s) => [s.id as string, s.name as string]));
-  const job = new Map((projects ?? []).map((p) => [p.id as string, p.name as string]));
-  const clientOf = await clientNames(supabase, projects ?? []);
-  const title = new Map((contracts ?? []).map((c) => [c.id as string, c.title as string]));
+  const subs = must(subsRes, "subs");
+  const projects = must(projectsRes, "jobs");
+  const contracts = must(contractsRes, "subcontracts");
+  const sub = new Map(subs.map((s) => [s.id as string, s.name as string]));
+  const job = new Map(projects.map((p) => [p.id as string, p.name as string]));
+  const clientOf = await clientNames(supabase, projects);
+  const title = new Map(contracts.map((c) => [c.id as string, c.title as string]));
   return invs
     .filter((i) => !done.has(i.id as string))
     .map((i) => ({
       id: i.id as string,
+      unresolved: !sub.has(i.sub_id as string) || !job.has(i.project_id as string),
       vendor: sub.get(i.sub_id as string) ?? "Unknown sub",
       job: job.get(i.project_id as string) ?? "Job",
       client: clientOf.get(i.project_id as string) ?? null,
@@ -58,8 +69,8 @@ export async function gatherBills(supabase: DB, onlyUnsent: boolean): Promise<(B
 }
 
 /** Sent or paid client invoices. */
-export async function gatherInvoices(supabase: DB, onlyUnsent: boolean): Promise<(InvoiceInput & { id: string })[]> {
-  const [invRes, { data: projects }, { data: clients }, done] = await Promise.all([
+export async function gatherInvoices(supabase: DB, onlyUnsent: boolean): Promise<(InvoiceInput & { id: string; unresolved: boolean })[]> {
+  const [invRes, projectsRes, clientsRes, done] = await Promise.all([
     supabase.from("client_invoices").select("*").in("status", ["sent", "paid"]).order("invoice_date"),
     supabase.from("projects").select("id, name, number, client_id"),
     supabase.from("clients").select("id, name"),
@@ -74,12 +85,13 @@ export async function gatherInvoices(supabase: DB, onlyUnsent: boolean): Promise
         "invoice lines",
       )
     : [];
-  const proj = new Map((projects ?? []).map((p) => [p.id as string, p]));
-  const client = new Map((clients ?? []).map((c) => [c.id as string, c.name as string]));
+  const proj = new Map(must(projectsRes, "jobs").map((p) => [p.id as string, p]));
+  const client = new Map(must(clientsRes, "clients").map((c) => [c.id as string, c.name as string]));
   return list.map((i) => {
     const p = proj.get(i.project_id as string);
     return {
       id: i.id as string,
+      unresolved: !p,
       // The job is the QuickBooks customer (under its client), same as on the bills.
       customer: (p?.name as string) || "Customer",
       client: (p?.client_id && client.get(p.client_id as string)) || null,
@@ -111,11 +123,15 @@ export async function sendAllToQuickBooks(supabase: DB): Promise<{ bills: number
   if (billList.length) {
     const accountId = await qb.byName("Account", qb.conn.expense_account);
     for (const b of billList) {
+      if (b.unresolved) {
+        errors.push(`${b.vendor} ${b.docNumber ?? ""}: its sub or job wasn't found, so it wasn't sent.`);
+        continue;
+      }
       let qboId: string;
       try {
         const vendorId = await qb.findOrCreate("Vendor", b.vendor);
         const jobCustomerId = await qb.findOrCreateJob(b.job, b.client ?? null);
-        const r = await qb.call<{ Bill: { Id: string } }>("POST", "/bill", billPayload(b, { vendorId, accountId, jobCustomerId }));
+        const r = await qb.call<{ Bill: { Id: string } }>("POST", "/bill", billPayload(b, { vendorId, accountId, jobCustomerId }), qboRequestId("sub_invoice", b.id));
         qboId = r.Bill.Id;
       } catch (e) {
         errors.push(`${b.vendor} ${b.docNumber ?? ""}: ${(e as Error).message}`);
@@ -136,10 +152,14 @@ export async function sendAllToQuickBooks(supabase: DB): Promise<{ bills: number
   if (invList.length) {
     const itemId = await qb.byName("Item", qb.conn.income_item);
     for (const i of invList) {
+      if (i.unresolved) {
+        errors.push(`Invoice ${i.docNumber}: its job wasn't found, so it wasn't sent.`);
+        continue;
+      }
       let qboId: string;
       try {
         const customerId = await qb.findOrCreateJob(i.customer, i.client ?? null);
-        const r = await qb.call<{ Invoice: { Id: string } }>("POST", "/invoice", invoicePayload(i, { customerId, itemId }));
+        const r = await qb.call<{ Invoice: { Id: string } }>("POST", "/invoice", invoicePayload(i, { customerId, itemId }), qboRequestId("client_invoice", i.id));
         qboId = r.Invoice.Id;
       } catch (e) {
         errors.push(`Invoice ${i.docNumber}: ${(e as Error).message}`);
@@ -243,11 +263,17 @@ export async function pullPaymentsFromQuickBooks(supabase: DB, qb: Awaited<Retur
         const paidThere = Math.round((b.total - b.balance) * 100);
         const paidHere = Math.round(pays.filter((p) => p.invoice_id === l.local_id).reduce((s, p) => s + Number(p.amount), 0) * 100);
         if (paidThere > paidHere) {
+          // The reference names the running total QuickBooks shows, and the database allows each
+          // one once per invoice, so two checks at the same moment can't both record it.
           const { error } = await supabase.from("client_payments").insert({
-            invoice_id: l.local_id, amount: (paidThere - paidHere) / 100, paid_date: today, method: "QuickBooks", reference: `QuickBooks invoice ${l.qbo_id}`,
+            invoice_id: l.local_id,
+            amount: (paidThere - paidHere) / 100,
+            paid_date: today,
+            method: "QuickBooks",
+            reference: `QuickBooks invoice ${l.qbo_id}, paid to date ${(paidThere / 100).toFixed(2)}`,
           });
-          if (error) errors.push(`Couldn't record a QuickBooks payment here: ${error.message}`);
-          else invoices++;
+          if (error && (error as { code?: string }).code !== "23505") errors.push(`Couldn't record a QuickBooks payment here: ${error.message}`);
+          else if (!error) invoices++;
         }
       }
     }

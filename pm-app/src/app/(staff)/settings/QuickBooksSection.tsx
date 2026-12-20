@@ -10,7 +10,9 @@ export async function QuickBooksSection({ isOwner, params }: { isOwner: boolean;
   const supabase = await createClient();
   const { data } = await supabase.rpc("qbo_status");
   const st = (data ?? { connected: false }) as Status;
-  const [bills, invoices] = await Promise.all([gatherBills(supabase, true), gatherInvoices(supabase, true)]);
+  // A failed read shows a note here instead of breaking Settings. Sending checks again and stops on failure.
+  const [bills, invoices] = await Promise.all([gatherBills(supabase, true).catch(() => null), gatherInvoices(supabase, true).catch(() => null)]);
+  const unknown = !bills || !invoices;
   const ready = !!qboConfig();
   const sent = params.qbo_sent?.split(",");
 
@@ -28,8 +30,14 @@ export async function QuickBooksSection({ isOwner, params }: { isOwner: boolean;
         each tagged to the job. You pay, receive and reconcile the bank in QuickBooks; once connected, payments made there show up here.
       </p>
       <p className="small" style={{ margin: 0 }}>
-        Waiting to go to QuickBooks: <strong>{bills.length}</strong> approved sub invoice(s) as bills, and{" "}
-        <strong>{invoices.length}</strong> client invoice(s).
+        {unknown ? (
+          <span className="error">Couldn&apos;t check what&apos;s waiting to go to QuickBooks. Reload to try again.</span>
+        ) : (
+          <>
+            Waiting to go to QuickBooks: <strong>{bills.length}</strong> approved sub invoice(s) as bills, and{" "}
+            <strong>{invoices.length}</strong> client invoice(s).
+          </>
+        )}
       </p>
 
       {st.connected ? (
@@ -68,7 +76,7 @@ export async function QuickBooksSection({ isOwner, params }: { isOwner: boolean;
       <div className="row">
         <a className="btn" href="/exports/qbo-bills">Download bills for QuickBooks (CSV)</a>
         <a className="btn" href="/exports/qbo-invoices">Download client invoices for QuickBooks (CSV)</a>
-        {isOwner && (bills.length > 0 || invoices.length > 0) && (
+        {isOwner && bills && invoices && (bills.length > 0 || invoices.length > 0) && (
           <form action={markExportedAsSent}>
             <button className="btn small">I imported these, don&apos;t list them again</button>
           </form>

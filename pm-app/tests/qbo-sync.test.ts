@@ -62,3 +62,46 @@ describe("QuickBooks sync safety", () => {
     await expect(pullPaymentsFromQuickBooks(db, qb as never)).rejects.toThrow(/QuickBooks is down/);
   });
 });
+
+describe("QuickBooks never makes the same thing twice", () => {
+  it("uses the same request id for the same bill every time, and different ids otherwise", async () => {
+    const { qboRequestId } = await import("@/lib/qbo-sync");
+    expect(qboRequestId("sub_invoice", "a")).toBe(qboRequestId("sub_invoice", "a"));
+    expect(qboRequestId("sub_invoice", "a")).not.toBe(qboRequestId("client_invoice", "a"));
+    expect(qboRequestId("sub_invoice", "a")).toHaveLength(36);
+  });
+
+  it("doesn't send a bill whose sub can't be found to a made-up vendor", async () => {
+    const db = fakeDb({
+      qbo_links: { data: [], error: null },
+      sub_invoices: { data: [{ id: "a", sub_id: "gone", project_id: "p1", amount: 100, invoice_date: "2026-12-01" }], error: null },
+      subs: { data: [], error: null },
+      projects: { data: [{ id: "p1", name: "Harbor View" }], error: null },
+    });
+    const [bill] = await gatherBills(db, true);
+    expect(bill.unresolved).toBe(true);
+  });
+
+  it("refuses to build bills when the subs list can't be read", async () => {
+    const db = fakeDb({ subs: { data: null, error: { message: "down" } } });
+    await expect(gatherBills(db, true)).rejects.toThrow(/subs/);
+  });
+
+  it("treats a payment the other sync already recorded as done, not as an error", async () => {
+    const db = fakeDb({
+      qbo_links: { data: [{ entity: "client_invoice", local_id: "inv1", qbo_id: "77" }], error: null },
+      client_invoices: { data: [{ id: "inv1" }], error: null },
+      client_payments: { data: [], error: null },
+    });
+    const dup = db as unknown as { from: (t: string) => Record<string, unknown> };
+    const from = dup.from.bind(dup);
+    dup.from = (t: string) => {
+      const q = from(t);
+      if (t === "client_payments") q.insert = () => Promise.resolve({ error: { message: "duplicate key", code: "23505" } });
+      return q;
+    };
+    const qb = { balances: async () => new Map([["77", { total: 1000, balance: 0 }]]) };
+    const r = await pullPaymentsFromQuickBooks(db, qb as never);
+    expect(r).toEqual({ bills: 0, invoices: 0, errors: [] });
+  });
+});

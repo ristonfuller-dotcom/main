@@ -4,7 +4,7 @@ import "server-only";
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
-import { hasDatabase, localDataDir } from "./db";
+import { hasDatabase, localDataDir, secretAsidePath } from "./db";
 
 const DAYS = 30;
 
@@ -16,12 +16,17 @@ function secret(): string {
   const dir = localDataDir();
   const file = path.join(dir === "memory" ? process.cwd() : dir, "session-secret");
   if (!cached) {
-    try {
-      cached = fs.readFileSync(file, "utf8").trim();
-      saved = true;
-    } catch {
-      cached = crypto.randomBytes(32).toString("hex");
+    // While a new database is being made, the secret waits beside the folder.
+    for (const f of dir === "memory" ? [file] : [file, secretAsidePath(dir)]) {
+      try {
+        cached = fs.readFileSync(f, "utf8").trim();
+        saved = true;
+        break;
+      } catch {
+        // try the next place
+      }
     }
+    cached ??= crypto.randomBytes(32).toString("hex");
   }
   // The database refuses to start in a folder that already has files in it, so the
   // secret is only written once the database has made its folder (PG_VERSION).

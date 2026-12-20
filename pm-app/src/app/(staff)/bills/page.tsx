@@ -30,7 +30,8 @@ export default async function BillsPage({
     supabase.from("subs").select("id, name, pay_method, ach_status"),
     supabase.from("subcontracts").select("id, sub_id, project_id, title, amount"),
     supabase.from("projects").select("id, name"),
-    gatherBills(supabase, true),
+    // The QuickBooks summary must not take the whole Bills page down if its read fails.
+    gatherBills(supabase, true).catch(() => null),
     supabase.rpc("qbo_status"),
   ]);
   const qboConnected = !!(qboStatus as { connected?: boolean } | null)?.connected;
@@ -121,7 +122,7 @@ export default async function BillsPage({
           . Send each one QuickBooks&apos; bank form (Vendors → the sub → Ask for payment info).
         </p>
       )}
-      {isOwner && (toQbo.length > 0 || qboConnected) && (
+      {isOwner && toQbo && (toQbo.length > 0 || qboConnected) && (
         <details className="card">
           <summary>Pay through QuickBooks ({toQbo.length} waiting to go over)</summary>
           <div className="stack" style={{ marginTop: "0.75rem" }}>
