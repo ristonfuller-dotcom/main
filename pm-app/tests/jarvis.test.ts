@@ -2,6 +2,7 @@
 // the per-question spending ceiling, the ElevenLabs calls, and the daily and monthly limits.
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { PGlite } from "@electric-sql/pglite";
+import Anthropic from "@anthropic-ai/sdk";
 
 const { pg, writeRan, readRan } = vi.hoisted(() => ({
   pg: { current: null as unknown as PGlite },
@@ -160,6 +161,26 @@ describe("Jarvis answers", () => {
     readRan.mockImplementation(async (args: Record<string, unknown>) => ({ jobs: [{ name: "Harbor View", status: "done", args }] }));
     expect(a.tools.length).toBe(8);
     expect(calls.map((c) => (c.tool_choice as { type: string }).type)).toEqual(["auto", "auto", "none"]);
+  });
+
+  it("makes each call once, and counts a lost one at the most it could have cost", async () => {
+    const { client, calls } = fakeClaude([lookup("a")]);
+    const create = (client as unknown as { beta: { messages: { create: ReturnType<typeof vi.fn> } } }).beta.messages.create;
+    const real = create.getMockImplementation()!;
+    create.mockImplementation(async (req: Record<string, unknown>, opts?: unknown) => {
+      if (calls.length === 1) {
+        calls.push(req);
+        throw new Anthropic.APIConnectionError({ message: "connection lost" });
+      }
+      return real(req, opts);
+    });
+    const err = await askJarvis("?", ctx, client).catch((e) => e);
+    expect(err.message).toMatch(/Couldn't reach Anthropic/);
+    // No SDK retries behind the ceiling check.
+    expect(create.mock.calls.every((c) => (c[1] as { maxRetries?: number })?.maxRetries === 0)).toBe(true);
+    // The first call as billed, the lost one at its ceiling.
+    expect(err.costCents).toBeGreaterThan(costOf({ input_tokens: 1000, output_tokens: 100 }) + MAX_TOKENS * 0.002);
+    expect(err.costCents).toBeLessThanOrEqual(MAX_QUESTION_CENTS);
   });
 
   it("doesn't start a call that could take the question past the ceiling", async () => {

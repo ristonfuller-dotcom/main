@@ -117,13 +117,20 @@ async function ask<T>(call: () => Promise<T>): Promise<T> {
   try {
     return await call();
   } catch (e) {
-    if (e instanceof Anthropic.AuthenticationError) throw new JarvisError("The Anthropic API key wasn't accepted.");
-    if (e instanceof Anthropic.RateLimitError) throw new JarvisError("Too many questions at once. Try again in a minute.");
-    if (e instanceof Anthropic.APIConnectionError) throw new JarvisError("Couldn't reach Anthropic. Check the internet connection.");
-    if (e instanceof Anthropic.APIError) throw new JarvisError(`Jarvis couldn't think that through (${e.status ?? "error"}). Try again.`);
-    throw e;
+    explain(e);
   }
 }
+
+function explain(e: unknown): never {
+  if (e instanceof Anthropic.AuthenticationError) throw new JarvisError("The Anthropic API key wasn't accepted.");
+  if (e instanceof Anthropic.RateLimitError) throw new JarvisError("Too many questions at once. Try again in a minute.");
+  if (e instanceof Anthropic.APIConnectionError) throw new JarvisError("Couldn't reach Anthropic. Check the internet connection.");
+  if (e instanceof Anthropic.APIError) throw new JarvisError(`Jarvis couldn't think that through (${e.status ?? "error"}). Try again.`);
+  throw e;
+}
+
+/** A failed call that may still have run and been billed: anything but a clear 4xx refusal. */
+const mayHaveRun = (e: unknown) => !(e instanceof Anthropic.APIError && e.status !== undefined && e.status >= 400 && e.status < 500);
 
 /** Parse the final JSON answer; tolerate a plain-text reply. */
 export function readAnswer(text: string): { screen: string; spoken: string } {
@@ -191,9 +198,19 @@ export async function askJarvis(
       const answerAfter = callCeilingCents(input + MAX_TOKENS + guessTokens(moreChars) + 2000);
       const mayLook = canLook && cost + thisCall + answerAfter <= MAX_QUESTION_CENTS;
 
-      const res = await ask(() =>
-        client.beta.messages.create({ ...request(mayLook), max_tokens: MAX_TOKENS, cache_control: { type: "ephemeral" } }),
-      );
+      // One attempt only: the SDK's own retries would make calls the check above never saw.
+      // If the call fails in a way that it may still have run and been billed (a lost
+      // connection, a timeout, a server error), count the most it could have cost.
+      let res: Anthropic.Beta.BetaMessage;
+      try {
+        res = await client.beta.messages.create(
+          { ...request(mayLook), max_tokens: MAX_TOKENS, cache_control: { type: "ephemeral" } },
+          { maxRetries: 0 },
+        );
+      } catch (e) {
+        if (mayHaveRun(e)) cost += thisCall;
+        explain(e);
+      }
       cost += costOf(res.usage);
       written += res.usage.output_tokens ?? 0;
 
