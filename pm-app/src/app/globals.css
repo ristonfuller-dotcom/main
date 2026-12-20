@@ -603,6 +603,18 @@ form[aria-busy="true"] button, form[aria-busy="true"] .btn { opacity: 0.6; curso
 .jarvis-talk .jarvis-typed input { flex: 1; min-width: 0; }
 .jarvis-talk .jarvis-answer { margin-top: 0.6rem; }
 .jarvis-talk .jarvis-answer p { margin: 0.3rem 0; }
+/* Hey Jarvis switch and its state: green dot while listening, grey when paused. */
+.jarvis-talk .jarvis-wake { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; margin-top: 0.5rem; }
+.jarvis-talk .wake-state { display: inline-flex; align-items: center; gap: 0.35rem; color: var(--muted); }
+.jarvis-talk .wake-dot { width: 0.55rem; height: 0.55rem; border-radius: 50%; background: var(--border); display: inline-block; }
+.jarvis-talk .wake-state.listening { color: var(--good); }
+.jarvis-talk .wake-state.listening .wake-dot { background: var(--good); animation: wake-pulse 2s ease-in-out infinite; }
+@keyframes wake-pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .jarvis-talk .wake-state.listening .wake-dot { animation: none; } }
+/* Ask Jarvis sample questions: tap to ask, or say after "Hey Jarvis". */
+.jarvis-talk .jarvis-samples { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; margin-top: 0.5rem; }
+.jarvis-talk .jarvis-sample { border-radius: 999px; font-weight: 500; }
+
 
 /* Test logins: the chooser and the "viewing as" bar */
 .choose { max-width: 44rem; margin: 3rem auto; padding: 0 1rem; }
