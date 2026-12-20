@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { browserTabLock, CANT_LISTEN, onDeviceRecognition, WakeListener, type WakeStatus } from "@/lib/jarvis/wake";
 
 /*
  * Talk to Jarvis (owner only, on Today). Tap the mic, ask, tap again (or it stops
@@ -8,9 +9,15 @@ import { useEffect, useRef, useState } from "react";
  * says a short version in the Jarvis voice. Only one answer plays at a time;
  * Mute stops it speaking on this device; Replay plays the last answer again.
  * The microphone is only on while the button shows "Listening".
+ *
+ * "Hey Jarvis" (off until the owner turns it on, remembered per user on this
+ * device): while Today is open and in front, the browser listens on the device
+ * for "Hey Jarvis, <question>" and asks the question as if it were typed. It
+ * holds off while recording, thinking or talking, so Jarvis can't hear himself.
  */
 
 const MUTE_KEY = "jm_jarvis_mute";
+const WAKE_KEY = "jm_hey_jarvis:";
 const MAX_SECONDS = 30;
 
 type Answer = { question: string; screen: string; spoken: string; audio: string | null; voiceError: string | null };
@@ -24,7 +31,7 @@ function pickMime(): string {
   return "";
 }
 
-export function JarvisTalk() {
+export function JarvisTalk({ ownerId }: { ownerId: string }) {
   const [state, setState] = useState<State>("idle");
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -45,6 +52,12 @@ export function JarvisTalk() {
   const request = useRef<AbortController | null>(null);
   /** Set when a recording is thrown away (page left), so it is never sent. */
   const discard = useRef(false);
+  /** The answer audio that is playing now; Hey Jarvis waits until it's done. */
+  const speaking = useRef<HTMLAudioElement | null>(null);
+  const wake = useRef<WakeListener | null>(null);
+  const [wakeOn, setWakeOn] = useState(false);
+  const [wakeStatus, setWakeStatus] = useState<WakeStatus>("off");
+  const [wakeNote, setWakeNote] = useState<string | null>(null);
 
   useEffect(() => {
     mounted.current = true;
@@ -61,8 +74,82 @@ export function JarvisTalk() {
       request.current?.abort();
       player.current?.pause();
       player.current = null;
+      speaking.current = null;
     };
   }, []);
+
+  // Hey Jarvis: one listener for the life of the card. Nothing listens until it's switched on.
+  useEffect(() => {
+    const key = WAKE_KEY + ownerId;
+    const w = new WakeListener({
+      Recognition: onDeviceRecognition(window),
+      lock: browserTabLock(),
+      onQuestion: (q) => {
+        const fd = new FormData();
+        fd.append("text", q);
+        void send(fd);
+      },
+      onStatus: (s) => {
+        if (mounted.current) setWakeStatus(s);
+      },
+      onFatal: (message) => {
+        remember(key, false);
+        if (!mounted.current) return;
+        setWakeOn(false);
+        setWakeNote(message);
+      },
+    });
+    wake.current = w;
+    const seen = () => w.setVisible(document.visibilityState === "visible");
+    const gone = () => w.setVisible(false);
+    seen();
+    document.addEventListener("visibilitychange", seen);
+    window.addEventListener("pagehide", gone);
+    window.addEventListener("pageshow", seen);
+    holdWake();
+    if (recall(key)) {
+      setWakeOn(true);
+      // No tap here, so no download: only start if the browser can already listen on the device.
+      void w.enable({ install: false }).then((r) => {
+        if (!mounted.current || wake.current !== w || r === "on" || r === "cancelled") return;
+        setWakeOn(false);
+        setWakeNote(r === "needs-tap" ? "Turn Hey Jarvis back on to finish setting it up." : CANT_LISTEN);
+      });
+    }
+    return () => {
+      document.removeEventListener("visibilitychange", seen);
+      window.removeEventListener("pagehide", gone);
+      window.removeEventListener("pageshow", seen);
+      w.destroy();
+      if (wake.current === w) wake.current = null;
+    };
+    // send and holdWake only read refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ownerId]);
+
+  /** Tell Hey Jarvis whether the mic is needed elsewhere or Jarvis is busy or talking. Call after any of those change. */
+  function holdWake() {
+    wake.current?.setHold("busy", busy.current || starting.current || recorder.current !== null || speaking.current !== null);
+  }
+
+  async function toggleWake() {
+    const w = wake.current;
+    if (!w) return;
+    setWakeNote(null);
+    const key = WAKE_KEY + ownerId;
+    if (wakeOn) {
+      w.disable();
+      setWakeOn(false);
+      remember(key, false);
+      return;
+    }
+    setWakeOn(true);
+    const r = await w.enable({ install: true });
+    if (!mounted.current || wake.current !== w || r === "cancelled") return;
+    if (r === "on") return remember(key, true);
+    setWakeOn(false);
+    setWakeNote(CANT_LISTEN);
+  }
 
   function stopMic() {
     if (timer.current) window.clearInterval(timer.current);
@@ -73,13 +160,26 @@ export function JarvisTalk() {
 
   /** Play an answer: only one at a time, never when muted or after leaving the page. */
   function play(a: Answer | null) {
+    speaking.current = null;
     player.current?.pause();
     player.current = null;
     setBlocked(false);
-    if (!a?.audio || mutedNow.current || !mounted.current) return;
+    if (!a?.audio || mutedNow.current || !mounted.current) return holdWake();
     const el = new Audio(`data:audio/mpeg;base64,${a.audio}`);
     player.current = el;
+    // Hold Hey Jarvis from before the first sound until this answer ends, fails or is stopped.
+    speaking.current = el;
+    holdWake();
+    const done = () => {
+      if (speaking.current !== el) return;
+      speaking.current = null;
+      holdWake();
+    };
+    el.addEventListener("ended", done);
+    el.addEventListener("pause", done);
+    el.addEventListener("error", done);
     el.play().catch(() => {
+      done();
       if (mounted.current && player.current === el) setBlocked(true);
     });
   }
@@ -88,6 +188,7 @@ export function JarvisTalk() {
     // One thing at a time: not while the mic is being set up or recording.
     if (busy.current || starting.current || recorder.current || !mounted.current) return;
     busy.current = true;
+    holdWake();
     const ctrl = new AbortController();
     request.current = ctrl;
     setState("thinking");
@@ -115,6 +216,7 @@ export function JarvisTalk() {
       busy.current = false;
       if (request.current === ctrl) request.current = null;
       if (mounted.current) setState("idle");
+      holdWake();
     }
   }
 
@@ -122,6 +224,7 @@ export function JarvisTalk() {
     // Taken right away, before the browser asks about the mic, so a double tap can't open two recordings.
     if (busy.current || starting.current || recorder.current) return;
     starting.current = true;
+    holdWake();
     setState("asking");
     setError(null);
     player.current?.pause();
@@ -180,6 +283,7 @@ export function JarvisTalk() {
       }, 250);
     } finally {
       starting.current = false;
+      holdWake();
     }
   }
 
@@ -189,6 +293,7 @@ export function JarvisTalk() {
     const rec = recorder.current;
     recorder.current = null;
     if (rec && rec.state !== "inactive") rec.stop();
+    holdWake();
   }
 
   function askTyped(e: React.FormEvent) {
@@ -208,7 +313,11 @@ export function JarvisTalk() {
     try {
       window.localStorage.setItem(MUTE_KEY, next ? "1" : "0");
     } catch {}
-    if (next) player.current?.pause();
+    if (next) {
+      player.current?.pause();
+      speaking.current = null;
+      holdWake();
+    }
   }
 
   const mic =
@@ -243,6 +352,24 @@ export function JarvisTalk() {
           {muted ? "Unmute" : "Mute"}
         </button>
       </div>
+      <div className="jarvis-wake">
+        <label className="check small">
+          <input
+            type="checkbox"
+            role="switch"
+            checked={wakeOn}
+            onChange={() => void toggleWake()}
+          />
+          Hey Jarvis
+        </label>
+        {wakeOn ? (
+          <span className={`small wake-state ${wakeStatus}`} role="status">
+            <i className="wake-dot" aria-hidden="true" />
+            {wakeLabel(wakeStatus)}
+          </span>
+        ) : null}
+      </div>
+      {wakeNote ? <p className="muted small">{wakeNote}</p> : null}
       {error ? <p className="error">{error}</p> : null}
       {answer ? (
         <div className="jarvis-answer">
@@ -262,4 +389,35 @@ export function JarvisTalk() {
       )}
     </section>
   );
+}
+
+function remember(key: string, on: boolean) {
+  try {
+    window.localStorage.setItem(key, on ? "1" : "0");
+  } catch {}
+}
+
+function recall(key: string): boolean {
+  try {
+    return window.localStorage.getItem(key) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function wakeLabel(s: WakeStatus): string {
+  switch (s) {
+    case "checking":
+      return "Checking this browser…";
+    case "installing":
+      return "Getting on-device speech ready…";
+    case "listening":
+      return "Listening for Hey Jarvis";
+    case "other-tab":
+      return "Listening in another tab";
+    case "paused":
+      return "Paused";
+    default:
+      return "Off";
+  }
 }
