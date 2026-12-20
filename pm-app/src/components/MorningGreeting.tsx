@@ -41,7 +41,8 @@ export function savedSound(): GreetSound {
  * play the owner's opening music (or the built-in sound picked in Settings), and once it has
  * finished, Jarvis's morning voice: the owner's uploaded recording.
  * At the evening shutdown the owner presses Good night and the good night recording plays.
- * Job Manager never uses a computer voice: every spoken word is one of the owner's Jarvis recordings.
+ * The greeting and good night are only ever the owner's own recordings (Ask Jarvis on Today answers
+ * questions in the Jarvis voice through ElevenLabs; see JarvisTalk).
  * Browsers don't let a page make sound until you tap or click it once, so if sound is still
  * blocked the morning greeting waits for the first click on the page (not on a form field).
  * "Already greeted today" is only marked once something actually starts playing.
