@@ -1,6 +1,7 @@
 import { runDailyChecksSoon } from "@/lib/sub-emails";
 import { SideNav } from "@/components/SideNav";
 import { MorningGreeting } from "@/components/MorningGreeting";
+import { Presence } from "@/components/Presence";
 import { requireStaff } from "@/lib/auth";
 import { ROLE_LABEL, todayLocal } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
@@ -42,12 +43,14 @@ export default async function StaffLayout({ children }: { children: React.ReactN
     { href: "/schedule/history", label: "Schedule history" },
     { href: "/subs/paperwork", label: "Sub paperwork report" },
     { href: "/import", label: "Import from Yardi" },
+    ...(isOwner ? [{ href: "/activity", label: "Sign-in activity" }] : []),
     { href: "/settings", label: "Settings" },
   ];
   return (
     <div className="shell">
       <SideNav brand={brand} main={main} more={more} who={who} />
       <main className="page">{children}</main>
+      <Presence watch={isOwner} />
       {isOwner ? (
         <MorningGreeting
           fullName={profile.full_name ?? null}
