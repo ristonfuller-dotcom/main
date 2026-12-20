@@ -33,6 +33,8 @@ const SESSION_TIMEOUT_MS = 10_000;
 const SESSION_RETRY_MS = 30_000;
 const SESSION_EVERY_MS = 2 * 60_000;
 const MAX_SECONDS = 30;
+/** Tap-to-ask examples, also what to say after "Hey Jarvis". Sent as typed questions. */
+const SAMPLES = ["Status report", "What's on this week?", "What's running late?", "Bills and bids waiting on me", "Where's the money on each job?"];
 
 type Answer = { question: string; screen: string; spoken: string; audio: string | null; voiceError: string | null };
 type State = "idle" | "asking" | "listening" | "thinking";
@@ -429,6 +431,14 @@ export function JarvisTalk({ ownerId }: { ownerId: string }) {
     void send(fd);
   }
 
+  /** A sample question: asked like a typed one. send() refuses it while the mic is recording or Jarvis is busy. */
+  function askSample(q: string) {
+    if (state !== "idle") return;
+    const fd = new FormData();
+    fd.append("text", q);
+    void send(fd);
+  }
+
   function toggleMute() {
     const next = !mutedNow.current;
     mutedNow.current = next;
@@ -493,6 +503,16 @@ export function JarvisTalk({ ownerId }: { ownerId: string }) {
         ) : null}
       </div>
       {wakeNote ? <p className="muted small">{wakeNote}</p> : null}
+      {state === "idle" ? (
+        <div className="jarvis-samples" aria-label="Sample questions">
+          <span className="muted small">{wakeOn ? "Say \u201cHey Jarvis,\u201d then one of these, or tap:" : "Try:"}</span>
+          {SAMPLES.map((q) => (
+            <button key={q} type="button" className="btn small jarvis-sample" onClick={() => askSample(q)}>
+              {q}
+            </button>
+          ))}
+        </div>
+      ) : null}
       {error ? <p className="error">{error}</p> : null}
       {answer ? (
         <div className="jarvis-answer">

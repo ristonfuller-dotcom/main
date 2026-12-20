@@ -611,3 +611,6 @@ form[aria-busy="true"] button, form[aria-busy="true"] .btn { opacity: 0.6; curso
 .jarvis-talk .wake-state.listening .wake-dot { background: var(--good); animation: wake-pulse 2s ease-in-out infinite; }
 @keyframes wake-pulse { 50% { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) { .jarvis-talk .wake-state.listening .wake-dot { animation: none; } }
+/* Ask Jarvis sample questions: tap to ask, or say after "Hey Jarvis". */
+.jarvis-talk .jarvis-samples { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; margin-top: 0.5rem; }
+.jarvis-talk .jarvis-sample { border-radius: 999px; font-weight: 500; }
