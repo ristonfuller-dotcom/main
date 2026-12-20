@@ -14,8 +14,11 @@ import { publicUrl } from "@/lib/notify";
 // A weekly update takes a few rounds of lookups and a minute of speech.
 export const maxDuration = 120;
 
-/** A 30-second recording is well under this; anything bigger isn't a question. */
-const MAX_AUDIO_BYTES = 3 * 1024 * 1024;
+/**
+ * A 30-second recording is well under this (about 1 MB even at 256 kbps); anything bigger
+ * isn't a question. It also bounds what listening can cost (MAX_LISTEN_CENTS in voice.ts).
+ */
+const MAX_AUDIO_BYTES = 1.5 * 1024 * 1024;
 const MAX_TEXT = 500;
 
 const fail = (status: number, error: string) => NextResponse.json({ error }, { status, headers: { "cache-control": "no-store" } });

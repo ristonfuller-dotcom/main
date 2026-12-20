@@ -6,9 +6,10 @@ import "server-only";
 const BASE = "https://api.elevenlabs.io/v1";
 /** Most a spoken reply may be, in characters: about a minute of speech (also the cost cap per answer). */
 export const MAX_SPOKEN_CHARS = 1000;
-// ElevenLabs, roughly: speaking about 0.03 cents a character, listening about half a cent
-// for a question of under 30 seconds. The biggest recording the server takes (3 MB) is
-// counted at 10 cents when money is held back for a question.
+// ElevenLabs, roughly: speaking about 0.03 cents a character; listening is billed by length,
+// about half a cent for a question of under 30 seconds. When money is held back for a question,
+// listening counts as 10 cents: the biggest recording the server takes (1.5 MB) is under 13
+// minutes at 16 kbps or more, about 9 cents at $0.40 an hour.
 export const SPEAK_CENTS_PER_CHAR = 0.03;
 export const LISTEN_CENTS = 0.5;
 export const MAX_LISTEN_CENTS = 10;

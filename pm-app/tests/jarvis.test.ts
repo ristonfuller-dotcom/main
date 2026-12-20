@@ -25,6 +25,7 @@ vi.mock("@/lib/mcp/tools", () => {
 
 import {
   askJarvis,
+  callCeilingCents,
   costOf,
   JarvisError,
   readAnswer,
@@ -32,18 +33,21 @@ import {
   MAX_QUESTION_CENTS,
   MAX_RESULT_CHARS,
   MAX_RESULTS_CHARS,
+  MAX_TOKENS,
   MAX_TOOL_CALLS,
 } from "@/lib/jarvis/brain";
 import { clip, MAX_LISTEN_CENTS, MAX_SPOKEN_CHARS, SPEAK_CENTS_PER_CHAR, speak, transcribe } from "@/lib/jarvis/voice";
 import { claimQuestion, finishQuestion, RESERVE_CENTS } from "@/lib/jarvis/limits";
 
 type Block = Record<string, unknown>;
-type Reply = { stop_reason: string; content: Block[]; model?: string };
-function fakeClaude(replies: Reply[], usage = { input_tokens: 1000, output_tokens: 100 }) {
+type Reply = { stop_reason: string; content: Block[] };
+/** A stand-in for Claude. count: what the token count says each call will be sent (by call number). */
+function fakeClaude(replies: Reply[], usage = { input_tokens: 1000, output_tokens: 100 }, count: (n: number) => number = () => 1000) {
   const calls: Record<string, unknown>[] = [];
   const client = {
     beta: {
       messages: {
+        countTokens: vi.fn(async () => ({ input_tokens: count(calls.length) })),
         create: vi.fn(async (req: Record<string, unknown>) => {
           calls.push(JSON.parse(JSON.stringify(req)));
           const r = replies.shift();
@@ -81,6 +85,8 @@ describe("Jarvis answers", () => {
     // The tools Claude was offered never include one that writes.
     expect((calls[0].tools as { name: string }[]).map((t) => t.name)).not.toContain("add_to_my_list");
     expect(calls[0]).toMatchObject({ model: "claude-opus-5-5", tool_choice: { type: "auto" }, output_config: { effort: "medium" }, cache_control: { type: "ephemeral" } });
+    // No server-side fallback: it could bill two models for one call, past the ceiling.
+    expect(calls[0].fallbacks).toBeUndefined();
     // Claude is told the weekday, so "this week" means something.
     expect((calls[0].messages as { content: string }[])[0].content).toMatch(/^Today is (Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, \d{4}-\d\d-\d\d \(Alaska time\)/);
     // The lookup's result went back to Claude.
@@ -135,39 +141,55 @@ describe("Jarvis answers", () => {
   });
 
   it("stops looking things up when another round and an answer wouldn't fit under the ceiling", async () => {
-    const { client, calls } = fakeClaude([lookup("a"), answer("s", "Done.")], { input_tokens: 60_000, output_tokens: 1000 });
+    // The second call will be sent 60,000 tokens: room for it, but not for more lookups and an answer after.
+    const { client, calls } = fakeClaude([lookup("a"), answer("s", "Done.")], { input_tokens: 5000, output_tokens: 100 }, (n) => (n === 0 ? 5000 : 60_000));
     const a = await askJarvis("?", ctx, client);
     expect(a.spoken).toBe("Done.");
+    expect(calls[0].tool_choice).toEqual({ type: "auto" });
     expect(calls[1].tool_choice).toEqual({ type: "none" });
     expect(a.costCents).toBeLessThanOrEqual(MAX_QUESTION_CENTS);
   });
 
+  it("leaves a weekly update room for all its lookups", async () => {
+    // Seven lookups at once (about 8,000 characters each), then one more, then the answer.
+    readRan.mockImplementation(async () => ({ rows: "r".repeat(8000) }));
+    const seven: Reply = { stop_reason: "tool_use", content: [1, 2, 3, 4, 5, 6, 7].map((k) => ({ type: "tool_use", id: `w${k}`, name: "list_jobs", input: {} })) };
+    const { client, calls } = fakeClaude([seven, lookup("bids"), answer("Week", "Here's the week.")], { input_tokens: 6000, output_tokens: 1500 }, (n) => [6000, 26_000, 33_000][n]);
+    const a = await askJarvis("Give me an update for the week", ctx, client);
+    readRan.mockReset();
+    readRan.mockImplementation(async (args: Record<string, unknown>) => ({ jobs: [{ name: "Harbor View", status: "done", args }] }));
+    expect(a.tools.length).toBe(8);
+    expect(calls.map((c) => (c.tool_choice as { type: string }).type)).toEqual(["auto", "auto", "none"]);
+  });
+
   it("doesn't start a call that could take the question past the ceiling", async () => {
-    const { client } = fakeClaude([lookup("a"), answer("s", "Done.")], { input_tokens: 150_000, output_tokens: 1000 });
+    // Dense lookup results: the count says the next call would be sent 200,000 tokens.
+    const { client, calls } = fakeClaude([lookup("a"), answer("s", "Done.")], { input_tokens: 5000, output_tokens: 100 }, (n) => (n === 0 ? 5000 : 200_000));
     const err = await askJarvis("?", ctx, client).catch((e) => e);
     expect(err.message).toMatch(/too much looking up/);
-    expect((client as unknown as { beta: { messages: { create: { mock: { calls: unknown[] } } } } }).beta.messages.create.mock.calls.length).toBe(1);
+    expect(calls.length).toBe(1);
     expect(err.costCents).toBeLessThanOrEqual(MAX_QUESTION_CENTS);
   });
 
   it(`never spends more than ${MAX_QUESTION_CENTS} cents on Claude, even at the worst`, async () => {
-    // Worst case: every call writes a full reply, every lookup comes back as big as allowed,
-    // and Claude is sent as many tokens as the estimate allows (2 characters a token).
+    // Worst case: every lookup comes back as big as allowed, every character is a token,
+    // every call writes a full reply, and the count leaves out everything Claude wrote before.
     readRan.mockImplementation(async () => ({ rows: "r".repeat(50_000) }));
-    const chars = (m: { content: unknown }[]) =>
-      m.reduce((n, msg) => n + (typeof msg.content === "string" ? msg.content.length : (msg.content as Block[]).reduce((k, b) => k + 100 + (typeof b.content === "string" ? b.content.length : 0), 0)), 0);
+    const tokens = (req: Record<string, unknown>) => JSON.stringify({ ...req, max_tokens: undefined, cache_control: undefined }).length;
     let spent = 0;
-    const create = vi.fn(async (req: { system: string; tools: unknown; messages: { role: string; content: unknown }[] }) => {
+    const countTokens = vi.fn(async (req: Record<string, unknown>) => ({ input_tokens: tokens(req) }));
+    const create = vi.fn(async (req: Record<string, unknown> & { messages: { role: string }[] }) => {
       const resent = req.messages.filter((m) => m.role === "assistant").length * 8000;
-      const usage = { input_tokens: Math.ceil((req.system.length + JSON.stringify(req.tools).length + chars(req.messages)) / 2) + resent, output_tokens: 8000 };
+      const usage = { cache_creation_input_tokens: tokens(req) + resent, output_tokens: 8000 };
       spent += costOf(usage);
       const id = `c${create.mock.calls.length}`;
       return { stop_reason: "tool_use", usage, content: [1, 2, 3].map((k) => ({ type: "tool_use", id: `${id}-${k}`, name: "list_jobs", input: {} })) };
     });
-    const err = await askJarvis("everything", ctx, { beta: { messages: { create } } } as never).catch((e) => e);
+    const err = await askJarvis("everything", ctx, { beta: { messages: { countTokens, create } } } as never).catch((e) => e);
     readRan.mockReset();
     readRan.mockImplementation(async (args: Record<string, unknown>) => ({ jobs: [{ name: "Harbor View", status: "done", args }] }));
     expect(err).toBeInstanceOf(JarvisError);
+    expect(create.mock.calls.length).toBeGreaterThan(1);
     expect(spent).toBeLessThanOrEqual(MAX_QUESTION_CENTS);
     expect(err.costCents).toBeCloseTo(spent);
   });
@@ -195,12 +217,13 @@ describe("Jarvis answers", () => {
     await expect(askJarvis("?", ctx, fakeClaude([{ stop_reason: "max_tokens", content: [{ type: "text", text: '{"screen":"…' }] }]).client)).rejects.toThrow(/ran too long/);
   });
 
-  it("prices calls the way Anthropic bills them, and a fallback model at the dearest rates", () => {
+  it("prices calls the way Anthropic bills them", () => {
     expect(costOf({ input_tokens: 1_000_000 })).toBeCloseTo(400);
     expect(costOf({ output_tokens: 1_000_000 })).toBeCloseTo(2000);
     expect(costOf({ cache_read_input_tokens: 1_000_000 })).toBeCloseTo(20);
     expect(costOf({ cache_creation_input_tokens: 1_000_000 })).toBeCloseTo(500);
-    expect(costOf({ input_tokens: 1_000_000, output_tokens: 1_000_000 }, "claude-opus-5")).toBeCloseTo(6000);
+    // A call's ceiling: every input token written to the cache, and a full reply.
+    expect(callCeilingCents(1_000_000)).toBeCloseTo(500 + MAX_TOKENS * 0.002);
   });
 
   it("reads a broken or plain answer safely and keeps the spoken part to a minute", () => {

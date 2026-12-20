@@ -12,9 +12,9 @@ export const MODEL = "claude-opus-5-5";
 /** Most lookups Jarvis may make for one question (a weekly update needs about seven). */
 export const MAX_TOOL_CALLS = 8;
 /**
- * Most one question may spend on Claude, in US cents. Before every call Jarvis works out
- * an upper estimate of what that call can cost (see nextCallCents) and never starts one
- * that could go past this, so it is a ceiling, not a point where it starts to stop.
+ * Most one question may spend on Claude, in US cents. Before every call Jarvis counts
+ * what that call will be sent and works out the most it can cost (callCeilingCents), and
+ * never starts one that could go past this: it is a ceiling, not a point where it starts to stop.
  */
 export const MAX_QUESTION_CENTS = 100;
 /** Longest reply Claude may write in one call (thinking included). */
@@ -72,50 +72,58 @@ const ANSWER_SCHEMA = {
   additionalProperties: false,
 } as const;
 
-// List prices, US cents per token. Opus 5.5 is $4 in / $20 out per million tokens; cache
-// reads are 5% of the input price and cache writes 125%. A refused question can be finished
-// by a fallback model: anything other than Opus 5.5 is priced at the dearest current model's
-// rates ($10 / $50), so the record never runs low.
-type Rates = { in: number; out: number };
-const OPUS: Rates = { in: 400 / 1_000_000, out: 2000 / 1_000_000 };
-const DEAREST: Rates = { in: 1000 / 1_000_000, out: 5000 / 1_000_000 };
-const ratesFor = (model?: string | null): Rates => (!model || model === MODEL ? OPUS : DEAREST);
+// Opus 5.5 list prices, US cents per token: $4 in and $20 out per million tokens; cache
+// reads are 5% of the input price and cache writes 125%. There is no server-side fallback
+// to another model: a fallback that takes over part way is billed on both models, which
+// no per-question ceiling could allow for. A refusal is shown as one instead.
+const IN_CENTS = 400 / 1_000_000;
+const OUT_CENTS = 2000 / 1_000_000;
 
 type Usage = { input_tokens?: number | null; output_tokens?: number | null; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null };
 
 /** What one Claude call cost, in US cents. */
-export function costOf(usage: Usage, model?: string | null): number {
-  const r = ratesFor(model);
+export function costOf(usage: Usage): number {
   const input = (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) * 0.05 + (usage.cache_creation_input_tokens ?? 0) * 1.25;
-  return input * r.in + (usage.output_tokens ?? 0) * r.out;
+  return input * IN_CENTS + (usage.output_tokens ?? 0) * OUT_CENTS;
 }
-
-/** Every input token one call was sent, cached or not. */
-const sentTokens = (u: Usage) => (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
-/** Tokens in some text, estimated high: real text and JSON run 3 to 4 characters a token. */
-const tokensIn = (chars: number) => Math.ceil(chars / 2);
-/** Room for the API's own tool instructions and the output format. */
-const OVERHEAD_TOKENS = 2000;
-/** Room for the wrapping around each tool result (its type and id), in characters. */
-const RESULT_WRAP_CHARS = 100;
 
 /**
- * The most the next call can cost, for an upper estimate of the tokens it will be sent:
- * all of it priced as uncached input (cache writes at 125%), plus a full reply.
+ * The most a call sent this many input tokens can cost: all of it written to the cache
+ * (125%, the dearest way to be sent a token) plus a full reply.
  */
-export function nextCallCents(inputTokens: number, model?: string | null): number {
-  const r = ratesFor(model);
-  return inputTokens * 1.25 * r.in + MAX_TOKENS * r.out;
+export function callCeilingCents(inputTokens: number): number {
+  return inputTokens * 1.25 * IN_CENTS + MAX_TOKENS * OUT_CENTS;
 }
+
+/**
+ * A call's input tokens, from the token count: 5% and 1,000 tokens on top in case the count
+ * runs a little low, plus every token Claude wrote earlier in this question, in case the
+ * count leaves out its earlier thinking.
+ */
+const allowFor = (counted: number, writtenSoFar: number) => Math.ceil(counted * 1.05) + writtenSoFar + 1000;
+/** Tokens in lookup results not fetched yet, guessed high (real text runs 3 to 4 characters a token). */
+const guessTokens = (chars: number) => Math.ceil(chars / 1.5);
 
 const toolDefs: Anthropic.Beta.BetaTool[] = READ_TOOLS.map((t) => ({
   name: t.name,
   description: t.description,
   input_schema: t.inputSchema as Anthropic.Beta.BetaTool.InputSchema,
 }));
-const FIXED_CHARS = SYSTEM.length + JSON.stringify(toolDefs).length + JSON.stringify(ANSWER_SCHEMA).length;
 
 type Client = Pick<Anthropic, "beta">;
+
+/** One call to Anthropic, its failures put in words the owner can act on. */
+async function ask<T>(call: () => Promise<T>): Promise<T> {
+  try {
+    return await call();
+  } catch (e) {
+    if (e instanceof Anthropic.AuthenticationError) throw new JarvisError("The Anthropic API key wasn't accepted.");
+    if (e instanceof Anthropic.RateLimitError) throw new JarvisError("Too many questions at once. Try again in a minute.");
+    if (e instanceof Anthropic.APIConnectionError) throw new JarvisError("Couldn't reach Anthropic. Check the internet connection.");
+    if (e instanceof Anthropic.APIError) throw new JarvisError(`Jarvis couldn't think that through (${e.status ?? "error"}). Try again.`);
+    throw e;
+  }
+}
 
 /** Parse the final JSON answer; tolerate a plain-text reply. */
 export function readAnswer(text: string): { screen: string; spoken: string } {
@@ -147,9 +155,7 @@ export async function askJarvis(
   const used: string[] = [];
   let cost = 0;
   let resultChars = 0;
-  // Upper estimate of what the next call will be sent, and the model that answered last.
-  let nextInput = tokensIn(FIXED_CHARS + first.length) + OVERHEAD_TOKENS;
-  let lastModel: string | null = MODEL;
+  let written = 0;
 
   try {
     return await loop();
@@ -164,38 +170,32 @@ export async function askJarvis(
   async function loop(): Promise<JarvisAnswer> {
     // At most MAX_TOOL_CALLS rounds of lookups, then one round that must answer.
     for (let round = 0; round <= MAX_TOOL_CALLS; round++) {
-      const thisCall = nextCallCents(nextInput, lastModel);
-      if (cost + thisCall > MAX_QUESTION_CENTS) throw new JarvisError("That question took too much looking up. Try a narrower one.");
-      // More lookups only while one more round of them, and then an answer after it, still fit
-      // under the ceiling. Otherwise this call has no tools to use and must answer.
       const lookupsLeft = MAX_TOOL_CALLS - used.length;
       const moreChars = Math.min(MAX_RESULTS_CHARS - resultChars, lookupsLeft * MAX_RESULT_CHARS);
-      const answerAfter = nextCallCents(nextInput + MAX_TOKENS + tokensIn(moreChars) + OVERHEAD_TOKENS, lastModel);
-      const mayLook = lookupsLeft > 0 && round < MAX_TOOL_CALLS && moreChars > 0 && cost + thisCall + answerAfter <= MAX_QUESTION_CENTS;
+      const canLook = lookupsLeft > 0 && round < MAX_TOOL_CALLS && moreChars > 0;
+      const request = (look: boolean): Anthropic.Beta.Messages.MessageCountTokensParams => ({
+        model: MODEL,
+        system: SYSTEM,
+        tools: toolDefs,
+        tool_choice: look ? { type: "auto" } : { type: "none" },
+        output_config: { effort: "medium", format: { type: "json_schema", schema: ANSWER_SCHEMA } },
+        messages,
+      });
 
-      let res: Anthropic.Beta.BetaMessage;
-      try {
-        res = await client.beta.messages.create({
-          model: MODEL,
-          max_tokens: MAX_TOKENS,
-          betas: ["server-side-fallback-2026-07-01"],
-          fallbacks: "default",
-          cache_control: { type: "ephemeral" },
-          system: SYSTEM,
-          tools: toolDefs,
-          tool_choice: { type: mayLook ? "auto" : "none" },
-          output_config: { effort: "medium", format: { type: "json_schema", schema: ANSWER_SCHEMA } },
-          messages,
-        });
-      } catch (e) {
-        if (e instanceof Anthropic.AuthenticationError) throw new JarvisError("The Anthropic API key wasn't accepted.");
-        if (e instanceof Anthropic.RateLimitError) throw new JarvisError("Too many questions at once. Try again in a minute.");
-        if (e instanceof Anthropic.APIConnectionError) throw new JarvisError("Couldn't reach Anthropic. Check the internet connection.");
-        if (e instanceof Anthropic.APIError) throw new JarvisError(`Jarvis couldn't think that through (${e.status ?? "error"}). Try again.`);
-        throw e;
-      }
-      lastModel = res.model ?? MODEL;
-      cost += costOf(res.usage, lastModel);
+      // What this call will be sent, counted, and the most it can cost.
+      const input = allowFor((await ask(() => client.beta.messages.countTokens(request(canLook)))).input_tokens, written);
+      const thisCall = callCeilingCents(input);
+      if (cost + thisCall > MAX_QUESTION_CENTS) throw new JarvisError("That question took too much looking up. Try a narrower one.");
+      // More lookups only while one more round of them, and then an answer after it, still fit
+      // under the ceiling. Otherwise this call gets no tools to use and must answer.
+      const answerAfter = callCeilingCents(input + MAX_TOKENS + guessTokens(moreChars) + 2000);
+      const mayLook = canLook && cost + thisCall + answerAfter <= MAX_QUESTION_CENTS;
+
+      const res = await ask(() =>
+        client.beta.messages.create({ ...request(mayLook), max_tokens: MAX_TOKENS, cache_control: { type: "ephemeral" } }),
+      );
+      cost += costOf(res.usage);
+      written += res.usage.output_tokens ?? 0;
 
       if (res.stop_reason === "refusal") throw new JarvisError("Jarvis declined that one. Try asking another way.");
       if (res.stop_reason === "max_tokens") throw new JarvisError("That answer ran too long. Try a narrower question.");
@@ -215,9 +215,6 @@ export async function askJarvis(
       const results: Anthropic.Beta.BetaToolResultBlockParam[] = [];
       for (const call of calls) results.push(await lookUp(call));
       messages.push({ role: "user", content: results });
-      // Next call: everything this one was sent, what it wrote (sent back as it was), and the results.
-      const addedChars = results.reduce((n, r) => n + (typeof r.content === "string" ? r.content.length : 0) + RESULT_WRAP_CHARS, 0);
-      nextInput = sentTokens(res.usage) + (res.usage.output_tokens ?? 0) + tokensIn(addedChars) + OVERHEAD_TOKENS;
     }
     throw new JarvisError("Jarvis needed too many lookups for that. Try a narrower question.");
   }
