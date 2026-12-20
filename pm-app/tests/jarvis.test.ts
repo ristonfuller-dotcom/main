@@ -28,6 +28,8 @@ import {
   askJarvis,
   callCeilingCents,
   costOf,
+  isStatusReport,
+  STATUS_SPOKEN_CHARS,
   JarvisError,
   readAnswer,
   READ_TOOLS,
@@ -258,6 +260,33 @@ describe("Jarvis answers", () => {
     expect(out.length).toBeLessThanOrEqual(MAX_SPOKEN_CHARS);
     expect(out.endsWith("Harbor View.")).toBe(true);
     expect(clip("short", 10)).toBe("short");
+  });
+});
+
+describe("Jarvis status report (code word)", () => {
+  it("knows the code word, said or typed", () => {
+    for (const q of ["Jarvis, status report.", "status report", "Status report!", "Hey Jarvis, status report", "Give me a status report", "Jarvis, give me the status report please", "Status report, Jarvis.", "OK Jarvis status report"]) {
+      expect(isStatusReport(q)).toBe(true);
+    }
+    for (const q of ["What's the status report on Spruce Ridge?", "Where's the status report I sent the bank?", "status", "report", "Give me an update for the week", "Jarvis, status report on Elm Court"]) {
+      expect(isStatusReport(q)).toBe(false);
+    }
+  });
+
+  it("briefs in its own style, kept to about 45 seconds", async () => {
+    const { client, calls } = fakeClaude([lookup("s1"), answer("Late: drywall", "Status report. " + "Drywall slipped to Thursday. ".repeat(40))]);
+    const a = await askJarvis("Jarvis, status report", ctx, client);
+    expect(calls[0].system).toMatch(/code word "status report"/);
+    expect(a.spoken.length).toBeLessThanOrEqual(STATUS_SPOKEN_CHARS);
+    expect(a.spoken.endsWith("Thursday.")).toBe(true);
+    // Same read-only tools as any other question.
+    expect((calls[0].tools as { name: string }[]).map((t) => t.name)).toEqual(["list_jobs", "get_job"]);
+  });
+
+  it("answers ordinary questions the ordinary way", async () => {
+    const { client, calls } = fakeClaude([answer("s", "Framing starts Monday.")]);
+    await askJarvis("When does framing start?", ctx, client);
+    expect(calls[0].system).not.toMatch(/code word/);
   });
 });
 

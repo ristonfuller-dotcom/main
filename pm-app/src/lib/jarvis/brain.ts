@@ -62,6 +62,30 @@ Reply with JSON:
   - A general update or a question with several parts: about a minute, 700 to 950 characters, never more than ${MAX_SPOKEN_CHARS}. First what needs the owner (bills to approve or pay, bids in, late Waiting on items, sub paperwork). Then each active job in a sentence or two: what got done, what's next, schedule moves and why, and its key numbers. Skip jobs with nothing new.
 - Be direct, like a capable chief of staff. No greetings, no filler, no offers of more help.`;
 
+/** Most a status report may be spoken, in characters: about 45 seconds. */
+export const STATUS_SPOKEN_CHARS = 650;
+
+// "Status report" is a code word: a quick briefing with some style. Same tools, same rules
+// (read-only, facts only from the tools); only the lookups and the way it is said change.
+const STATUS_SYSTEM = `${SYSTEM}
+
+This question is the code word "status report". It replaces the reply instructions above:
+- In one turn call get_needs_attention, get_my_list, get_schedule from today to 7 days ahead, get_schedule_changes for the last 7 days, get_bills, and list_jobs.
+- "spoken": a quick briefing in the voice of a dry, unflappable, quietly confident chief of staff who has seen everything. At most ${STATUS_SPOKEN_CHARS} characters, about 45 seconds. Open with "Status report." and at most a few words more. Then three to five items, the ones with the most at stake first: what's late, what's due or starting this week, schedule moves and why, bids and bills waiting on the owner, sub paperwork that will stop an invoice, and the money figures that matter. Close with one short line of dry wit or a plain recommendation, and it must rest on a fact you just gave.
+- The wit is in the wording, never in the facts: no invented events, numbers, names or reasons, no movie references, no jargon, no filler. If a week is quiet, say so plainly.
+- "screen": the same items as short lines, with exact figures and dates.`;
+
+/** Is this the "status report" code word ("Jarvis, status report", "give me a status report")? */
+export function isStatusReport(question: string): boolean {
+  const q = question
+    .toLowerCase()
+    .replace(/[‘’]/g, "'")
+    .replace(/[^a-z' ]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return /^(?:(?:hey|ok|okay) )?(?:jarvis )?(?:(?:give me|let's have|let's get|i need|i'll take) (?:a |the |my )?)?status report(?: please)?(?: jarvis)?(?: please)?$/.test(q);
+}
+
 const ANSWER_SCHEMA = {
   type: "object",
   properties: {
@@ -133,17 +157,17 @@ function explain(e: unknown): never {
 const mayHaveRun = (e: unknown) => !(e instanceof Anthropic.APIError && e.status !== undefined && e.status >= 400 && e.status < 500);
 
 /** Parse the final JSON answer; tolerate a plain-text reply. */
-export function readAnswer(text: string): { screen: string; spoken: string } {
+export function readAnswer(text: string, max = MAX_SPOKEN_CHARS): { screen: string; spoken: string } {
   try {
     const j = JSON.parse(text) as { screen?: unknown; spoken?: unknown };
     const screen = typeof j.screen === "string" ? j.screen.trim() : "";
     const spoken = typeof j.spoken === "string" ? j.spoken.trim() : "";
-    if (screen || spoken) return { screen: screen || spoken, spoken: clip(spoken || screen, MAX_SPOKEN_CHARS) };
+    if (screen || spoken) return { screen: screen || spoken, spoken: clip(spoken || screen, max) };
   } catch {
     // fall through
   }
   const t = text.trim();
-  return { screen: t, spoken: clip(t, MAX_SPOKEN_CHARS) };
+  return { screen: t, spoken: clip(t, max) };
 }
 
 /** "2026-12-19" -> "Saturday, 2026-12-19". */
@@ -157,6 +181,7 @@ export async function askJarvis(
   ctx: { userId: string; origin: string; who?: string },
   client: Client = new Anthropic(),
 ): Promise<JarvisAnswer> {
+  const status = isStatusReport(question);
   const first = `Today is ${withWeekday(todayLocal())} (Alaska time).\n\nThe owner asked: ${question}`;
   const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: "user", content: first }];
   const used: string[] = [];
@@ -182,7 +207,7 @@ export async function askJarvis(
       const canLook = lookupsLeft > 0 && round < MAX_TOOL_CALLS && moreChars > 0;
       const request = (look: boolean): Anthropic.Beta.Messages.MessageCountTokensParams => ({
         model: MODEL,
-        system: SYSTEM,
+        system: status ? STATUS_SYSTEM : SYSTEM,
         tools: toolDefs,
         tool_choice: look ? { type: "auto" } : { type: "none" },
         output_config: { effort: "medium", format: { type: "json_schema", schema: ANSWER_SCHEMA } },
@@ -224,7 +249,7 @@ export async function askJarvis(
           .join("")
           .trim();
         if (!text) throw new JarvisError("Jarvis came back with nothing. Try again.");
-        return { ...readAnswer(text), tools: used, costCents: cost };
+        return { ...readAnswer(text, status ? STATUS_SPOKEN_CHARS : MAX_SPOKEN_CHARS), tools: used, costCents: cost };
       }
       if (!mayLook) break;
 
