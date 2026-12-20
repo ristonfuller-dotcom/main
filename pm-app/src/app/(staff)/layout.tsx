@@ -1,11 +1,13 @@
 import { runDailyChecksSoon } from "@/lib/sub-emails";
 import { SideNav } from "@/components/SideNav";
 import { MorningGreeting } from "@/components/MorningGreeting";
+import { JarvisBriefing } from "@/components/JarvisBriefing";
 import { Presence } from "@/components/Presence";
 import { requireStaff } from "@/lib/auth";
 import { ROLE_LABEL, todayLocal } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
 import { clientFeaturesOn } from "@/lib/settings";
+import { briefingWindow } from "@/lib/jarvis/briefing-text";
 import { greetingFiles } from "@/lib/files";
 
 export default async function StaffLayout({ children }: { children: React.ReactNode }) {
@@ -13,7 +15,8 @@ export default async function StaffLayout({ children }: { children: React.ReactN
   runDailyChecksSoon(); // bid-due and paperwork reminders, at most once an hour
   const supabase = await createClient();
   const isOwner = profile.role === "owner";
-  const [clients, { count }, { data: company }, { count: lateCount }, greet] = await Promise.all([
+  const inWindow = isOwner && briefingWindow();
+  const [clients, { count }, { data: company }, { count: lateCount }, greet, { data: briefing }] = await Promise.all([
     clientFeaturesOn(),
     supabase.from("sub_invoices").select("id", { count: "exact", head: true }).eq("status", "submitted"),
     supabase.from("company_settings").select("name").maybeSingle(),
@@ -21,7 +24,13 @@ export default async function StaffLayout({ children }: { children: React.ReactN
     supabase.from("waiting_items").select("id", { count: "exact", head: true }).is("done_at", null).lte("due_date", todayLocal()),
     // The owner's opening music and morning voice, if uploaded in Settings.
     isOwner ? greetingFiles(supabase) : Promise.resolve(null),
+    // Has today's Jarvis morning briefing played on any device yet? (Only asked 5 AM-noon on workdays.)
+    inWindow
+      ? supabase.from("jarvis_briefings").select("played_at").eq("user_id", profile.id).eq("day", todayLocal()).maybeSingle()
+      : Promise.resolve({ data: null }),
   ]);
+  const briefingOn = inWindow ? (await supabase.from("company_settings").select("briefing_on").maybeSingle()).data?.briefing_on !== false : false;
+  const briefingDue = briefingOn && !briefing?.played_at;
   const cname = (company?.name as string | undefined)?.trim();
   const brand = cname && cname !== "Your Company" ? cname : "Job Manager";
   const waiting = count ?? 0;
@@ -58,6 +67,7 @@ export default async function StaffLayout({ children }: { children: React.ReactN
           voiceUrl={greet?.greeting_voice ? `/files/${greet.greeting_voice.id}` : null}
         />
       ) : null}
+      {isOwner ? <JarvisBriefing due={briefingDue} /> : null}
     </div>
   );
 }
