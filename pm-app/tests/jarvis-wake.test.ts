@@ -8,7 +8,9 @@ import {
   COOLDOWN_MS,
   extractWakeQuestion,
   MIC_BLOCKED,
+  crossTabSpeaking,
   onDeviceRecognition,
+  signedOut,
   WakeListener,
   type Availability,
   type RecognitionEventLike,
@@ -430,5 +432,106 @@ describe("WakeListener", () => {
     tabA.w.setVisible(true);
     await vi.advanceTimersByTimeAsync(0);
     expect(a.made).toHaveLength(2);
+  });
+});
+
+describe("across tabs (Codex review)", () => {
+  // The in-memory lock from above, shared by the "tabs" in one test.
+  function memoryLock(): TabLock {
+    let holder: object | null = null;
+    const queue: Array<() => void> = [];
+    return (signal) =>
+      new Promise((resolve, reject) => {
+        const me = {};
+        const grant = () => {
+          holder = me;
+          resolve(() => {
+            if (holder !== me) return;
+            holder = null;
+            queue.shift()?.();
+          });
+        };
+        if (!holder) return grant();
+        queue.push(grant);
+        signal.addEventListener("abort", () => {
+          const i = queue.indexOf(grant);
+          if (i >= 0) queue.splice(i, 1);
+          reject(new Error("aborted"));
+        });
+      });
+  }
+
+  it("switching off in one tab doesn't hand listening to a waiting tab", async () => {
+    let saved = true; // the owner's saved switch (localStorage), shared by both tabs
+    const lock = memoryLock();
+    const a = fakeApi();
+    const b = fakeApi();
+    const tabA = new WakeListener({ Recognition: a.Fake, lock, allowed: () => saved, onQuestion: () => {} });
+    const tabB = new WakeListener({ Recognition: b.Fake, lock, allowed: () => saved, onQuestion: () => {} });
+    await on(tabA);
+    await on(tabB);
+    expect(a.made).toHaveLength(1);
+    expect(b.made).toHaveLength(0);
+    // Tab A's switch: saved off, then A stops. B gets the lock before its storage event arrives.
+    saved = false;
+    tabA.disable();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(b.made).toHaveLength(0);
+    // A hidden tab that's shown again doesn't start either.
+    tabB.setVisible(false);
+    tabB.setVisible(true);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(b.made).toHaveLength(0);
+  });
+
+  it("a pending restart checks the saved switch again", async () => {
+    let saved = true;
+    const api = fakeApi();
+    const w = new WakeListener({ Recognition: api.Fake, allowed: () => saved, onQuestion: () => {} });
+    await on(w);
+    api.last().onend!();
+    saved = false;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(api.made).toHaveLength(1);
+  });
+
+  it("holds off while another tab plays Jarvis's voice", async () => {
+    vi.useRealTimers();
+    const tick = () => new Promise((r) => setTimeout(r, 20));
+    const heard: boolean[] = [];
+    const listening = crossTabSpeaking((on) => heard.push(on), "test-speaking-1");
+    const talking = crossTabSpeaking(() => {}, "test-speaking-1");
+    talking.announce(true);
+    talking.announce(true); // said once
+    await tick();
+    expect(heard).toEqual([true]);
+    talking.announce(false);
+    await tick();
+    expect(heard).toEqual([true, false]);
+    // A tab opened mid-answer asks, and the talking tab answers.
+    talking.announce(true);
+    await tick();
+    const late: boolean[] = [];
+    const opened = crossTabSpeaking((on) => late.push(on), "test-speaking-1");
+    await tick();
+    expect(late).toEqual([true]);
+    // Closing the talking tab clears the hold everywhere.
+    talking.close();
+    await tick();
+    expect(heard).toEqual([true, false, true, false]);
+    expect(late).toEqual([true, false]);
+    listening.close();
+    opened.close();
+  });
+
+  it("knows a signed-out reply", () => {
+    const res = (type: string, redirected: boolean, status: number) => ({ type, redirected, status });
+    expect(signedOut(res("opaqueredirect", false, 0))).toBe(true);
+    expect(signedOut(res("basic", true, 200))).toBe(true);
+    expect(signedOut(res("basic", false, 404))).toBe(true);
+    expect(signedOut(res("basic", false, 401))).toBe(true);
+    expect(signedOut(res("basic", false, 405))).toBe(false); // signed in: GET isn't a thing there
+    expect(signedOut(res("basic", false, 200))).toBe(false);
+    expect(signedOut(res("basic", false, 503))).toBe(false);
   });
 });

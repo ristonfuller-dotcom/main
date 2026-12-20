@@ -101,6 +101,11 @@ export type WakeOptions = {
   /** Listening stopped for good (microphone blocked, model gone). The switch should go off. */
   onFatal?: (message: string) => void;
   lock?: TabLock;
+  /**
+   * Checked before every start and lock request: the owner's saved choice, which
+   * another tab may have turned off. False means don't listen.
+   */
+  allowed?: () => boolean;
 };
 
 const OPTS: RecognitionOptions = { langs: [LANG], processLocally: true };
@@ -207,8 +212,12 @@ export class WakeListener {
     return !this.o.lock || this.release !== null;
   }
 
+  private wanted() {
+    return this.enabled && !this.destroyed && this.visible && (this.o.allowed?.() ?? true);
+  }
+
   private shouldRun() {
-    return this.enabled && !this.destroyed && this.visible && this.hasTurn() && this.holds.size === 0;
+    return this.wanted() && this.hasTurn() && this.holds.size === 0;
   }
 
   private update(delay: number) {
@@ -230,7 +239,7 @@ export class WakeListener {
   }
 
   private syncLock() {
-    const want = this.enabled && !this.destroyed && this.visible;
+    const want = this.wanted();
     const lock = this.o.lock;
     if (!lock) return;
     if (!want) {
@@ -353,6 +362,67 @@ export class WakeListener {
   }
 }
 
+/** Longest a talking tab can hold the others off without saying it's done (a tab that crashed mid-answer). */
+export const MAX_SPEAKING_MS = 120_000;
+
+/**
+ * Tells other tabs when this one is playing Jarvis's voice, and reports when any
+ * other tab is, so a tab that's listening holds off while another tab talks.
+ */
+export function crossTabSpeaking(onOthers: (speaking: boolean) => void, name = "jm-jarvis-speaking") {
+  if (typeof BroadcastChannel === "undefined") return { announce: (speaking: boolean) => void speaking, close: () => {} };
+  const me = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const ch = new BroadcastChannel(name);
+  const others = new Map<string, ReturnType<typeof setTimeout>>();
+  let saying = false;
+  let was = false;
+  const report = () => {
+    const now = others.size > 0;
+    if (now !== was) onOthers((was = now));
+  };
+  ch.onmessage = (e: MessageEvent) => {
+    const { from, speaking, hello } = (e.data ?? {}) as { from?: unknown; speaking?: unknown; hello?: unknown };
+    if (typeof from !== "string" || from === me) return;
+    if (hello === true) {
+      // A tab that just opened asks who's talking.
+      if (saying) post(true);
+      return;
+    }
+    clearTimeout(others.get(from));
+    others.delete(from);
+    if (speaking === true) {
+      others.set(
+        from,
+        setTimeout(() => {
+          others.delete(from);
+          report();
+        }, MAX_SPEAKING_MS),
+      );
+    }
+    report();
+  };
+  const post =(msg: boolean | "hello") => {
+    try {
+      ch.postMessage(msg === "hello" ? { from: me, hello: true } : { from: me, speaking: msg });
+    } catch {}
+  };
+  const announce = (speaking: boolean) => {
+    if (speaking === saying) return;
+    saying = speaking;
+    post(speaking);
+  };
+  post("hello");
+  return {
+    announce,
+    close: () => {
+      announce(false);
+      ch.close();
+      others.forEach((t) => clearTimeout(t));
+      others.clear();
+    },
+  };
+}
+
 /** One listening tab at a time, using the browser's Web Locks. Undefined if not supported. */
 export function browserTabLock(name = "jm-hey-jarvis"): TabLock | undefined {
   const locks = typeof navigator !== "undefined" ? (navigator as Navigator & { locks?: LockManager }).locks : undefined;
@@ -363,4 +433,11 @@ export function browserTabLock(name = "jm-hey-jarvis"): TabLock | undefined {
         .request(name, { signal }, () => new Promise<void>((done) => resolve(() => done())))
         .catch(reject);
     });
+}
+
+export const SIGNED_OUT = "You're signed out, so Hey Jarvis is off.";
+
+/** A reply from /jarvis that means the owner isn't signed in any more (sent to the login page, or not the owner). */
+export function signedOut(res: { type: string; redirected: boolean; status: number }): boolean {
+  return res.type === "opaqueredirect" || res.redirected || res.status === 401 || res.status === 404;
 }

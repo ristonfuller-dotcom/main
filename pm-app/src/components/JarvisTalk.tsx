@@ -1,7 +1,16 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { browserTabLock, CANT_LISTEN, onDeviceRecognition, WakeListener, type WakeStatus } from "@/lib/jarvis/wake";
+import {
+  browserTabLock,
+  CANT_LISTEN,
+  crossTabSpeaking,
+  onDeviceRecognition,
+  SIGNED_OUT,
+  signedOut,
+  WakeListener,
+  type WakeStatus,
+} from "@/lib/jarvis/wake";
 
 /*
  * Talk to Jarvis (owner only, on Today). Tap the mic, ask, tap again (or it stops
@@ -55,6 +64,8 @@ export function JarvisTalk({ ownerId }: { ownerId: string }) {
   /** The answer audio that is playing now; Hey Jarvis waits until it's done. */
   const speaking = useRef<HTMLAudioElement | null>(null);
   const wake = useRef<WakeListener | null>(null);
+  const talk = useRef<ReturnType<typeof crossTabSpeaking> | null>(null);
+  const wakeKey = WAKE_KEY + ownerId;
   const [wakeOn, setWakeOn] = useState(false);
   const [wakeStatus, setWakeStatus] = useState<WakeStatus>("off");
   const [wakeNote, setWakeNote] = useState<string | null>(null);
@@ -79,11 +90,14 @@ export function JarvisTalk({ ownerId }: { ownerId: string }) {
   }, []);
 
   // Hey Jarvis: one listener for the life of the card. Nothing listens until it's switched on.
+  // The saved switch is shared by this owner's tabs: turning it off in one turns it off in all,
+  // and every start checks it again.
   useEffect(() => {
-    const key = WAKE_KEY + ownerId;
+    const key = wakeKey;
     const w = new WakeListener({
       Recognition: onDeviceRecognition(window),
       lock: browserTabLock(),
+      allowed: () => recall(key),
       onQuestion: (q) => {
         const fd = new FormData();
         fd.append("text", q);
@@ -92,22 +106,13 @@ export function JarvisTalk({ ownerId }: { ownerId: string }) {
       onStatus: (s) => {
         if (mounted.current) setWakeStatus(s);
       },
-      onFatal: (message) => {
-        remember(key, false);
-        if (!mounted.current) return;
-        setWakeOn(false);
-        setWakeNote(message);
-      },
+      onFatal: (message) => endWake(message),
     });
     wake.current = w;
-    const seen = () => w.setVisible(document.visibilityState === "visible");
-    const gone = () => w.setVisible(false);
-    seen();
-    document.addEventListener("visibilitychange", seen);
-    window.addEventListener("pagehide", gone);
-    window.addEventListener("pageshow", seen);
-    holdWake();
-    if (recall(key)) {
+    // Jarvis talking in another tab must not be heard here.
+    const others = crossTabSpeaking((on) => w.setHold("other-tab-talking", on));
+    talk.current = others;
+    const turnOn = () => {
       setWakeOn(true);
       // No tap here, so no download: only start if the browser can already listen on the device.
       void w.enable({ install: false }).then((r) => {
@@ -115,40 +120,100 @@ export function JarvisTalk({ ownerId }: { ownerId: string }) {
         setWakeOn(false);
         setWakeNote(r === "needs-tap" ? "Turn Hey Jarvis back on to finish setting it up." : CANT_LISTEN);
       });
-    }
-    return () => {
-      document.removeEventListener("visibilitychange", seen);
-      window.removeEventListener("pagehide", gone);
-      window.removeEventListener("pageshow", seen);
-      w.destroy();
-      if (wake.current === w) wake.current = null;
     };
-    // send and holdWake only read refs.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ownerId]);
 
-  /** Tell Hey Jarvis whether the mic is needed elsewhere or Jarvis is busy or talking. Call after any of those change. */
+    // Back to this tab: make sure the owner is still signed in before listening again.
+    let check = 0;
+    const checkSession = async () => {
+      if (!recall(key)) return;
+      const n = ++check;
+      w.setHold("session", true);
+      let out = false;
+      try {
+        const res = await fetch("/jarvis", { method: "GET", cache: "no-store", redirect: "manual" });
+        out = signedOut(res);
+      } catch {}
+      if (n !== check || wake.current !== w) return;
+      if (out) endWake(SIGNED_OUT);
+      else w.setHold("session", false);
+    };
+    const shown = () => {
+      const visible = document.visibilityState === "visible";
+      w.setVisible(visible);
+      if (visible) void checkSession();
+    };
+    const hidden = () => {
+      w.setVisible(false);
+      others.announce(false);
+    };
+    const changed = (e: StorageEvent) => {
+      if (e.key !== key && e.key !== null) return;
+      if (!recall(key)) {
+        w.disable();
+        setWakeOn(false);
+      } else turnOn();
+    };
+    // Signing out from this page turns Hey Jarvis off in every tab.
+    const signingOut = (e: Event) => {
+      const f = e.target as HTMLFormElement | null;
+      if (f?.getAttribute?.("action") === "/auth/signout") {
+        remember(key, false);
+        w.destroy();
+      }
+    };
+    w.setVisible(document.visibilityState === "visible");
+    document.addEventListener("visibilitychange", shown);
+    window.addEventListener("pagehide", hidden);
+    window.addEventListener("pageshow", shown);
+    window.addEventListener("storage", changed);
+    document.addEventListener("submit", signingOut, true);
+    holdWake();
+    if (recall(key)) turnOn();
+    return () => {
+      document.removeEventListener("visibilitychange", shown);
+      window.removeEventListener("pagehide", hidden);
+      window.removeEventListener("pageshow", shown);
+      window.removeEventListener("storage", changed);
+      document.removeEventListener("submit", signingOut, true);
+      check++;
+      w.destroy();
+      others.close();
+      if (wake.current === w) wake.current = null;
+      if (talk.current === others) talk.current = null;
+    };
+    // send, holdWake and endWake only read refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wakeKey]);
+
+  /**
+   * Tell Hey Jarvis (here and in other tabs) whether the mic is needed elsewhere or
+   * Jarvis is busy or talking. Call after any of those change.
+   */
   function holdWake() {
+    talk.current?.announce(speaking.current !== null);
     wake.current?.setHold("busy", busy.current || starting.current || recorder.current !== null || speaking.current !== null);
+  }
+
+  /** Turn Hey Jarvis off here and in this owner's other tabs, with a reason on screen. */
+  function endWake(message: string | null) {
+    remember(wakeKey, false);
+    wake.current?.disable();
+    if (!mounted.current) return;
+    setWakeOn(false);
+    setWakeNote(message);
   }
 
   async function toggleWake() {
     const w = wake.current;
     if (!w) return;
     setWakeNote(null);
-    const key = WAKE_KEY + ownerId;
-    if (wakeOn) {
-      w.disable();
-      setWakeOn(false);
-      remember(key, false);
-      return;
-    }
+    if (wakeOn) return endWake(null);
+    // Saved first: every start checks it.
     setWakeOn(true);
+    remember(wakeKey, true);
     const r = await w.enable({ install: true });
-    if (!mounted.current || wake.current !== w || r === "cancelled") return;
-    if (r === "on") return remember(key, true);
-    setWakeOn(false);
-    setWakeNote(CANT_LISTEN);
+    if (r === "on" || r === "cancelled" || wake.current !== w) return;
+    endWake(CANT_LISTEN);
   }
 
   function stopMic() {
@@ -197,6 +262,12 @@ export function JarvisTalk({ ownerId }: { ownerId: string }) {
       const res = await fetch("/jarvis", { method: "POST", body, signal: ctrl.signal });
       const json = (await res.json().catch(() => ({}))) as Partial<Answer> & { error?: string };
       if (!mounted.current) return;
+      if (signedOut(res)) {
+        // Signed out (in another tab, or the session ran out): stop listening for good.
+        if (recall(wakeKey)) endWake(SIGNED_OUT);
+        setError("You're signed out. Sign in again to ask Jarvis.");
+        return;
+      }
       if (!res.ok || json.error) {
         setError(json.error || "Jarvis didn't answer. Try again.");
         return;
