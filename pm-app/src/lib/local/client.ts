@@ -136,8 +136,12 @@ class Query implements PromiseLike<Result> {
     this.filters.push({ sql: (p) => `t.${ident(col)}::text = any(${p(vs.map(String))}::text[])` });
     return this;
   }
-  not(col: string, op: string, v: string) {
-    if (op !== "in") throw new Error(`Unsupported filter not.${op}`);
+  not(col: string, op: string, v: string | null) {
+    if (op === "is" && v === null) {
+      this.filters.push({ sql: () => `t.${ident(col)} is not null` });
+      return this;
+    }
+    if (v === null || op !== "in") throw new Error(`Unsupported filter not.${op}`);
     const list = v.replace(/^\(|\)$/g, "").split(",").map((s) => s.trim()).filter(Boolean);
     this.filters.push({ sql: (p) => `not (t.${ident(col)}::text = any(${p(list)}::text[]))` });
     return this;
