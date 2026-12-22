@@ -1,14 +1,21 @@
 // Live weather from the National Weather Service (api.weather.gov): free, no
-// key, official US forecasts and alerts. Default place is Wasilla; Settings can
-// change it. Results are kept for 15 minutes so the briefing and questions
+// key, official US forecasts and alerts. Wind and temperature right now come from the
+// nearest airport's own report (aviationweather.gov, also free, no key). Default place is Wasilla; Settings can
+// change it. Results are kept for 5 minutes so the briefing and questions
 // don't hit the weather service over and over.
 //
 // The parsing below works on the plain JSON the weather service returns, so it
 // can be tested without the internet.
 import { sunDay, daylightChange } from "./sun";
+import { boxAround, buildWind, readingsFrom, span, type RawReport, type Reading, type Wind } from "./wind";
+
+export { span };
 
 export type Place = { name: string; lat: number; lon: number };
 export const WASILLA: Place = { name: "Wasilla", lat: 61.5814, lon: -149.4394 };
+/** The spot set in Settings > Jarvis, or Wasilla. */
+export const placeFrom = (s: { weather_place?: unknown; weather_lat?: unknown; weather_lon?: unknown } | null | undefined): Place =>
+  s && s.weather_lat != null && s.weather_lon != null ? { name: (s.weather_place as string) || WASILLA.name, lat: Number(s.weather_lat), lon: Number(s.weather_lon) } : WASILLA;
 
 export type DayOutlook = {
   date: string; // YYYY-MM-DD (Alaska)
@@ -27,16 +34,23 @@ export type Alert = { event: string; headline: string; severity: string; ends: s
 export type Weather = {
   place: string;
   asOf: string; // ISO time
+  /** windMph and gustMph are measured (wind.now), never the forecast; null when no airport has a recent reading. */
   now: { tempF: number | null; feelsLikeF: number | null; windMph: number | null; gustMph: number | null; text: string | null };
   today: DayOutlook | null;
   next24: { snowIn: number; gustMaxMph: number | null; lowF: number | null; precipStarts: string | null; precipText: string | null };
   sun: { sunrise: string | null; sunset: string | null; daylightMin: number; changeMin: number };
   alerts: Alert[];
   days: DayOutlook[]; // 7-day outlook
+  wind?: Wind; // missing only in briefings saved before wind was added
 };
 
 const TZ = "America/Anchorage";
 const akDay = (d: Date | string) => new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(d));
+/** Midnight in Alaska on that date, summer (UTC-8) or winter (UTC-9). */
+const akMidnight = (day: string) => {
+  const summer = Date.parse(`${day}T00:00:00-08:00`);
+  return akDay(new Date(summer)) === day ? summer : summer + 3600000;
+};
 const cToF = (c: number | null | undefined) => (c == null ? null : Math.round((c * 9) / 5 + 32));
 const kmhToMph = (k: number | null | undefined) => (k == null ? null : Math.round(k * 0.621371));
 const mmToIn = (mm: number) => mm / 25.4;
@@ -61,15 +75,6 @@ type Period = {
 type GridValue = { validTime: string; value: number | null };
 type Grid = { uom?: string; values?: GridValue[] };
 
-/** "2026-12-19T12:00:00+00:00/PT3H" -> start and end times (ms). */
-export function span(validTime: string): [number, number] {
-  const [start, dur] = validTime.split("/");
-  const s = Date.parse(start);
-  const m = /P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?)?/.exec(dur ?? "") ?? [];
-  const ms = ((Number(m[1] ?? 0) * 24 + Number(m[2] ?? 0)) * 60 + Number(m[3] ?? 0)) * 60000;
-  return [s, s + (ms || 3600000)];
-}
-
 /** Grid values inside [from, to): amounts are shared out by overlap. */
 function gridIn(g: Grid | undefined, from: number, to: number) {
   return (g?.values ?? [])
@@ -91,18 +96,8 @@ const isMm = (g: Grid | undefined) => !g?.uom || /mm/.test(g.uom);
 export type RawWeather = {
   forecast: { properties: { periods: Period[] } };
   hourly?: { properties: { periods: Period[] } } | null;
-  grid?: { properties: { windGust?: Grid; snowfallAmount?: Grid; windSpeed?: Grid } } | null;
-  latest?: {
-    properties: {
-      temperature?: { value: number | null };
-      windChill?: { value: number | null };
-      heatIndex?: { value: number | null };
-      windSpeed?: { value: number | null };
-      windGust?: { value: number | null };
-      textDescription?: string | null;
-      timestamp?: string;
-    };
-  } | null;
+  grid?: { properties: { windGust?: Grid; snowfallAmount?: Grid; windSpeed?: Grid; windDirection?: Grid } } | null;
+  readings?: Reading[];
   alerts?: { features: { properties: { event: string; headline?: string | null; severity?: string; ends?: string | null; expires?: string | null } }[] } | null;
 };
 
@@ -143,8 +138,8 @@ export function parseWeather(raw: RawWeather, place: Place, now: Date = new Date
   }
   const days = [...byDay.values()].slice(0, 7);
   for (const d of days) {
-    const from = Date.parse(`${d.date}T00:00:00-09:00`);
-    const to = from + 86400000;
+    const from = akMidnight(d.date);
+    const to = akMidnight(akDay(new Date(from + 36 * 3600000)));
     d.gustMaxMph = gust(from, to);
     d.snowIn = snow(from, to);
   }
@@ -155,9 +150,7 @@ export function parseWeather(raw: RawWeather, place: Place, now: Date = new Date
   const wet = hourly.find((h) => Date.parse(h.endTime) > t0 && (h.probabilityOfPrecipitation?.value ?? 0) >= 50);
   const nightLows = periods.filter((p) => !p.isDaytime && Date.parse(p.startTime) < t24).map((p) => p.temperature);
 
-  const o = raw.latest?.properties;
-  const tempF = cToF(o?.temperature?.value);
-  const feels = cToF(o?.windChill?.value ?? o?.heatIndex?.value) ?? tempF;
+  const wind = buildWind(raw.readings ?? [], grid, now);
   const today = akDay(now);
   const sd = sunDay(today, place.lat, place.lon);
 
@@ -165,11 +158,11 @@ export function parseWeather(raw: RawWeather, place: Place, now: Date = new Date
     place: place.name,
     asOf: now.toISOString(),
     now: {
-      tempF: tempF ?? (hourly[0] ? hourly[0].temperature : null),
-      feelsLikeF: feels ?? null,
-      windMph: kmhToMph(o?.windSpeed?.value) ?? maxMph(hourly[0]?.windSpeed),
-      gustMph: kmhToMph(o?.windGust?.value),
-      text: o?.textDescription || hourly[0]?.shortForecast || null,
+      tempF: wind.now?.tempF ?? hourly[0]?.temperature ?? null,
+      feelsLikeF: wind.now?.feelsF ?? null,
+      windMph: wind.now?.mph ?? null,
+      gustMph: wind.now?.gustMph ?? null,
+      text: hourly[0]?.shortForecast || null,
     },
     today: byDay.get(today) ?? days[0] ?? null,
     next24: {
@@ -192,6 +185,7 @@ export function parseWeather(raw: RawWeather, place: Place, now: Date = new Date
       ends: f.properties.ends ?? f.properties.expires ?? null,
     })),
     days,
+    wind,
   };
 }
 
@@ -199,14 +193,16 @@ export function parseWeather(raw: RawWeather, place: Place, now: Date = new Date
 
 // Only changed for testing against a stand-in weather service.
 const NWS = (process.env.NWS_BASE_URL || "https://api.weather.gov").replace(/\/+$/, "");
+const AIRPORTS = (process.env.AWC_BASE_URL || "https://aviationweather.gov").replace(/\/+$/, "");
 const UA = "JobManager/1.0 (construction job software; weather for daily briefing)";
-const cache = new Map<string, { at: number; data: Weather }>();
-const CACHE_MS = 15 * 60 * 1000;
+const cache = new Map<string, { until: number; data: Weather }>();
+const CACHE_MS = 5 * 60 * 1000;
 
 async function get<T>(url: string): Promise<T> {
   const r = await fetch(url, { headers: { "User-Agent": UA, Accept: "application/geo+json" }, signal: AbortSignal.timeout(10000) });
   if (!r.ok) throw new Error(`Weather service ${r.status} for ${new URL(url).pathname}`);
-  return (await r.json()) as T;
+  // The airport service answers "nothing to report" with an empty page.
+  return (r.status === 204 ? [] : await r.json()) as T;
 }
 const soft = <T,>(p: Promise<T>) => p.catch((e) => (console.warn("[weather]", (e as Error).message), null));
 
@@ -214,22 +210,22 @@ const soft = <T,>(p: Promise<T>) => p.catch((e) => (console.warn("[weather]", (e
 export async function getWeather(place: Place = WASILLA): Promise<Weather> {
   const key = `${place.lat.toFixed(3)},${place.lon.toFixed(3)}`;
   const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < CACHE_MS) return hit.data;
-  const point = await get<{ properties: { forecast: string; forecastHourly: string; forecastGridData: string; observationStations: string } }>(
+  if (hit && Date.now() < hit.until) return hit.data;
+  const reports = soft(get<RawReport[]>(`${AIRPORTS}/api/data/metar?bbox=${boxAround(place)}&format=json&hours=3`));
+  const point = await get<{ properties: { forecast: string; forecastHourly: string; forecastGridData: string } }>(
     `${NWS}/points/${place.lat.toFixed(4)},${place.lon.toFixed(4)}`,
   );
   const p = point.properties;
-  const stations = soft(get<{ features: { properties: { stationIdentifier: string } }[] }>(p.observationStations));
-  const [forecast, hourly, grid, alerts, st] = await Promise.all([
+  const [forecast, hourly, grid, alerts, air] = await Promise.all([
     get<RawWeather["forecast"]>(p.forecast),
     soft(get<NonNullable<RawWeather["hourly"]>>(p.forecastHourly)),
     soft(get<NonNullable<RawWeather["grid"]>>(p.forecastGridData)),
     soft(get<NonNullable<RawWeather["alerts"]>>(`${NWS}/alerts/active?point=${place.lat.toFixed(4)},${place.lon.toFixed(4)}`)),
-    stations,
+    reports,
   ]);
-  const id = st?.features?.[0]?.properties.stationIdentifier;
-  const latest = id ? await soft(get<NonNullable<RawWeather["latest"]>>(`${NWS}/stations/${encodeURIComponent(id)}/observations/latest`)) : null;
-  const data = parseWeather({ forecast, hourly, grid, latest, alerts }, place);
-  cache.set(key, { at: Date.now(), data });
+  const now = new Date();
+  const data = parseWeather({ forecast, hourly, grid, alerts, readings: readingsFrom(air ?? [], place, now) }, place, now);
+  // Airports didn't answer: try again soon rather than go 5 minutes without a reading.
+  cache.set(key, { until: Date.now() + (air ? CACHE_MS : 60 * 1000), data });
   return data;
 }

@@ -40,8 +40,8 @@ export function morningLines(g: Gathered): { notable: MorningLine[]; rest: Morni
       add(notable, "snow-lumber", `Snow today, sir, about ${n(snow, "inch", "inches")}. Whatever was left lying about will shortly be a surprise.`);
     }
     if (gust >= 30) {
-      add(notable, "wind-hat", `${hi}, ${mr}. Gusts to ${gust} today. Do hold on to your hat, and any loose plywood.`);
-      add(notable, "wind-neighbors", `${hi}, sir. Gusts to ${gust} miles an hour. Our insulation may be visiting the neighbors.`);
+      add(notable, "wind-hat", `${hi}, ${mr}. Gusts to ${gust} are forecast today. Do hold on to your hat, and any loose plywood.`);
+      add(notable, "wind-neighbors", `${hi}, sir. Gusts to ${gust} miles an hour are forecast. Our insulation may be visiting the neighbors.`);
     }
     if (t != null && t <= 0) {
       add(notable, "cold-zero", `${hi}, ${mr}. It's ${n(t, "degree")} outside. I'm told one gets used to it. I'm told that indoors.`);

@@ -10,6 +10,7 @@ import { gather, q } from "./gather";
 import { daylight, lastSentence, shortWeather, type Win } from "./report";
 import { MORNING_REST_DAYS, type MorningLine } from "./morning";
 import { stormsIn } from "./storms";
+import { windFacts } from "./wind";
 
 /** One part of the snapshot is left out (and can be looked up) when it's longer than this. */
 const PART_CHARS = 6000;
@@ -19,14 +20,14 @@ export const WEATHER_TOOL: Tool = {
   name: "get_weather",
   title: "Weather",
   description:
-    "The National Weather Service forecast where the jobs are: now, today, tomorrow and the rest of the next 7 days, active alerts, storms coming (with the scheduled outdoor work each one lands on), construction weather concerns, and daylight.",
+    "The National Weather Service forecast where the jobs are, and the wind: measured at the nearest airports (name, distance, time) and forecast hour by hour for the site. Now, today, tomorrow and the rest of the next 7 days, active alerts, storms coming (with the scheduled outdoor work each one lands on), construction weather concerns, and daylight.",
   inputSchema: { type: "object", properties: {}, additionalProperties: false },
   run: async (_a, ctx) => {
     const g = await gather(ctx.userId);
     const w = g.facts.weather;
     const today = g.facts.clock.day;
     if (!w) return { date: today, error: "The weather service couldn't be reached." };
-    return { date: today, ...shortWeather(w, today), alerts: w.alerts, storms: stormsIn(w, g.active, today), concerns: weatherConcerns(w, g.active), daylight: daylight(today, g.place.lat, g.place.lon) };
+    return { date: today, ...shortWeather(w, today), wind: w.wind ? windFacts(w.wind) : null, alerts: w.alerts, storms: stormsIn(w, g.active, today), concerns: weatherConcerns(w, g.active), daylight: daylight(today, g.place.lat, g.place.lon) };
   },
 };
 
