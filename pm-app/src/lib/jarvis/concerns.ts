@@ -53,7 +53,7 @@ export function weatherConcerns(w: Weather, tasks: ActiveTask[]): Concern[] {
       if (gust >= 35 || jobs.length)
         out.push({
           level: gust >= 35 ? "warning" : "watch",
-          text: `Gusts to ${gust} miles an hour ${when}${jobs.length ? ", with roofing, framing or lifts scheduled" : ""}. ${gust >= 35 ? "No crane picks or loose sheets." : "Secure materials and watch the lifts."}`,
+          text: `Gusts to ${gust} miles an hour forecast ${when}${jobs.length ? ", with roofing, framing or lifts scheduled" : ""}. ${gust >= 35 ? "No crane picks or loose sheets." : "Secure materials and watch the lifts."}`,
           jobs,
         });
     }

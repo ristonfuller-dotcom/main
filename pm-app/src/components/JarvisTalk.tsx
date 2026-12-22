@@ -837,7 +837,7 @@ export function JarvisTalk({
               </strong>
               {wx ? (
                 <Link href="/wind" className="jv-wind">
-                  {wx.wind ? `Wind ${wx.wind.text}` : wx.windPeak ? `Wind forecast: up to ${wx.windPeak}` : "Wind"}
+                  {wx.wind ? `Wind ${wx.wind.text}` : wx.windPeak ? `Forecast, strongest hour: ${wx.windPeak}` : "Wind"}
                   {wx.wind ? <small>{wx.wind.source}</small> : null}
                 </Link>
               ) : null}

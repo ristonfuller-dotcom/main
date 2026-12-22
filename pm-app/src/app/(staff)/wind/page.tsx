@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 const time = (iso: string) => new Date(iso).toLocaleString("en-US", { timeZone: "America/Anchorage", weekday: "short", hour: "numeric" });
 const clock = (iso: string) => new Date(iso).toLocaleTimeString("en-US", { timeZone: "America/Anchorage", hour: "numeric", minute: "2-digit" });
 
-/** Wind at the job site: what the nearest stations measured, and the forecast, never mixed. */
+/** Wind at the job site: what the nearest airports measured, and the forecast, never mixed. */
 export default async function WindPage() {
   await requireStaff();
   const isOwner = (await getProfile())?.role === "owner";
@@ -38,24 +38,25 @@ export default async function WindPage() {
             <h2 style={{ marginTop: 0 }}>Measured</h2>
             {wind.now ? (
               <>
-                <p style={{ fontSize: "1.75rem", fontWeight: 800, margin: 0 }}>{windText(wind.now)}</p>
+                <p style={{ fontSize: "1.75rem", fontWeight: 800, margin: 0 }}>Wind {windText(wind.now)}</p>
                 <p className="small muted" style={{ margin: "0.25rem 0 0" }}>
                   {sourceText(wind.now)}
-                  {wind.now.peak3hMph ? `. Strongest it reported in the last 3 hours: ${wind.now.peak3hMph} mph` : ""}.
+                  {wind.now.peak3h ? `. Strongest in the last 3 hours: ${wind.now.peak3h.mph} mph at ${clock(wind.now.peak3h.at)}` : ""}.
                 </p>
               </>
             ) : (
-              <p style={{ margin: 0 }}>No station within 25 miles has a recent reading. Only the forecast below is available.</p>
+              <p style={{ margin: 0 }}>No airport within 25 miles has a recent reading. Only the forecast below is available.</p>
             )}
-            {wind.uneven ? <p className="notice">Nearby stations disagree right now. Your site could be closer to either one, so plan for the stronger.</p> : null}
+            {wind.uneven ? <p className="notice">Another airport nearby is reporting much stronger wind. Plan for the stronger one.</p> : null}
             {rows.length > 1 ? (
               <div className="table-wrap" style={{ marginTop: "0.75rem" }}>
                 <table>
                   <thead>
                     <tr>
-                      <th>Station</th>
+                      <th>Airport</th>
                       <th>Distance</th>
                       <th>Wind</th>
+                      <th>From</th>
                       <th>Read at</th>
                     </tr>
                   </thead>
@@ -64,12 +65,12 @@ export default async function WindPage() {
                       <tr key={r.id}>
                         <td>
                           {r.name}
-                          {r.airport ? null : <div className="small muted">Home or roadside station, may be sheltered</div>}
                         </td>
                         <td className="nowrap">
                           {r.miles} mi {r.toward}
                         </td>
                         <td className="nowrap">{windText(r)}</td>
+                        <td>{r.from ?? "–"}</td>
                         <td className="nowrap">{clock(r.at)}</td>
                       </tr>
                     ))}
@@ -91,6 +92,7 @@ export default async function WindPage() {
                       <tr>
                         <th>Hour</th>
                         <th>Wind</th>
+                        <th>From</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -98,6 +100,7 @@ export default async function WindPage() {
                         <tr key={h.at}>
                           <td className="nowrap">{time(h.at)}</td>
                           <td className="nowrap">{(h.gustMph ?? h.mph ?? 0) >= 25 ? <strong>{windText(h)}</strong> : windText(h)}</td>
+                          <td>{h.from ?? "–"}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -109,7 +112,7 @@ export default async function WindPage() {
             )}
           </section>
           <p className="small muted">
-            From the National Weather Service. Nothing here is measured at the site itself, so check a wind meter on site before a crane pick or lift.
+            Measured wind is from the airports' own reports, about once an hour. The forecast is from the National Weather Service. Nothing here is measured at the site itself, so check a wind meter on site before a crane pick or lift.
           </p>
         </>
       ) : null}

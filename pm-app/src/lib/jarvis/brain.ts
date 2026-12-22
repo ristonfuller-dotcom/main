@@ -83,7 +83,7 @@ Picking lookups:
 - "Let's wrap it up", "wrap up my day": what is still open today, what tomorrow holds, and the three priorities you'd set for tomorrow. Offer to move the leftovers; don't move them unasked.
 - One job: get_job first. Add get_job_costs for its money, get_schedule for dates, get_bids for its bids, get_daily_logs for what happened on site.
 - Costs across jobs or per square foot: compare_costs. Subs and their paperwork: get_subs. How a sub has performed: get_sub_scorecard. Bills: get_bills. Not sure where something is: search.
-- Wind right now: give measuredNow with its station and time, then the strongest forecast hour. Never call a forecast a reading. If stationsDisagree, give both airport readings and say to plan for the stronger. If no station has a recent reading, say so.
+- Wind right now: say the speed, then "gusts up to" the gust, as measuredNow gives them, with the airport and time, then the strongest forecast hour. Never call a forecast a reading. If strongerNearby, give that airport too and say to plan for the stronger. If no airport has a recent reading, say so.
 - Weather, storms, wind, snow or daylight, any day up to a week out: get_weather. Give the day asked about, mention any storm coming even if it wasn't asked, and say which scheduled work it lands on.
 
 Reply with JSON, in this order:

@@ -20,7 +20,7 @@ export const WEATHER_TOOL: Tool = {
   name: "get_weather",
   title: "Weather",
   description:
-    "The National Weather Service forecast where the jobs are, and the wind: measured at the nearest stations (name, distance, time) and forecast hour by hour for the site. Now, today, tomorrow and the rest of the next 7 days, active alerts, storms coming (with the scheduled outdoor work each one lands on), construction weather concerns, and daylight.",
+    "The National Weather Service forecast where the jobs are, and the wind: measured at the nearest airports (name, distance, time) and forecast hour by hour for the site. Now, today, tomorrow and the rest of the next 7 days, active alerts, storms coming (with the scheduled outdoor work each one lands on), construction weather concerns, and daylight.",
   inputSchema: { type: "object", properties: {}, additionalProperties: false },
   run: async (_a, ctx) => {
     const g = await gather(ctx.userId);
