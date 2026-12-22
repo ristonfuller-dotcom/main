@@ -1,12 +1,14 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { date, todayLocal } from "@/lib/format";
+import { todoTree, type TodoRow } from "@/lib/todo-list";
 import { ProjectHeader } from "@/components/ProjectHeader";
 import { addTodo, deleteTodo, toggleTodo } from "../../field-actions";
 
 export const metadata = { title: "To-dos" };
 
-type Todo = { id: string; kind: string; title: string; location: string | null; assigned_sub_id: string | null; due_date: string | null; done_at: string | null; done_by_name: string | null };
+type Todo = TodoRow & { done_by_name: string | null };
 
 export default async function TodosPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string; ok?: string; show?: string }> }) {
   const { id } = await params;
@@ -26,7 +28,13 @@ export default async function TodosPage({ params, searchParams }: { params: Prom
   const list = (kind: "todo" | "punch", heading: string) => {
     const items = all.filter((t) => t.kind === kind);
     const open = items.filter((t) => !t.done_at);
-    const visible = showDone ? items : open;
+    // Subtasks go right under their main task.
+    const shown = showDone ? items : open;
+    const depth = new Map<string, boolean>();
+    const visible = todoTree(shown).flatMap((n) => {
+      n.kids.forEach((k) => depth.set(k.id, true));
+      return [n.item, ...n.kids] as Todo[];
+    });
     return (
       <section className="card">
         <h2 style={{ marginTop: 0 }}>{heading} <span className="muted small">{open.length} open of {items.length}</span></h2>
@@ -44,7 +52,7 @@ export default async function TodosPage({ params, searchParams }: { params: Prom
                         <button className="btn small" title={t.done_at ? "Mark not done" : "Mark done"}>{t.done_at ? "Undo" : "Done"}</button>
                       </form>
                     </td>
-                    <td>{t.title}{t.done_at && <div className="small muted">Done {date(t.done_at)}{t.done_by_name ? ` by ${t.done_by_name}` : ""}</div>}</td>
+                    <td className={depth.has(t.id) ? "todo-under" : undefined}>{t.title}{t.done_at && <div className="small muted">Done {date(t.done_at)}{t.done_by_name ? ` by ${t.done_by_name}` : ""}</div>}</td>
                     <td className="small">{t.location ?? ""}</td>
                     <td className="small">{t.assigned_sub_id ? subName.get(t.assigned_sub_id) : "Us"}</td>
                     <td className={`nowrap small${t.due_date && !t.done_at && t.due_date < today ? " error" : ""}`}>{date(t.due_date)}</td>
@@ -72,7 +80,7 @@ export default async function TodosPage({ params, searchParams }: { params: Prom
         title="To-dos and punch list"
         active="todos"
         error={error} ok={ok}
-        actions={<a className="btn small" href={`/projects/${id}/todos${showDone ? "" : "?show=all"}`}>{showDone ? "Hide done items" : "Show done items"}</a>}
+        actions={<div className="row"><Link className="btn small" href={`/list?job=${id}`}>Main tasks and subtasks</Link><a className="btn small" href={`/projects/${id}/todos${showDone ? "" : "?show=all"}`}>{showDone ? "Hide done items" : "Show done items"}</a></div>}
       />
       <form action={addTodo} className="card stack">
         <h2 style={{ margin: 0 }}>Add items</h2>
