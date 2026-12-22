@@ -665,6 +665,8 @@ form[aria-busy="true"] button, form[aria-busy="true"] .btn { opacity: 0.6; curso
 .jv-readouts .jv-mono { color: #9a9a9a; font-size: 0.68rem; }
 .jv-readouts strong { font-size: 1.4rem; font-weight: 800; }
 .jv-readouts small { font-size: 0.85rem; color: #ccc; font-weight: 600; }
+.jv-wind { color: #7cc4ff; font-size: 0.85rem; font-weight: 700; text-decoration: underline; text-underline-offset: 2px; }
+.jv-wind small { display: block; font-size: 0.72rem; font-weight: 500; color: #b5b5b5; }
 .jv-readouts em { font-style: normal; color: #ff7a59; font-size: 0.8rem; font-weight: 700; }
 .jv-controls { display: flex; gap: 0.6rem; flex-wrap: wrap; align-items: stretch; }
 .jv-talk { min-width: 7rem; }

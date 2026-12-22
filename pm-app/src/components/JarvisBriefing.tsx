@@ -327,7 +327,7 @@ export function briefingPanels(f: BriefingFacts): StagePanel[] {
     out.push({
       key: "weather",
       label: w.place.toUpperCase(),
-      value: `${deg(w.now.tempF)}${w.now.gustMph || w.next24.gustMaxMph ? ` · gusts ${w.now.gustMph ?? w.next24.gustMaxMph}` : ""}`,
+      value: `${deg(w.now.tempF)}${w.next24.gustMaxMph ? ` · gusts to ${w.next24.gustMaxMph} forecast` : ""}`,
       sub: `Feels ${deg(w.now.feelsLikeF)}. High ${deg(w.today?.high)}, low ${deg(w.next24.lowF)}. Sun ${akTime(w.sun.sunrise)} to ${akTime(w.sun.sunset)}.${w.alerts[0] ? ` ${w.alerts[0].event}.` : ""}`,
       tone: "cold",
       match:

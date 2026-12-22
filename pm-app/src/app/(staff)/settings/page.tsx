@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { QuickBooksSection } from "./QuickBooksSection";
+import { UseMySpot } from "./UseMySpot";
 import { ConnectedApps } from "./ConnectedApps";
 import { createClient } from "@/lib/supabase/server";
 import { getProfile } from "@/lib/auth";
@@ -110,8 +111,9 @@ export default async function SettingsPage({
               <input name="weather_lon" inputMode="decimal" defaultValue={String(c.weather_lon ?? -149.4394)} />
             </label>
           </div>
+          <UseMySpot />
           <p className="small muted" style={{ margin: 0 }}>
-            Weather comes free from the National Weather Service. Wasilla is 61.5814, -149.4394; Anchorage is 61.2181, -149.9003; Palmer is 61.5997, -149.1128.
+            Set this to the job site: wind in particular changes a lot over a few miles. Weather comes free from the National Weather Service, which is sent these coordinates. Wasilla is 61.5814, -149.4394; Anchorage is 61.2181, -149.9003; Palmer is 61.5997, -149.1128.
           </p>
           <div>
             <button className="btn primary">Save Jarvis settings</button>

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { readEvents, type JarvisDone, type JarvisEvent } from "@/lib/jarvis/events";
@@ -48,6 +49,7 @@ const MAX_SECONDS = 30;
 const SAMPLES = [
   "Status report",
   "Any storms this week?",
+  "How's the wind?",
   "What's on this week?",
   "What's running late?",
   "Bills and bids waiting on me",
@@ -83,7 +85,8 @@ export type DeckStats = { jobs: number; late: number; bills: number };
 type Wx = {
   place: string;
   tempF: number | null;
-  gustMph: number | null;
+  wind: { text: string; source: string } | null;
+  windPeak: string | null;
   alert: string | null;
 };
 
@@ -821,8 +824,13 @@ export function JarvisTalk({
               </span>
               <strong className="tone-cold">
                 {wx?.tempF != null ? `${wx.tempF}°` : "–"}
-                {wx?.gustMph ? <small> gusts {wx.gustMph}</small> : null}
               </strong>
+              {wx ? (
+                <Link href="/wind" className="jv-wind">
+                  {wx.wind ? `Wind ${wx.wind.text}` : wx.windPeak ? `Wind forecast: up to ${wx.windPeak}` : "Wind"}
+                  {wx.wind ? <small>{wx.wind.source}</small> : null}
+                </Link>
+              ) : null}
               {wx?.alert ? <em>{wx.alert}</em> : null}
             </div>
             {stats ? (

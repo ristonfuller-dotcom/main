@@ -3,7 +3,7 @@
 import "server-only";
 import { asUser } from "@/lib/local/db";
 import { criticalPath } from "@/lib/schedule";
-import { getWeather, WASILLA, type Place, type Weather } from "./weather";
+import { getWeather, placeFrom, type Place, type Weather } from "./weather";
 import { weatherConcerns, type ActiveTask, type Concern } from "./concerns";
 import { alaskaClock, type BriefingFacts } from "./briefing-text";
 
@@ -88,7 +88,7 @@ export async function gather(userId: string, now: Date = new Date()): Promise<Ga
   deadlines.sort((a, b) => Number(b.late) - Number(a.late) || a.due.localeCompare(b.due));
 
   const s = data.settings;
-  const place: Place = s ? { name: s.weather_place || WASILLA.name, lat: Number(s.weather_lat), lon: Number(s.weather_lon) } : WASILLA;
+  const place: Place = placeFrom(s);
   let weather: Weather | null = null;
   let concerns: Concern[] = [];
   try {
