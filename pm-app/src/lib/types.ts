@@ -153,6 +153,10 @@ export type ClientEstimate = {
 
 export type CompanySettings = {
   name: string;
+  briefing_on?: boolean;
+  weather_place?: string | null;
+  weather_lat?: number | null;
+  weather_lon?: number | null;
   phone: string | null;
   email: string | null;
   address: string | null;

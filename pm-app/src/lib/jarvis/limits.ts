@@ -21,7 +21,7 @@ export const RESERVE_CENTS = Math.ceil(MAX_QUESTION_CENTS + MAX_SPOKEN_CHARS * S
 export type Claim = { ok: true; id: string } | { ok: false; reason: string };
 
 /** Take one question from today's allowance, or say why not. */
-export async function claimQuestion(userId: string, how: "voice" | "typed"): Promise<Claim> {
+export async function claimQuestion(userId: string, how: "voice" | "typed" | "briefing"): Promise<Claim> {
   return asAdmin((db) =>
     db.transaction(async (tx) => {
       await tx.query("select pg_advisory_xact_lock(hashtextextended('jarvis:' || $1::text, 0))", [userId]);

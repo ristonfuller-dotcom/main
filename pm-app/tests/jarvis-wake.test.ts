@@ -7,9 +7,12 @@ import {
   CANT_LISTEN,
   COOLDOWN_MS,
   extractWakeQuestion,
+  isBareWake,
+  WAKE_WINDOW_MS,
   MIC_BLOCKED,
   crossTabSpeaking,
   onDeviceRecognition,
+  anyRecognition,
   sessionVerdict,
   WakeListener,
   type Availability,
@@ -21,12 +24,26 @@ import {
 
 describe("extractWakeQuestion", () => {
   it("takes the question after a wake phrase that starts the utterance", () => {
-    expect(extractWakeQuestion("Hey Jarvis what's on today")).toBe("what's on today");
-    expect(extractWakeQuestion("hey, Jarvis. When does framing start at Birch Cove?")).toBe("When does framing start at Birch Cove?");
-    expect(extractWakeQuestion("  OK Jarvis, who's on site?")).toBe("who's on site?");
-    expect(extractWakeQuestion("Okay Jarvis read my list")).toBe("read my list");
-    expect(extractWakeQuestion("Hi Jarvis! Any bids due?")).toBe("Any bids due?");
-    expect(extractWakeQuestion("Hey   Jarvis —  what's late?")).toBe("what's late?");
+    expect(extractWakeQuestion("Hey Jarvis what's on today")).toBe(
+      "what's on today",
+    );
+    expect(
+      extractWakeQuestion(
+        "hey, Jarvis. When does framing start at Birch Cove?",
+      ),
+    ).toBe("When does framing start at Birch Cove?");
+    expect(extractWakeQuestion("  OK Jarvis, who's on site?")).toBe(
+      "who's on site?",
+    );
+    expect(extractWakeQuestion("Okay Jarvis read my list")).toBe(
+      "read my list",
+    );
+    expect(extractWakeQuestion("Hi Jarvis! Any bids due?")).toBe(
+      "Any bids due?",
+    );
+    expect(extractWakeQuestion("Hey   Jarvis —  what's late?")).toBe(
+      "what's late?",
+    );
   });
 
   it("ignores the phrase mid-sentence, other names, and too-short questions", () => {
@@ -43,15 +60,27 @@ describe("extractWakeQuestion", () => {
   });
 
   it("caps the question at the typed-box length", () => {
-    expect(extractWakeQuestion(`Hey Jarvis ${"a".repeat(900)}`)!.length).toBe(500);
+    expect(extractWakeQuestion(`Hey Jarvis ${"a".repeat(900)}`)!.length).toBe(
+      500,
+    );
   });
 });
 
 /* ------------------------------------------------------------------------ */
 
-type FakeRec = RecognitionLike & { started: boolean; aborted: boolean; processLocallyAtStart: unknown };
+type FakeRec = RecognitionLike & {
+  started: boolean;
+  aborted: boolean;
+  processLocallyAtStart: unknown;
+};
 
-function fakeApi(opts: { availability?: Availability[]; install?: () => Promise<boolean>; keepsLocal?: boolean } = {}) {
+function fakeApi(
+  opts: {
+    availability?: Availability[];
+    install?: () => Promise<boolean>;
+    keepsLocal?: boolean;
+  } = {},
+) {
   const made: FakeRec[] = [];
   const avail = [...(opts.availability ?? ["available"])];
   class Fake implements RecognitionLike {
@@ -84,14 +113,21 @@ function fakeApi(opts: { availability?: Availability[]; install?: () => Promise<
     abort() {
       this.aborted = true;
     }
-    static available = vi.fn(async () => (avail.length > 1 ? avail.shift()! : avail[0]));
+    static available = vi.fn(async () =>
+      avail.length > 1 ? avail.shift()! : avail[0],
+    );
     static install = vi.fn(opts.install ?? (async () => true));
   }
   return { Fake, made, last: () => made[made.length - 1] };
 }
 
-function finals(resultIndex: number, ...items: Array<[string, boolean]>): RecognitionEventLike {
-  const results = items.map(([t, isFinal]) => Object.assign([{ transcript: t }], { isFinal }));
+function finals(
+  resultIndex: number,
+  ...items: Array<[string, boolean]>
+): RecognitionEventLike {
+  const results = items.map(([t, isFinal]) =>
+    Object.assign([{ transcript: t }], { isFinal }),
+  );
   return { resultIndex, results } as unknown as RecognitionEventLike;
 }
 
@@ -140,12 +176,20 @@ describe("WakeListener", () => {
     const api = fakeApi();
     const { w, statuses } = listener(api);
     expect(await on(w)).toBe("on");
-    expect(api.Fake.available).toHaveBeenCalledWith({ langs: ["en-US"], processLocally: true });
+    expect(api.Fake.available).toHaveBeenCalledWith({
+      langs: ["en-US"],
+      processLocally: true,
+    });
     expect(api.made).toHaveLength(1);
     const r = api.last();
     expect(r.started).toBe(true);
     expect(r.processLocallyAtStart).toBe(true);
-    expect(r).toMatchObject({ lang: "en-US", continuous: true, interimResults: false, maxAlternatives: 1 });
+    expect(r).toMatchObject({
+      lang: "en-US",
+      continuous: true,
+      interimResults: false,
+      maxAlternatives: 1,
+    });
     expect(statuses).toEqual(["checking", "listening"]);
   });
 
@@ -163,16 +207,143 @@ describe("WakeListener", () => {
     expect(await on(listener(api).w)).toBe("unsupported");
     expect(api.made).toHaveLength(0);
 
-    const none = new WakeListener({ Recognition: undefined, onQuestion: () => {} });
+    const none = new WakeListener({
+      Recognition: undefined,
+      onQuestion: () => {},
+    });
     expect(await none.enable({ install: true })).toBe("unsupported");
 
     // A recognizer with no on-device option is treated as missing.
     class CloudOnly {
       static available = async () => "available";
     }
-    expect(onDeviceRecognition({ SpeechRecognition: CloudOnly })).toBeUndefined();
+    expect(
+      onDeviceRecognition({ SpeechRecognition: CloudOnly }),
+    ).toBeUndefined();
     expect(onDeviceRecognition({})).toBeUndefined();
-    expect(onDeviceRecognition({ SpeechRecognition: fakeApi().Fake })).toBeDefined();
+    expect(
+      onDeviceRecognition({ SpeechRecognition: fakeApi().Fake }),
+    ).toBeDefined();
+  });
+
+  it("falls back to the browser's online speech when on-device isn't possible (owner's choice)", async () => {
+    const online = fakeApi();
+    // No on-device recognizer at all (Edge): listens online, without asking for processLocally.
+    const asked: string[] = [];
+    const w = new WakeListener({
+      Recognition: undefined,
+      Online: online.Fake,
+      onQuestion: (q) => asked.push(q),
+    });
+    expect(await on(w)).toBe("on");
+    expect(w.isOnline).toBe(true);
+    expect(w.status).toBe("listening");
+    const r = online.last();
+    expect(r.started).toBe(true);
+    expect(r.processLocallyAtStart).toBe(false);
+    r.onresult!(finals(0, ["Hey Jarvis, status report", true]));
+    expect(asked).toEqual(["status report"]);
+
+    // On-device exists but the model isn't there and there was no tap: online, not "needs-tap".
+    const local = fakeApi({ availability: ["downloadable"] });
+    const online2 = fakeApi();
+    const w2 = new WakeListener({
+      Recognition: local.Fake,
+      Online: online2.Fake,
+      onQuestion: () => {},
+    });
+    expect(await on(w2, false)).toBe("on");
+    expect(w2.isOnline).toBe(true);
+    expect(local.made).toHaveLength(0);
+
+    // On-device available: always preferred.
+    const local3 = fakeApi();
+    const w3 = new WakeListener({
+      Recognition: local3.Fake,
+      Online: fakeApi().Fake,
+      onQuestion: () => {},
+    });
+    expect(await on(w3)).toBe("on");
+    expect(w3.isOnline).toBe(false);
+    expect(local3.last().processLocallyAtStart).toBe(true);
+
+    expect(anyRecognition({ webkitSpeechRecognition: online.Fake })).toBe(
+      online.Fake,
+    );
+    expect(anyRecognition({})).toBeUndefined();
+  });
+
+  it("a bare Hey Jarvis waits for the question, and counts common mishearings", async () => {
+    expect(extractWakeQuestion("Hey Jervis, what's late?")).toBe(
+      "what's late?",
+    );
+    expect(extractWakeQuestion("hey Travis status report")).toBe(
+      "status report",
+    );
+    expect(isBareWake("Hey Jarvis")).toBe(true);
+    expect(isBareWake("Hey Jarvis, what's late?")).toBe(false);
+    expect(isBareWake("what's late")).toBe(false);
+
+    const api = fakeApi();
+    const wakes: number[] = [];
+    const asked: string[] = [];
+    const w = new WakeListener({
+      Recognition: api.Fake,
+      onQuestion: (q) => asked.push(q),
+      onWake: () => wakes.push(1),
+    });
+    await on(w);
+    const r = api.last();
+    r.onresult!(finals(0, ["Hey Jarvis", true]));
+    expect(wakes).toHaveLength(1);
+    r.onresult!(finals(1, ["Hey Jarvis", true], ["what's on today", true]));
+    expect(asked).toEqual(["what's on today"]);
+    // Only once, and only inside the window.
+    r.onresult!(
+      finals(
+        2,
+        ["Hey Jarvis", true],
+        ["what's on today", true],
+        ["something else", true],
+      ),
+    );
+    expect(asked).toHaveLength(1);
+    r.onresult!(
+      finals(
+        3,
+        ["Hey Jarvis", true],
+        ["what's on today", true],
+        ["something else", true],
+        ["hey jarvis", true],
+      ),
+    );
+    await vi.advanceTimersByTimeAsync(WAKE_WINDOW_MS + 1);
+    r.onresult!(
+      finals(
+        4,
+        ["Hey Jarvis", true],
+        ["what's on today", true],
+        ["something else", true],
+        ["hey jarvis", true],
+        ["too late now", true],
+      ),
+    );
+    expect(asked).toHaveLength(1);
+  });
+
+  it("switches to online speech when the device can't do English, if allowed", async () => {
+    const local = fakeApi();
+    const online = fakeApi();
+    const w = new WakeListener({
+      Recognition: local.Fake,
+      Online: online.Fake,
+      onQuestion: () => {},
+    });
+    await on(w);
+    local.last().onerror!({ error: "language-not-supported" } as never);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(w.isOnline).toBe(true);
+    expect(online.last().started).toBe(true);
   });
 
   it("installs the model when needed, but only from a tap", async () => {
@@ -184,26 +355,38 @@ describe("WakeListener", () => {
     const api2 = fakeApi({ availability: ["downloadable", "available"] });
     const { w, statuses } = listener(api2);
     expect(await on(w)).toBe("on");
-    expect(api2.Fake.install).toHaveBeenCalledWith({ langs: ["en-US"], processLocally: true });
+    expect(api2.Fake.install).toHaveBeenCalledWith({
+      langs: ["en-US"],
+      processLocally: true,
+    });
     expect(statuses).toEqual(["checking", "installing", "listening"]);
     expect(api2.last().started).toBe(true);
   });
 
   it("stays off when the install is rejected or fails", async () => {
-    const api = fakeApi({ availability: ["downloadable"], install: async () => Promise.reject(new Error("no")) });
+    const api = fakeApi({
+      availability: ["downloadable"],
+      install: async () => Promise.reject(new Error("no")),
+    });
     const { w } = listener(api);
     expect(await on(w)).toBe("unsupported");
     expect(api.made).toHaveLength(0);
     expect(w.status).toBe("off");
 
-    const api2 = fakeApi({ availability: ["downloading"], install: async () => false });
+    const api2 = fakeApi({
+      availability: ["downloading"],
+      install: async () => false,
+    });
     expect(await on(listener(api2).w)).toBe("unsupported");
     expect(api2.made).toHaveLength(0);
   });
 
   it("switching off during the install cancels it", async () => {
     let finish!: (ok: boolean) => void;
-    const api = fakeApi({ availability: ["downloadable", "available"], install: () => new Promise((r) => (finish = r)) });
+    const api = fakeApi({
+      availability: ["downloadable", "available"],
+      install: () => new Promise((r) => (finish = r)),
+    });
     const { w } = listener(api);
     const pending = w.enable({ install: true });
     await vi.advanceTimersByTimeAsync(0);
@@ -226,7 +409,14 @@ describe("WakeListener", () => {
     r.onresult!(finals(0, ["hey jarvis what's on today", true]));
     // The same result again (resultIndex didn't move) is not a new question.
     r.onresult!(finals(0, ["hey jarvis what's on today", true]));
-    r.onresult!(finals(0, ["hey jarvis what's on today", true], ["just talking", true], ["hey jarvis any bids due", true]));
+    r.onresult!(
+      finals(
+        0,
+        ["hey jarvis what's on today", true],
+        ["just talking", true],
+        ["hey jarvis any bids due", true],
+      ),
+    );
     expect(asked).toEqual(["what's on today", "any bids due"]);
   });
 
@@ -300,7 +490,15 @@ describe("WakeListener", () => {
       }
       waits.push(waited);
     }
-    expect(waits).toEqual([1000, 2000, 4000, 8000, 16000, BACKOFF_MAX_MS, BACKOFF_MAX_MS]);
+    expect(waits).toEqual([
+      1000,
+      2000,
+      4000,
+      8000,
+      16000,
+      BACKOFF_MAX_MS,
+      BACKOFF_MAX_MS,
+    ]);
     api.last().onresult!(finals(0, ["just talking", true]));
     api.last().onend!();
     await vi.advanceTimersByTimeAsync(1000);
@@ -466,8 +664,18 @@ describe("across tabs (Codex review)", () => {
     const lock = memoryLock();
     const a = fakeApi();
     const b = fakeApi();
-    const tabA = new WakeListener({ Recognition: a.Fake, lock, allowed: () => saved, onQuestion: () => {} });
-    const tabB = new WakeListener({ Recognition: b.Fake, lock, allowed: () => saved, onQuestion: () => {} });
+    const tabA = new WakeListener({
+      Recognition: a.Fake,
+      lock,
+      allowed: () => saved,
+      onQuestion: () => {},
+    });
+    const tabB = new WakeListener({
+      Recognition: b.Fake,
+      lock,
+      allowed: () => saved,
+      onQuestion: () => {},
+    });
     await on(tabA);
     await on(tabB);
     expect(a.made).toHaveLength(1);
@@ -487,7 +695,11 @@ describe("across tabs (Codex review)", () => {
   it("a pending restart checks the saved switch again", async () => {
     let saved = true;
     const api = fakeApi();
-    const w = new WakeListener({ Recognition: api.Fake, allowed: () => saved, onQuestion: () => {} });
+    const w = new WakeListener({
+      Recognition: api.Fake,
+      allowed: () => saved,
+      onQuestion: () => {},
+    });
     await on(w);
     api.last().onend!();
     saved = false;
@@ -499,7 +711,10 @@ describe("across tabs (Codex review)", () => {
     vi.useRealTimers();
     const tick = () => new Promise((r) => setTimeout(r, 20));
     const heard: boolean[] = [];
-    const listening = crossTabSpeaking((on) => heard.push(on), "test-speaking-1");
+    const listening = crossTabSpeaking(
+      (on) => heard.push(on),
+      "test-speaking-1",
+    );
     const talking = crossTabSpeaking(() => {}, "test-speaking-1");
     talking.announce(true);
     talking.announce(true); // said once
@@ -525,34 +740,72 @@ describe("across tabs (Codex review)", () => {
   });
 
   it("reads the session check: only this owner, signed in now, counts as in", async () => {
-    const res = (status: number, body: unknown = {}, type = "basic", redirected = false) => ({
+    const res = (
+      status: number,
+      body: unknown = {},
+      type = "basic",
+      redirected = false,
+    ) => ({
       type,
       redirected,
       status,
       ok: status >= 200 && status < 300,
       json: async () => body,
     });
-    expect(await sessionVerdict(res(200, { id: "owner-1", owner: true }), "owner-1")).toBe("in");
-    expect(await sessionVerdict(res(0, null, "opaqueredirect"), "owner-1")).toBe("out"); // sent to /login
-    expect(await sessionVerdict(res(200, {}, "basic", true), "owner-1")).toBe("out");
+    expect(
+      await sessionVerdict(res(200, { id: "owner-1", owner: true }), "owner-1"),
+    ).toBe("in");
+    expect(
+      await sessionVerdict(res(0, null, "opaqueredirect"), "owner-1"),
+    ).toBe("out"); // sent to /login
+    expect(await sessionVerdict(res(200, {}, "basic", true), "owner-1")).toBe(
+      "out",
+    );
     expect(await sessionVerdict(res(401), "owner-1")).toBe("out");
     // Someone else signed in since this tab loaded, or the owner lost the owner role.
-    expect(await sessionVerdict(res(200, { id: "staff-2", owner: false }), "owner-1")).toBe("out");
-    expect(await sessionVerdict(res(200, { id: "owner-3", owner: true }), "owner-1")).toBe("out");
-    expect(await sessionVerdict(res(200, { id: "owner-1", owner: false }), "owner-1")).toBe("out");
+    expect(
+      await sessionVerdict(
+        res(200, { id: "staff-2", owner: false }),
+        "owner-1",
+      ),
+    ).toBe("out");
+    expect(
+      await sessionVerdict(res(200, { id: "owner-3", owner: true }), "owner-1"),
+    ).toBe("out");
+    expect(
+      await sessionVerdict(
+        res(200, { id: "owner-1", owner: false }),
+        "owner-1",
+      ),
+    ).toBe("out");
     // Couldn't tell: never turns Hey Jarvis off.
     expect(await sessionVerdict(res(503), "owner-1")).toBe("unknown");
     expect(await sessionVerdict(res(500), "owner-1")).toBe("unknown");
-    expect(await sessionVerdict(res(200, "not json"), "owner-1")).toBe("unknown");
-    expect(await sessionVerdict({ ...res(200), json: async () => Promise.reject(new Error("bad")) }, "owner-1")).toBe("unknown");
+    expect(await sessionVerdict(res(200, "not json"), "owner-1")).toBe(
+      "unknown",
+    );
+    expect(
+      await sessionVerdict(
+        { ...res(200), json: async () => Promise.reject(new Error("bad")) },
+        "owner-1",
+      ),
+    ).toBe("unknown");
   });
 
   it("while the session is being checked it doesn't listen and gives up the tab lock", async () => {
     const lock = memoryLock();
     const a = fakeApi();
     const b = fakeApi();
-    const tabA = new WakeListener({ Recognition: a.Fake, lock, onQuestion: () => {} });
-    const tabB = new WakeListener({ Recognition: b.Fake, lock, onQuestion: () => {} });
+    const tabA = new WakeListener({
+      Recognition: a.Fake,
+      lock,
+      onQuestion: () => {},
+    });
+    const tabB = new WakeListener({
+      Recognition: b.Fake,
+      lock,
+      onQuestion: () => {},
+    });
     await on(tabA);
     await on(tabB);
     expect(a.made).toHaveLength(1);
