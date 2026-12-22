@@ -2,7 +2,7 @@
 // past job. Pure functions, so the date and money math is easy to test; the
 // page and the action load the past job's rows and hand them in here, and the
 // database function start_job_like() writes the result in one go.
-import { costGroup, type CostGroup } from "./cost-groups";
+import { defaultType, rowPortions, type CostType } from "./cost-groups";
 
 export type PastTask = {
   id: string;
@@ -109,15 +109,25 @@ export function planSchedule(past: PastTask[], start: string | null): NewTask[] 
   return out;
 }
 
-export type PastBudgetRow = { label: string; category: string | null; budget: number; actual: number };
-export type NewBudgetLine = { category: string; group: CostGroup; past: number; amount: number };
+export type PastBudgetRow = {
+  label: string;
+  category: string | null;
+  budget: number;
+  actual: number;
+  /** What was spent, by each cost's type (left out = all of it is the category's type). */
+  spentByType?: Partial<Record<CostType, number>>;
+};
+/** group is the category's cost type; past counts only the parts of the past cost in the picked types. */
+export type NewBudgetLine = { category: string; group: CostType; past: number; amount: number };
 
-/** Cost types copied unless unticked: the building and the site's running costs. Land, loan, taxes and after move-in depend on the deal, not the building. */
-export const DEFAULT_GROUPS: CostGroup[] = ["Construction", "Site running costs"];
+/** Cost types copied unless unticked: hard and soft costs and the site's running costs. Land, interest, loan fees and taxes depend on the deal, not the building. */
+export const DEFAULT_GROUPS: CostType[] = ["hard", "soft", "site_running"];
 
 /**
  * Starting budget for the new job: each of the past job's cost categories in
- * the picked cost types, at what it really cost, scaled by square feet.
+ * the picked cost types, at what it really cost, scaled by square feet. Costs
+ * moved to another type count under that type, so a category whose bills were
+ * partly moved to Not job cost copies only the rest.
  *
  * What a category "really cost": on a finished job, the actual cost. On a job
  * still running, the larger of its budget and what has been spent, so a trade
@@ -127,7 +137,7 @@ export const DEFAULT_GROUPS: CostGroup[] = ["Construction", "Site running costs"
  */
 export function scaleBudget(
   rows: PastBudgetRow[],
-  opts: { finished: boolean; pastSf: number | null; newSf: number | null; groups: CostGroup[] },
+  opts: { finished: boolean; pastSf: number | null; newSf: number | null; groups: CostType[] },
 ): { lines: NewBudgetLine[]; factor: number; scaled: boolean } {
   const scaled = Boolean(opts.pastSf && opts.pastSf > 0 && opts.newSf && opts.newSf > 0);
   const factor = scaled ? opts.newSf! / opts.pastSf! : 1;
@@ -136,9 +146,12 @@ export function scaleBudget(
   for (const r of rows) {
     const category = (r.category ?? r.label ?? "").trim();
     if (!category || category.toLowerCase() === "uncategorized") continue;
-    const group = costGroup(category);
-    if (!want.has(group)) continue;
-    const past = opts.finished ? r.actual : Math.max(r.actual, r.budget);
+    const group = defaultType(category);
+    // A line with this category would be left out of the new job, so don't copy it.
+    if (group === "not_job_cost") continue;
+    const all = opts.finished ? r.actual : Math.max(r.actual, r.budget);
+    const parts = rowPortions({ label: category, actual: r.actual, spentByType: r.spentByType }, all);
+    const past = parts.filter((p) => want.has(p.type) && p.type !== "not_job_cost").reduce((s, p) => s + p.amount, 0);
     if (!(past > 0)) continue;
     const k = category.toLowerCase();
     const line = merged.get(k) ?? { category, group, past: 0, amount: 0 };

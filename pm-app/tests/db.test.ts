@@ -338,6 +338,17 @@ d("database rules", () => {
     expect(await as(stranger, "select id from draws")).toHaveLength(0);
     await expect(as(clientUser, "insert into cost_entries (project_id, amount) values ($1, 5)", [p.id])).rejects.toThrow(/row-level security/);
     expect(await as(crew, "select id from cost_entries where project_id = $1", [p.id])).toHaveLength(1);
+
+    // Cost types: staff move a cost to Not job cost; nobody else can; only known types.
+    await as(crew, "update cost_entries set cost_type = 'not_job_cost' where project_id = $1", [p.id]);
+    expect(await as(clientUser, "update cost_entries set cost_type = null where project_id = $1 returning id", [p.id])).toHaveLength(0);
+    expect(await as(stranger, "update cost_entries set cost_type = null where project_id = $1 returning id", [p.id])).toHaveLength(0);
+    const [{ cost_type }] = await admin<{ cost_type: string }>("select cost_type from cost_entries where project_id = $1", [p.id]);
+    expect(cost_type).toBe("not_job_cost");
+    await expect(as(crew, "update cost_entries set cost_type = 'rental' where project_id = $1", [p.id])).rejects.toThrow(/check/);
+    const [t] = await as<{ spent: string }>(crew, "select spent from project_totals where project_id = $1", [p.id]);
+    expect(Number(t.spent)).toBe(0);
+    await as(crew, "update cost_entries set cost_type = null where project_id = $1", [p.id]);
   });
 
   it("numbers draws per job and freezes amounts once submitted", async () => {
@@ -1085,8 +1096,12 @@ d("database rules", () => {
 
     it("adds up each job's budget, spent and last log for the people who can see the job", async () => {
       const [t] = await as<{ budgeted: string; spent: string }>(crew, "select budgeted, spent from project_totals where project_id = $1", [job]);
-      const [{ b }] = await admin<{ b: string }>("select coalesce(sum(budgeted_cost), 0) as b from budget_lines where project_id = $1", [job]);
-      const [{ c }] = await admin<{ c: string }>("select coalesce(sum(amount), 0) as c from cost_entries where project_id = $1", [job]);
+      // Not job cost (After move-in lines, costs moved there) is left out.
+      const [{ b }] = await admin<{ b: string }>(
+        "select coalesce(sum(budgeted_cost), 0) as b from budget_lines where project_id = $1 and cost_counts(coalesce(nullif(category, ''), name), null)",
+        [job],
+      );
+      const [{ c }] = await admin<{ c: string }>("select coalesce(sum(amount), 0) as c from cost_entries where project_id = $1 and cost_counts(category, cost_type)", [job]);
       expect(Number(t.budgeted)).toBe(Number(b));
       expect(Number(t.spent)).toBe(Number(c));
       expect(await as(subUser, "select * from project_totals")).toHaveLength(0);

@@ -2,7 +2,7 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { requireStaff } from "@/lib/auth";
 import { date, money } from "@/lib/format";
-import { COST_GROUPS, GROUP_HELP } from "@/lib/cost-groups";
+import { JOB_COST_TYPES, TYPE_HELP, TYPE_LABEL } from "@/lib/cost-groups";
 import { DEFAULT_GROUPS } from "@/lib/start-like";
 import { pickGroups, planStartLike } from "@/lib/start-like-load";
 import { startJobLike } from "../../actions";
@@ -118,9 +118,9 @@ export default async function StartLikePage({ searchParams }: { searchParams: Pr
           <label className="check"><input type="checkbox" name="schedule" defaultChecked={opts.schedule} /> Schedule, with the days each task really took</label>
           <label className="check"><input type="checkbox" name="budget" defaultChecked={opts.budget} /> Starting budget from what each category really cost</label>
           <div className="row" style={{ marginLeft: "1.5rem" }}>
-            {COST_GROUPS.map((g) => (
-              <label key={g} className="check small" title={GROUP_HELP[g]}>
-                <input type="checkbox" name="groups" value={g} defaultChecked={opts.groups.includes(g)} /> {g}
+            {JOB_COST_TYPES.map((g) => (
+              <label key={g} className="check small" title={TYPE_HELP[g]}>
+                <input type="checkbox" name="groups" value={g} defaultChecked={opts.groups.includes(g)} /> {TYPE_LABEL[g]}
               </label>
             ))}
           </div>
@@ -236,7 +236,7 @@ export default async function StartLikePage({ searchParams }: { searchParams: Pr
                       {plan.budget.lines.map((l) => (
                         <tr key={l.category}>
                           <td>{l.category}</td>
-                          <td className="small muted">{l.group}</td>
+                          <td className="small muted">{TYPE_LABEL[l.group]}</td>
                           <td className="right">{money(l.past)}</td>
                           <td className="right">{money(l.amount)}</td>
                           {sf ? <td className="right">{money(l.amount / sf)}</td> : null}
