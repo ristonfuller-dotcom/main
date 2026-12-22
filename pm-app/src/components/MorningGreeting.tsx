@@ -238,6 +238,20 @@ export function playGreeting(plan: GreetingPlan, opts: { ctx?: Ctx | null; onEnd
   return playing;
 }
 
+/** Fired on window when the morning greeting has finished (or failed), so the briefing can follow. */
+export const GREETING_ENDED = "jm:greeting-ended";
+
+/** True when this device would play the morning greeting on the next click. */
+export function greetingPending(): boolean {
+  try {
+    const store = window.localStorage;
+    if (store.getItem(GREET_OFF_KEY) === "1") return false;
+    return store.getItem(GREET_NEXT_KEY) === "1" || (store.getItem(GREET_DAY_KEY) !== alaskaDay() && isMorning(alaskaHour()));
+  } catch {
+    return false;
+  }
+}
+
 /** Mounted in the staff layout for owners only. */
 export function MorningGreeting({ fullName, audioUrl, voiceUrl }: { fullName: string | null; audioUrl: string | null; voiceUrl: string | null }) {
   const [shown, setShown] = useState<string | null>(null);
@@ -268,7 +282,17 @@ export function MorningGreeting({ fullName, audioUrl, voiceUrl }: { fullName: st
       tries++;
       const line = greetingLine(fullName, "morning");
       setShown(line);
-      const mine = playGreeting({ sound: savedSound(), audioUrl, voiceUrl }, { ctx, onEnd: () => setShown(null) });
+      const mine = playGreeting(
+        { sound: savedSound(), audioUrl, voiceUrl },
+        {
+          ctx,
+          onEnd: () => {
+            setShown(null);
+            // Jarvis's morning briefing (when it's due) follows the greeting.
+            window.dispatchEvent(new Event(GREETING_ENDED));
+          },
+        },
+      );
       attempt = mine;
       void mine.then((ok) => {
         // A greeting that started stays this effect's until it ends, so cleanup can still stop it.

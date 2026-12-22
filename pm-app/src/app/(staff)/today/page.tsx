@@ -91,6 +91,12 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   const tasksByJob = new Map<string, ProgressTask[]>();
   for (const t of everyTask) tasksByJob.set(t.project_id, [...(tasksByJob.get(t.project_id) ?? []), t]);
   const activeJobs = jobs.filter((j) => ACTIVE.includes(j.status));
+  // Jarvis's command deck readouts.
+  const deck = {
+    jobs: activeJobs.length,
+    late: late.length,
+    bills: ((subInv.data ?? []) as R[]).filter((v) => v.status === "submitted").length,
+  };
 
   // Estimated completion per job: the schedule's finish, else the job's target
   // finish. Red when the schedule runs past the target. Nothing when neither.
@@ -189,7 +195,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
       )}
       {error && <p className="error">{error}</p>}
       {me.role === "owner" ? <OnNowStrip myId={me.id} /> : null}
-      {me.role === "owner" ? <JarvisTalk ownerId={me.id} /> : null}
+      {me.role === "owner" ? <JarvisTalk ownerId={me.id} stats={deck} /> : null}
 
       {activeJobs.length > 0 && (
         <section className="card money-bars">

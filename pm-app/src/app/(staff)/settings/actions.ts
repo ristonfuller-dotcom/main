@@ -274,3 +274,22 @@ async function deleteGreetingDocs(supabase: DB, docs: GreetingDoc[]) {
   const { error } = await supabase.from("documents").delete().in("id", docs.map((d) => d.id));
   if (error) throw new Error(error.message);
 }
+
+/** Settings > Jarvis: morning briefing on/off and where the weather comes from. */
+export async function saveJarvis(fd: FormData) {
+  await requireOwner();
+  const supabase = await createClient();
+  const lat = Number(fd.get("weather_lat"));
+  const lon = Number(fd.get("weather_lon"));
+  const okPlace = Number.isFinite(lat) && Number.isFinite(lon) && lat >= 15 && lat <= 72 && lon >= -180 && lon <= -60;
+  const { error } = await supabase
+    .from("company_settings")
+    .update({
+      briefing_on: fd.get("briefing_on") === "on",
+      ...(okPlace ? { weather_place: text(fd, "weather_place") ?? "Wasilla", weather_lat: lat, weather_lon: lon } : {}),
+    })
+    .eq("id", true);
+  revalidatePath("/", "layout");
+  const err = error?.message ?? (okPlace ? null : "The weather location needs a US latitude and longitude, like 61.5814 and -149.4394.");
+  redirect(err ? `/settings?error=${encodeURIComponent(err)}#jarvis` : "/settings?saved=1#jarvis");
+}
