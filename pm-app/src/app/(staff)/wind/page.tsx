@@ -112,7 +112,7 @@ export default async function WindPage() {
             )}
           </section>
           <p className="small muted">
-            Measured wind is from the airports' own reports, about once an hour. The forecast is from the National Weather Service. Nothing here is measured at the site itself, so check a wind meter on site before a crane pick or lift.
+            Measured wind is from the airports&apos; own reports, about once an hour. The forecast is from the National Weather Service. Nothing here is measured at the site itself, so check a wind meter on site before a crane pick or lift.
           </p>
         </>
       ) : null}

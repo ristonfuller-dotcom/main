@@ -22,7 +22,6 @@ export async function GET(req: Request) {
       place: w.place,
       tempF: w.now.tempF,
       feelsF: w.now.feelsLikeF,
-      gustMph: w.now.gustMph,
       // Measured, with its station and time. The forecast peak is sent apart, never as "now".
       wind: w.wind?.now ? { text: windText(w.wind.now), source: sourceText(w.wind.now) } : null,
       windPeak: w.wind?.peak ? windText(w.wind.peak) : null,
