@@ -630,7 +630,7 @@ export function JarvisTalk({ ownerId, stats }: { ownerId: string; stats?: DeckSt
           <div className="jv-wake">
             <label className="jv-switch">
               <input type="checkbox" role="switch" checked={wakeOn} onChange={() => void toggleWake()} />
-              <span>Hey Jarvis{wakeOn ? ": say \u201cHey Jarvis,\u201d then your question" : ""}</span>
+              <span>{wakeOn ? "Hey Jarvis is on: say \u201cHey Jarvis,\u201d then your question, while Today is open" : "Hey Jarvis (off): switch on to ask hands-free"}</span>
             </label>
           </div>
           {wakeNote ? <p className="jv-note">{wakeNote}</p> : null}

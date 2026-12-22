@@ -23,7 +23,7 @@ export const BACKOFF_MAX_MS = 30_000;
 export const HEALTHY_RUN_MS = 10_000;
 
 export const LANG = "en-US";
-export const CANT_LISTEN = "This browser can't listen for Hey Jarvis on the device.";
+export const CANT_LISTEN = "Hey Jarvis needs Google Chrome on this computer (Edge and Safari can't listen on the device yet). Open Job Manager in Chrome, or tap Talk instead.";
 export const MIC_BLOCKED = "The microphone is blocked, so Hey Jarvis is off. Allow the microphone for this site, then turn Hey Jarvis back on.";
 export const NO_MIC = "No microphone found, so Hey Jarvis is off.";
 
