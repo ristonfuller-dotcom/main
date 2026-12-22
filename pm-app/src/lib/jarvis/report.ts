@@ -58,7 +58,7 @@ export function buildReport(g: Gathered, wins: Win[]): Report {
   if (veryLate.length) raise("red", `${count(veryLate.length, "critical task")} more than two weeks late`);
   else if (g.late.length) raise("amber", `${count(g.late.length, "late task")}`);
   const waitingLate = g.facts.waiting.filter((x) => x.late).length;
-  if (waitingLate) raise("amber", `${count(waitingLate, "late Waiting on item")}`);
+  if (waitingLate) raise("amber", `${count(waitingLate, "late waiting-on item")}`);
 
   const rollCall = g.jobs.map((job) => {
     const late = g.late.filter((t) => t.job === job).sort((a, b) => a.due.localeCompare(b.due));
