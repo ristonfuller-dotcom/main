@@ -633,6 +633,13 @@ form[aria-busy="true"] button, form[aria-busy="true"] .btn { opacity: 0.6; curso
 .jv-sq { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 1rem; background: transparent; color: #fff; border: 1px solid #444; border-radius: 0; font: 600 0.9rem/1.1 inherit; font-family: inherit; cursor: pointer; letter-spacing: 0.02em; }
 .jv-sq:hover:not(:disabled) { border-color: var(--gold); color: var(--gold); }
 .jv-sq:disabled { opacity: 0.45; cursor: default; }
+/* Jarvis still talking after a page change: a slim bar with Stop. */
+.jv-carry { position: fixed; right: 1rem; bottom: 1rem; z-index: 40; display: flex; align-items: center; gap: 0.7rem; padding: 0.35rem 0.4rem 0.35rem 0.6rem; background: #0b0b0b; color: #fff; border: 1px solid #2a2a2a; border-top: 2px solid var(--gold); }
+.jv-carry-text { font-size: 0.85rem; letter-spacing: 0.04em; text-transform: uppercase; color: var(--gold); }
+@media (max-width: 640px) {
+  .jv-carry { left: 0; right: 0; bottom: calc(68px + env(safe-area-inset-bottom, 0px)); }
+  body:has(.jv-dock) .jv-carry { bottom: calc(152px + env(safe-area-inset-bottom, 0px)); }
+}
 .jv-sq.is-gold { background: var(--gold); color: #111; border-color: var(--gold); font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; }
 .jv-sq.is-gold:hover:not(:disabled) { background: #f0c24a; color: #111; }
 .jv-sq.is-gold.is-live { background: #4fd1e8; border-color: #4fd1e8; }

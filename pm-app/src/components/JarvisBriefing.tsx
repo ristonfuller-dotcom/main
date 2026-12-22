@@ -7,13 +7,28 @@
 // Job Manager never reads it in a computer voice.
 // Anywhere in the app, the event OPEN_BRIEFING opens the panel again (Today has a button).
 
+import { stopCarried } from "./jarvis-carry";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { GREETING_ENDED, greetingPending } from "./MorningGreeting";
 import { JarvisStage, type StagePanel } from "./JarvisStage";
 import type { BriefingFacts } from "@/lib/jarvis/briefing-text";
 
-type Brief = { day: string; script: string; facts: BriefingFacts; played: boolean; due: boolean; voice: boolean };
-type State = "none" | "loading" | "ready" | "fetching-voice" | "playing" | "paused" | "done";
+type Brief = {
+  day: string;
+  script: string;
+  facts: BriefingFacts;
+  played: boolean;
+  due: boolean;
+  voice: boolean;
+};
+type State =
+  | "none"
+  | "loading"
+  | "ready"
+  | "fetching-voice"
+  | "playing"
+  | "paused"
+  | "done";
 
 export const OPEN_BRIEFING = "jm:open-briefing";
 const MUTE_KEY = "jm_jarvis_mute";
@@ -27,7 +42,11 @@ const muted = () => {
 };
 
 const tell = (skipped: boolean) =>
-  fetch("/jarvis/briefing", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ skipped }) }).catch(() => {});
+  fetch("/jarvis/briefing", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ skipped }),
+  }).catch(() => {});
 
 export function JarvisBriefing({ due }: { due: boolean }) {
   const [brief, setBrief] = useState<Brief | null>(null);
@@ -42,7 +61,9 @@ export function JarvisBriefing({ due }: { due: boolean }) {
     setState("loading");
     setNote(null);
     try {
-      const r = await fetch(`/jarvis/briefing${fresh ? "?fresh=1" : ""}`, { cache: "no-store" });
+      const r = await fetch(`/jarvis/briefing${fresh ? "?fresh=1" : ""}`, {
+        cache: "no-store",
+      });
       const d = await r.json();
       if (!r.ok) throw new Error(d.error ?? "The briefing isn't available.");
       if (fresh && urlRef.current) {
@@ -68,43 +89,53 @@ export function JarvisBriefing({ due }: { due: boolean }) {
   }, []);
 
   /** Play it: Jarvis's voice when it's set up and not muted, otherwise the text alone. */
-  const play = useCallback(
-    async (b: Brief | null) => {
-      if (!b) return;
-      setOpen(true);
-      setNote(null);
-      if (!b.played) {
-        void tell(false);
-        setBrief({ ...b, played: true });
+  const play = useCallback(async (b: Brief | null) => {
+    if (!b) return;
+    setOpen(true);
+    setNote(null);
+    if (!b.played) {
+      void tell(false);
+      setBrief({ ...b, played: true });
+    }
+    if (!b.voice || muted()) {
+      setNote(
+        !b.voice
+          ? "Jarvis's voice isn't set up yet, so here it is on screen."
+          : "Jarvis is muted, so here it is on screen.",
+      );
+      setState("done");
+      return;
+    }
+    try {
+      if (!urlRef.current) {
+        setState("fetching-voice");
+        const r = await fetch("/jarvis/briefing/audio", { cache: "no-store" });
+        if (!r.ok)
+          throw new Error(
+            ((await r.json().catch(() => ({}))) as { error?: string }).error ??
+              "Jarvis's voice didn't come through.",
+          );
+        urlRef.current = URL.createObjectURL(await r.blob());
       }
-      if (!b.voice || muted()) {
-        setNote(!b.voice ? "Jarvis's voice isn't set up yet, so here it is on screen." : "Jarvis is muted, so here it is on screen.");
-        setState("done");
-        return;
-      }
-      try {
-        if (!urlRef.current) {
-          setState("fetching-voice");
-          const r = await fetch("/jarvis/briefing/audio", { cache: "no-store" });
-          if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? "Jarvis's voice didn't come through.");
-          urlRef.current = URL.createObjectURL(await r.blob());
-        }
-        const a = audioRef.current ?? new Audio();
-        audioRef.current = a;
-        setVoice(a);
-        a.src = urlRef.current;
-        a.onended = () => setState("done");
-        a.currentTime = 0;
-        setState("playing");
-        await a.play();
-      } catch (e) {
-        const blocked = (e as Error)?.name === "NotAllowedError";
-        setNote(blocked ? "Your browser held the sound back. Press Play." : (e as Error).message);
-        setState(blocked ? "ready" : "done");
-      }
-    },
-    [],
-  );
+      stopCarried();
+      const a = audioRef.current ?? new Audio();
+      audioRef.current = a;
+      setVoice(a);
+      a.src = urlRef.current;
+      a.onended = () => setState("done");
+      a.currentTime = 0;
+      setState("playing");
+      await a.play();
+    } catch (e) {
+      const blocked = (e as Error)?.name === "NotAllowedError";
+      setNote(
+        blocked
+          ? "Your browser held the sound back. Press Play."
+          : (e as Error).message,
+      );
+      setState(blocked ? "ready" : "done");
+    }
+  }, []);
 
   const pause = () => {
     const a = audioRef.current;
@@ -151,7 +182,9 @@ export function JarvisBriefing({ due }: { due: boolean }) {
     void (async () => {
       const b = await load();
       if (gone || !b || b.played) return;
-      const active = (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation?.hasBeenActive;
+      const active = (
+        navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }
+      ).userActivation?.hasBeenActive;
       if (active && !greetingPending()) void playRef.current(b);
     })();
     return () => {
@@ -198,17 +231,32 @@ export function JarvisBriefing({ due }: { due: boolean }) {
   const showStart = !open && state === "ready" && brief && !brief.played;
 
   const panels = brief ? briefingPanels(brief.facts) : [];
-  const orb = state === "playing" ? "speaking" : state === "loading" || state === "fetching-voice" ? "thinking" : "idle";
+  const orb =
+    state === "playing"
+      ? "speaking"
+      : state === "loading" || state === "fetching-voice"
+        ? "thinking"
+        : "idle";
   const playing = state === "playing" || state === "paused";
 
   return (
     <>
       {showStart && brief ? (
         <div className="jarvis-start" role="status" data-jarvis-ignore>
-          <button type="button" className="jv-sq is-gold" onClick={() => onStart(brief)}>
+          <button
+            type="button"
+            className="jv-sq is-gold"
+            onClick={() => onStart(brief)}
+          >
             Start morning briefing
           </button>
-          <button type="button" className="jarvis-x" onClick={skip} aria-label="Skip today's briefing" title="Skip today's briefing">
+          <button
+            type="button"
+            className="jarvis-x"
+            onClick={skip}
+            aria-label="Skip today's briefing"
+            title="Skip today's briefing"
+          >
             ✕
           </button>
         </div>
@@ -216,7 +264,10 @@ export function JarvisBriefing({ due }: { due: boolean }) {
       {open ? (
         <JarvisStage
           title="Morning briefing"
-          script={brief?.script ?? (state === "loading" ? "Putting it together, sir." : "")}
+          script={
+            brief?.script ??
+            (state === "loading" ? "Putting it together, sir." : "")
+          }
           panels={panels}
           audio={voice}
           orb={orb}
@@ -234,10 +285,19 @@ export function JarvisBriefing({ due }: { due: boolean }) {
               </>
             ) : brief && (state === "ready" || state === "done") ? (
               <>
-                <button type="button" className="jv-sq is-gold" onClick={() => void play(brief)}>
+                <button
+                  type="button"
+                  className="jv-sq is-gold"
+                  onClick={() => void play(brief)}
+                >
                   {brief.played ? "Replay" : "Play"}
                 </button>
-                <button type="button" className="jv-sq" onClick={() => void load(true)} title="Make a new briefing with the latest information">
+                <button
+                  type="button"
+                  className="jv-sq"
+                  onClick={() => void load(true)}
+                  title="Make a new briefing with the latest information"
+                >
                   Refresh
                 </button>
               </>
@@ -250,7 +310,14 @@ export function JarvisBriefing({ due }: { due: boolean }) {
 }
 
 const deg = (n: number | null | undefined) => (n == null ? "–" : `${n}°`);
-const akTime = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString("en-US", { timeZone: "America/Anchorage", hour: "numeric", minute: "2-digit" }) : "–");
+const akTime = (iso: string | null) =>
+  iso
+    ? new Date(iso).toLocaleTimeString("en-US", {
+        timeZone: "America/Anchorage",
+        hour: "numeric",
+        minute: "2-digit",
+      })
+    : "–";
 
 /** What lights up on screen as Jarvis gets to each part of the briefing. */
 export function briefingPanels(f: BriefingFacts): StagePanel[] {
@@ -263,19 +330,26 @@ export function briefingPanels(f: BriefingFacts): StagePanel[] {
       value: `${deg(w.now.tempF)}${w.now.gustMph || w.next24.gustMaxMph ? ` · gusts ${w.now.gustMph ?? w.next24.gustMaxMph}` : ""}`,
       sub: `Feels ${deg(w.now.feelsLikeF)}. High ${deg(w.today?.high)}, low ${deg(w.next24.lowF)}. Sun ${akTime(w.sun.sunrise)} to ${akTime(w.sun.sunset)}.${w.alerts[0] ? ` ${w.alerts[0].event}.` : ""}`,
       tone: "cold",
-      match: /degree|weather|wind|gust|snow|feel|temperature|cold|warm|daylight|sun/i,
+      match:
+        /degree|weather|wind|gust|snow|feel|temperature|cold|warm|daylight|sun/i,
     });
   }
   // The weather alert already shows with the weather.
-  const concerns = f.weatherConcerns.filter((c) => !c.text.startsWith("National Weather Service"));
+  const concerns = f.weatherConcerns.filter(
+    (c) => !c.text.startsWith("National Weather Service"),
+  );
   if (concerns.length) {
     out.push({
       key: "watch",
       label: "WATCH OUT",
       value: concerns[0].text.replace(/\.$/, ""),
-      sub: concerns.slice(1, 3).map((c) => c.text).join(" "),
+      sub: concerns
+        .slice(1, 3)
+        .map((c) => c.text)
+        .join(" "),
       tone: concerns.some((c) => c.level === "warning") ? "warn" : "plain",
-      match: /crane|pour|concrete|lift|ice|icy|plow|careful|watch|hold off|advisory|warning|roof|sheets/i,
+      match:
+        /crane|pour|concrete|lift|ice|icy|plow|careful|watch|hold off|advisory|warning|roof|sheets/i,
     });
   }
   const late = f.deadlines.filter((d) => d.late);
@@ -284,8 +358,15 @@ export function briefingPanels(f: BriefingFacts): StagePanel[] {
     out.push({
       key: "deadlines",
       label: "DEADLINES",
-      value: d ? `${d.job} · ${d.task}${d.late ? " (late)" : ""}` : `${f.jobFinishes[0].job} finishes ${f.jobFinishes[0].finish}`,
-      sub: late.length > 1 ? `${late.length} things past due.` : f.deadlines.length > 1 ? `${f.deadlines.length} coming up this week.` : undefined,
+      value: d
+        ? `${d.job} · ${d.task}${d.late ? " (late)" : ""}`
+        : `${f.jobFinishes[0].job} finishes ${f.jobFinishes[0].finish}`,
+      sub:
+        late.length > 1
+          ? `${late.length} things past due.`
+          : f.deadlines.length > 1
+            ? `${f.deadlines.length} coming up this week.`
+            : undefined,
       tone: late.length ? "warn" : "plain",
       match: /late|due|deadline|behind|finish|schedule|starts|start/i,
     });
@@ -296,20 +377,36 @@ export function briefingPanels(f: BriefingFacts): StagePanel[] {
       key: "waiting",
       label: "WAITING ON",
       value: `${x.title}${x.late ? " · late" : x.dueToday ? " · due today" : ""}`,
-      sub: [x.owner ? `Owner: ${x.owner}.` : "", f.waiting.length > 1 ? `${f.waiting.length} open.` : ""].filter(Boolean).join(" ") || undefined,
+      sub:
+        [
+          x.owner ? `Owner: ${x.owner}.` : "",
+          f.waiting.length > 1 ? `${f.waiting.length} open.` : "",
+        ]
+          .filter(Boolean)
+          .join(" ") || undefined,
       tone: x.late ? "warn" : "plain",
       match: /waiting|owe|hasn|has not|still|chase|back from|answer/i,
     });
   }
   if (f.todayList.length || f.counts.billsToApprove || f.counts.bidsIn) {
-    const bits = [f.todayList[0]?.title, f.counts.billsToApprove ? `${f.counts.billsToApprove} bills to approve` : "", f.counts.bidsIn ? `${f.counts.bidsIn} bids in` : ""].filter(Boolean);
+    const bits = [
+      f.todayList[0]?.title,
+      f.counts.billsToApprove
+        ? `${f.counts.billsToApprove} bills to approve`
+        : "",
+      f.counts.bidsIn ? `${f.counts.bidsIn} bids in` : "",
+    ].filter(Boolean);
     out.push({
       key: "priorities",
       label: "PRIORITIES",
       value: bits.slice(0, 2).join(" · "),
-      sub: f.todayList.length > 1 ? `${f.todayList.length} on your list today.` : undefined,
+      sub:
+        f.todayList.length > 1
+          ? `${f.todayList.length} on your list today.`
+          : undefined,
       tone: "gold",
-      match: /suggest|priorit|first|recommend|list|bills|bids|shall|begin|started/i,
+      match:
+        /suggest|priorit|first|recommend|list|bills|bids|shall|begin|started/i,
     });
   }
   return out;
