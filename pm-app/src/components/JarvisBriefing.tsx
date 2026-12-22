@@ -9,7 +9,8 @@
 
 import { stopCarried } from "./jarvis-carry";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { GREETING_ENDED, greetingPending } from "./MorningGreeting";
+import { floorTaken, takeFloor } from "./jarvis-floor";
+import { GREETING_ENDED, greetingPending, START_GREETING } from "./MorningGreeting";
 import { JarvisStage, type StagePanel } from "./JarvisStage";
 import type { BriefingFacts } from "@/lib/jarvis/briefing-text";
 
@@ -56,6 +57,24 @@ export function JarvisBriefing({ due }: { due: boolean }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [voice, setVoice] = useState<HTMLAudioElement | null>(null);
   const urlRef = useRef<string | null>(null);
+  const release = useRef<() => void>(() => {});
+
+  /** Take the floor. If another voice takes it later, this one pauses and can be resumed. */
+  const speakNow = useCallback(() => {
+    let on = true;
+    const free = takeFloor(() => {
+      on = false;
+      const a = audioRef.current;
+      const midway = Boolean(a && !a.paused && !a.ended);
+      a?.pause();
+      setState((s) => (s === "playing" ? (midway ? "paused" : "done") : s === "fetching-voice" ? "ready" : s));
+    });
+    release.current = () => {
+      on = false;
+      free();
+    };
+    return () => on;
+  }, []);
 
   const load = useCallback(async (fresh = false): Promise<Brief | null> => {
     setState("loading");
@@ -86,6 +105,7 @@ export function JarvisBriefing({ due }: { due: boolean }) {
       a.pause();
       a.currentTime = 0;
     }
+    release.current();
   }, []);
 
   /** Play it: Jarvis's voice when it's set up and not muted, otherwise the text alone. */
@@ -106,6 +126,8 @@ export function JarvisBriefing({ due }: { due: boolean }) {
       setState("done");
       return;
     }
+    // From here on nothing else starts by itself, even while the voice is still being made.
+    const stillMine = speakNow();
     try {
       if (!urlRef.current) {
         setState("fetching-voice");
@@ -117,16 +139,22 @@ export function JarvisBriefing({ due }: { due: boolean }) {
           );
         urlRef.current = URL.createObjectURL(await r.blob());
       }
+      if (!stillMine()) return; // another voice, or Close, came first
       stopCarried();
       const a = audioRef.current ?? new Audio();
       audioRef.current = a;
       setVoice(a);
       a.src = urlRef.current;
-      a.onended = () => setState("done");
+      a.onended = () => {
+        release.current();
+        setState("done");
+      };
       a.currentTime = 0;
       setState("playing");
       await a.play();
     } catch (e) {
+      if (!stillMine()) return; // stopped by another voice, not a failure
+      release.current();
       const blocked = (e as Error)?.name === "NotAllowedError";
       setNote(
         blocked
@@ -135,15 +163,17 @@ export function JarvisBriefing({ due }: { due: boolean }) {
       );
       setState(blocked ? "ready" : "done");
     }
-  }, []);
+  }, [speakNow]);
 
   const pause = () => {
     const a = audioRef.current;
     if (!a) return;
     if (state === "playing") {
       a.pause();
+      release.current();
       setState("paused");
     } else if (state === "paused") {
+      speakNow();
       void a.play().catch(() => {});
       setState("playing");
     }
@@ -159,7 +189,7 @@ export function JarvisBriefing({ due }: { due: boolean }) {
 
   const close = () => {
     stop();
-    if (state === "playing" || state === "paused") setState("done");
+    if (state === "playing" || state === "paused" || state === "fetching-voice") setState("done");
     setOpen(false);
   };
 
@@ -169,14 +199,15 @@ export function JarvisBriefing({ due }: { due: boolean }) {
   playRef.current = play;
   const briefRef = useRef<Brief | null>(null);
   briefRef.current = brief;
-  const waiting = useRef(false);
   useEffect(() => {
     if (!due) return;
     let gone = false;
     const onGreetingEnd = () => {
-      waiting.current = false;
       const b = briefRef.current;
-      if (!gone && b && !b.played) void playRef.current(b);
+      // Something else took over from the greeting: the Start button is there for later.
+      if (gone || !b || b.played) return;
+      if (floorTaken()) setState((s) => (s === "loading" ? "ready" : s));
+      else void playRef.current(b);
     };
     window.addEventListener(GREETING_ENDED, onGreetingEnd);
     void (async () => {
@@ -185,7 +216,8 @@ export function JarvisBriefing({ due }: { due: boolean }) {
       const active = (
         navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }
       ).userActivation?.hasBeenActive;
-      if (active && !greetingPending()) void playRef.current(b);
+      // Not while the greeting is still to come or still playing: its end starts the briefing.
+      if (active && !greetingPending() && !floorTaken()) void playRef.current(b);
     })();
     return () => {
       gone = true;
@@ -206,6 +238,7 @@ export function JarvisBriefing({ due }: { due: boolean }) {
   useEffect(
     () => () => {
       audioRef.current?.pause();
+      release.current();
       if (urlRef.current) URL.revokeObjectURL(urlRef.current);
     },
     [],
@@ -213,17 +246,10 @@ export function JarvisBriefing({ due }: { due: boolean }) {
 
   /** The Start button. The same click also starts the greeting if it's due here; the briefing follows it. */
   const onStart = (b: Brief) => {
-    if (greetingPending()) {
-      waiting.current = true;
-      setState("loading");
-      // If the greeting can't play at all, don't leave the briefing hanging.
-      window.setTimeout(() => {
-        if (waiting.current) {
-          waiting.current = false;
-          void playRef.current(b);
-        }
-      }, 75_000);
-      return;
+    if (greetingPending() && !floorTaken()) {
+      window.dispatchEvent(new Event(START_GREETING));
+      // The greeting is on; the briefing follows when it ends.
+      if (floorTaken()) return setState("loading");
     }
     void play(b);
   };

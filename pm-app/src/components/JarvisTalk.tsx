@@ -8,6 +8,7 @@ import { JarvisOrb, type OrbState } from "./JarvisOrb";
 import { JarvisStage, type StagePanel } from "./JarvisStage";
 import { carriedNow, carryOn, onCarry, stopCarried } from "./jarvis-carry";
 import { cue } from "./jarvis-sound";
+import { takeFloor } from "./jarvis-floor";
 import { OPEN_BRIEFING } from "./JarvisBriefing";
 import {
   browserTabLock,
@@ -400,6 +401,12 @@ export function JarvisTalk({
     stream.current = null;
   }
 
+  // While he's being asked or is thinking, nothing starts by itself and any other voice stops.
+  useEffect(() => {
+    if (state === "idle") return;
+    return takeFloor(() => {});
+  }, [state]);
+
   /** Play an answer: only one at a time, never when muted or after leaving the page. */
   function play(a: Answer | null) {
     speaking.current = null;
@@ -418,7 +425,10 @@ export function JarvisTalk({
     // Hold Hey Jarvis from before the first sound until this answer ends, fails or is stopped.
     speaking.current = el;
     holdWake();
+    // Held until this answer ends or stops, also after leaving the page (jarvis-carry).
+    const release = takeFloor(() => el.pause());
     const done = () => {
+      release();
       if (mounted.current && player.current === el) setTalking(false);
       if (speaking.current !== el) return;
       speaking.current = null;
@@ -785,7 +795,7 @@ export function JarvisTalk({
 
   return (
     <>
-      <section className={`jv-deck${answer?.mood ? ` lv-${answer.mood.level}` : ""}`} aria-label="Ask Jarvis">
+      <section className={`jv-deck${answer?.mood ? ` lv-${answer.mood.level}` : ""}`} aria-label="Ask Jarvis" data-jarvis-ignore>
         <button
           type="button"
           className="jv-deck-orb"

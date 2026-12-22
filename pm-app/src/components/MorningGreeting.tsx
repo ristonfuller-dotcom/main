@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { floorTaken, takeFloor } from "./jarvis-floor";
 import { playAwakening } from "./awakening";
 import { playAngelChoir, playCrystalShimmer, playDeepSpace } from "./ethereal";
 import {
@@ -126,7 +127,6 @@ export type Playing = Promise<boolean> & { stop: () => void };
  * finished, failed, or been stopped.
  */
 export function playGreeting(plan: GreetingPlan, opts: { ctx?: Ctx | null; onEnd?: () => void } = {}): Playing {
-  stopGreeting();
   const timers: number[] = [];
   const stoppers: (() => void)[] = [];
   // Resolves once the opening music has fully faded out, so the end of the voice doesn't cut it off.
@@ -154,11 +154,14 @@ export function playGreeting(plan: GreetingPlan, opts: { ctx?: Ctx | null; onEnd
     }
     ctx?.close().catch(() => {});
     if (current === me) current = null;
+    release();
     settle(false);
     opts.onEnd?.();
   };
   const me = { stop: finish };
   current = me;
+  // Stops any greeting, briefing or answer already playing.
+  const release = takeFloor(finish);
   const playing = Object.assign(started, { stop: finish });
 
   // These have to start during the click itself on some phones.
@@ -270,6 +273,9 @@ export function playGreeting(plan: GreetingPlan, opts: { ctx?: Ctx | null; onEnd
 /** Fired on window when the morning greeting has finished (or failed), so the briefing can follow. */
 export const GREETING_ENDED = "jm:greeting-ended";
 
+/** Fire this from a click to start the morning greeting if it's due. */
+export const START_GREETING = "jm:start-greeting";
+
 /** True when this device would play the morning greeting on the next click. */
 export function greetingPending(): boolean {
   try {
@@ -308,6 +314,8 @@ export function MorningGreeting({ fullName, audioUrl }: { fullName: string | nul
         if (!attempt && !gone) cleanup(); // greeted in another tab, switched off, or past noon
         return void ctx?.close().catch(() => {});
       }
+      // Jarvis is already talking (here or in another tab): never over him. A later click can start it.
+      if (floorTaken()) return void ctx?.close().catch(() => {});
       tries++;
       const line = greetingLine(fullName, "morning");
       setShown(line);
@@ -350,10 +358,15 @@ export function MorningGreeting({ fullName, audioUrl }: { fullName: string | nul
       if (t?.closest("input, select, textarea, label, [contenteditable='true'], [data-jarvis-ignore]")) return;
       start(newContext());
     };
-    const cleanup = () => window.removeEventListener("click", onClick, true);
+    const onAsked = () => start(newContext());
+    const cleanup = () => {
+      window.removeEventListener("click", onClick, true);
+      window.removeEventListener(START_GREETING, onAsked);
+    };
 
     if (audioUrl) void preloadAudio(audioUrl).catch(() => {});
     void preloadAudio(liveUrl()).catch(() => {});
+    window.addEventListener(START_GREETING, onAsked);
     window.addEventListener("click", onClick, true); // the first click plays it (and retries if a try fails)
     const probe = newContext();
     const active = (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation?.hasBeenActive;
