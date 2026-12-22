@@ -1,6 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { JarvisOrb, type OrbState } from "./JarvisOrb";
+import { JarvisStage, type StagePanel } from "./JarvisStage";
+import { cue } from "./jarvis-sound";
+import { OPEN_BRIEFING } from "./JarvisBriefing";
 import {
   browserTabLock,
   CANT_LISTEN,
@@ -47,7 +51,10 @@ function pickMime(): string {
   return "";
 }
 
-export function JarvisTalk({ ownerId }: { ownerId: string }) {
+export type DeckStats = { jobs: number; late: number; bills: number };
+type Wx = { place: string; tempF: number | null; gustMph: number | null; alert: string | null };
+
+export function JarvisTalk({ ownerId, stats }: { ownerId: string; stats?: DeckStats }) {
   const [state, setState] = useState<State>("idle");
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -55,6 +62,13 @@ export function JarvisTalk({ ownerId }: { ownerId: string }) {
   const [muted, setMuted] = useState(false);
   const [blocked, setBlocked] = useState(false);
   const [seconds, setSeconds] = useState(0);
+  const [talking, setTalking] = useState(false);
+  const [voice, setVoice] = useState<HTMLAudioElement | null>(null);
+  const [stage, setStage] = useState(false);
+  const [sheet, setSheet] = useState(false);
+  const [wx, setWx] = useState<Wx | null>(null);
+  const holdStart = useRef(0);
+  const stopWhenReady = useRef(false);
   const recorder = useRef<MediaRecorder | null>(null);
   const stream = useRef<MediaStream | null>(null);
   const timer = useRef<number | null>(null);
@@ -94,6 +108,20 @@ export function JarvisTalk({ ownerId }: { ownerId: string }) {
       player.current?.pause();
       player.current = null;
       speaking.current = null;
+    };
+  }, []);
+
+  // The weather readout on the deck (free, from the National Weather Service).
+  useEffect(() => {
+    let gone = false;
+    fetch("/jarvis/weather", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((w) => {
+        if (!gone && w && !w.error) setWx(w as Wx);
+      })
+      .catch(() => {});
+    return () => {
+      gone = true;
     };
   }, []);
 
@@ -281,13 +309,19 @@ export function JarvisTalk({ ownerId }: { ownerId: string }) {
     player.current?.pause();
     player.current = null;
     setBlocked(false);
+    setTalking(false);
     if (!a?.audio || mutedNow.current || !mounted.current) return holdWake();
     const el = new Audio(`data:audio/mpeg;base64,${a.audio}`);
     player.current = el;
+    setVoice(el);
+    el.addEventListener("playing", () => {
+      if (mounted.current && player.current === el) setTalking(true);
+    });
     // Hold Hey Jarvis from before the first sound until this answer ends, fails or is stopped.
     speaking.current = el;
     holdWake();
     const done = () => {
+      if (mounted.current && player.current === el) setTalking(false);
       if (speaking.current !== el) return;
       speaking.current = null;
       holdWake();
@@ -310,6 +344,7 @@ export function JarvisTalk({ ownerId }: { ownerId: string }) {
     request.current = ctrl;
     setState("thinking");
     setError(null);
+    cue("sent");
     try {
       const res = await fetch("/jarvis", { method: "POST", body, signal: ctrl.signal });
       const json = (await res.json().catch(() => ({}))) as Partial<Answer> & { error?: string };
@@ -323,6 +358,7 @@ export function JarvisTalk({ ownerId }: { ownerId: string }) {
       // Refused as not the owner: maybe signed out or someone else, maybe a hiccup. Check before listening on.
       if ((res.status === 401 || res.status === 404) && recall(wakeKey)) session.current?.check(true);
       if (!res.ok || json.error) {
+        cue("error");
         setError(json.error || "Jarvis didn't answer. Try again.");
         return;
       }
@@ -334,9 +370,16 @@ export function JarvisTalk({ ownerId }: { ownerId: string }) {
         voiceError: json.voiceError ?? null,
       };
       setAnswer(a);
+      setSheet(true);
+      // Long reports go full screen; a short answer stays on the deck.
+      if (/status report|catch me up|weekly update/i.test(a.question)) setStage(true);
+      if (!a.audio || mutedNow.current) cue("answer");
       play(a);
     } catch {
-      if (mounted.current) setError("Couldn't reach Job Manager. Check the connection.");
+      if (mounted.current) {
+        cue("error");
+        setError("Couldn't reach Job Manager. Check the connection.");
+      }
     } finally {
       busy.current = false;
       if (request.current === ctrl) request.current = null;
@@ -400,6 +443,12 @@ export function JarvisTalk({ ownerId }: { ownerId: string }) {
       rec.start();
       setSeconds(0);
       setState("listening");
+      cue("listen");
+      if (stopWhenReady.current) {
+        // Hold-to-talk was already let go while the mic was starting.
+        stopWhenReady.current = false;
+        window.setTimeout(stopListening, 600);
+      }
       const began = Date.now();
       timer.current = window.setInterval(() => {
         const s = Math.floor((Date.now() - began) / 1000);
@@ -453,85 +502,245 @@ export function JarvisTalk({ ownerId }: { ownerId: string }) {
     }
   }
 
-  const mic =
-    state === "asking" ? "Allow the microphone…" : state === "listening" ? `Listening… ${MAX_SECONDS - seconds}s · tap to send` : state === "thinking" ? "Thinking…" : "Ask Jarvis";
+  const orb: OrbState =
+    state === "listening" || state === "asking" ? "listening" : state === "thinking" ? "thinking" : talking ? "speaking" : muted ? "muted" : "idle";
+  const label =
+    state === "asking"
+      ? "Allow the microphone"
+      : state === "listening"
+        ? `Listening · ${MAX_SECONDS - seconds}s`
+        : state === "thinking"
+          ? "Working"
+          : talking
+            ? "Speaking"
+            : muted
+              ? "Muted"
+              : "Standing by";
+  const caption =
+    state === "listening"
+      ? "I\u2019m listening, sir."
+      : state === "thinking"
+        ? "One moment, sir."
+        : answer?.spoken || answer?.screen.split("\n")[0] || greeting();
+  const micText = state === "listening" ? "Send" : state === "thinking" ? "Working…" : state === "asking" ? "Allow mic…" : talking ? "Stop" : "Talk";
+  const lines = answer ? answer.screen.split("\n").map((l) => l.trim()).filter(Boolean) : [];
+
+  /** The ring and the Talk button: tap to start, tap to send; while Jarvis talks, tap to stop him. */
+  function onTalk() {
+    if (talking) {
+      player.current?.pause();
+      return;
+    }
+    if (state === "listening") stopListening();
+    else if (state === "idle") void startListening();
+  }
+
+  // Phone: hold the button to talk, let go to send. A quick tap works like Talk.
+  function holdDown(e: React.PointerEvent) {
+    if (e.button !== 0) return;
+    holdStart.current = Date.now();
+    stopWhenReady.current = false;
+    if (talking) return player.current?.pause();
+    if (state === "idle") void startListening();
+  }
+  function holdUp() {
+    const held = Date.now() - holdStart.current;
+    holdStart.current = 0;
+    if (held < 400) return; // a tap: keep listening until the next tap
+    if (recorder.current) stopListening();
+    else if (starting.current) stopWhenReady.current = true;
+  }
+
+  const stagePanels: StagePanel[] = lines.slice(0, 6).map((l, i) => {
+    const [head, ...rest] = l.replace(/^[-•*]\s*/, "").split(/:\s+/);
+    return rest.length && head.length < 40
+      ? { key: String(i), label: head.toUpperCase(), value: rest.join(": "), match: wordMatch(head) }
+      : { key: String(i), label: `${i + 1}`, value: l.replace(/^[-•*]\s*/, "") };
+  });
 
   return (
-    <section className="card jarvis-talk" aria-label="Ask Jarvis">
-      <div className="jarvis-row">
+    <>
+      <section className="jv-deck" aria-label="Ask Jarvis">
+        <button type="button" className="jv-deck-orb" onClick={onTalk} disabled={state === "thinking" || state === "asking"} aria-label={talking ? "Stop Jarvis" : state === "listening" ? "Send the question" : "Talk to Jarvis"}>
+          <JarvisOrb state={orb} size={200} audio={voice} />
+        </button>
+        <div className="jv-deck-main">
+          <div className="jv-deck-top">
+            <span className={`jv-mono jv-state-${orb}`} role="status">
+              JARVIS · {label.toUpperCase()}
+            </span>
+            {wakeOn ? (
+              <span className={`jv-mono wake-state ${wakeStatus}`}>
+                <i className="wake-dot" aria-hidden="true" />
+                {wakeLabel(wakeStatus).toUpperCase()}
+              </span>
+            ) : null}
+          </div>
+          <p className="jv-caption">{caption}</p>
+          <div className="jv-readouts">
+            <div>
+              <span className="jv-mono">{wx ? wx.place.toUpperCase() : "WEATHER"}</span>
+              <strong className="tone-cold">
+                {wx?.tempF != null ? `${wx.tempF}°` : "–"}
+                {wx?.gustMph ? <small> gusts {wx.gustMph}</small> : null}
+              </strong>
+              {wx?.alert ? <em>{wx.alert}</em> : null}
+            </div>
+            {stats ? (
+              <>
+                <div>
+                  <span className="jv-mono">JOBS ACTIVE</span>
+                  <strong>{stats.jobs}</strong>
+                </div>
+                <div>
+                  <span className="jv-mono">RUNNING LATE</span>
+                  <strong className={stats.late ? "tone-warn" : ""}>{stats.late}</strong>
+                </div>
+                <div>
+                  <span className="jv-mono">BILLS TO APPROVE</span>
+                  <strong className={stats.bills ? "tone-gold" : ""}>{stats.bills}</strong>
+                </div>
+              </>
+            ) : null}
+          </div>
+          <div className="jv-controls">
+            <button type="button" className={`jv-sq is-gold jv-talk${state === "listening" ? " is-live" : ""}`} onClick={onTalk} disabled={state === "thinking" || state === "asking"} aria-pressed={state === "listening"}>
+              {micText}
+            </button>
+            <form onSubmit={askTyped} className="jv-typed">
+              <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="…or type a question" maxLength={500} disabled={state !== "idle"} aria-label="Type a question for Jarvis" />
+              <button type="submit" className="jv-sq" disabled={state !== "idle" || !typed.trim()}>
+                Ask
+              </button>
+            </form>
+            <button type="button" className="jv-sq" onClick={toggleMute} aria-pressed={muted}>
+              {muted ? "Unmute" : "Mute"}
+            </button>
+          </div>
+          <div className="jv-samples" aria-label="Sample questions">
+            {SAMPLES.map((q) => (
+              <button key={q} type="button" className="jv-sq is-line" onClick={() => askSample(q)} disabled={state !== "idle"}>
+                {q}
+              </button>
+            ))}
+            <button type="button" className="jv-sq is-line" onClick={() => window.dispatchEvent(new Event(OPEN_BRIEFING))}>
+              Morning briefing
+            </button>
+          </div>
+          <div className="jv-wake">
+            <label className="jv-switch">
+              <input type="checkbox" role="switch" checked={wakeOn} onChange={() => void toggleWake()} />
+              <span>Hey Jarvis{wakeOn ? ": say \u201cHey Jarvis,\u201d then your question" : ""}</span>
+            </label>
+          </div>
+          {wakeNote ? <p className="jv-note">{wakeNote}</p> : null}
+          {error ? <p className="jv-note jv-err">{error}</p> : null}
+        </div>
+      </section>
+
+      {answer ? (
+        <section className="jv-readout" aria-label="Jarvis's answer">
+          <div className="jv-readout-top jv-mono">
+            <span>{answer.question ? `YOU ASKED · \u201c${answer.question.toUpperCase()}\u201d` : "JARVIS"}</span>
+            <span className="jv-readout-actions">
+              {answer.audio && !muted ? (
+                <button type="button" className="linklike" onClick={() => play(answer)}>
+                  {blocked ? "PLAY ▸" : "REPLAY ▸"}
+                </button>
+              ) : null}
+              {lines.length > 1 ? (
+                <button type="button" className="linklike" onClick={() => setStage(true)}>
+                  FULL SCREEN ⤢
+                </button>
+              ) : null}
+            </span>
+          </div>
+          {lines.map((l, i) => (
+            <p key={i} className="jv-readout-row">
+              {l}
+            </p>
+          ))}
+          {answer.voiceError ? <p className="jv-note">{answer.voiceError}</p> : null}
+        </section>
+      ) : null}
+
+      {/* Phone: hold-to-talk bar above the tabs, and the answer slides up over the page. */}
+      {sheet && answer && !stage ? (
+        <section className="jv-sheet" aria-label="Jarvis's answer">
+          <div className="jv-mono jv-sheet-top">
+            <span>{answer.question ? `YOU ASKED · ${answer.question.toUpperCase()}` : "JARVIS"}</span>
+            <button type="button" className="jarvis-x" onClick={() => setSheet(false)} aria-label="Close the answer">
+              ✕
+            </button>
+          </div>
+          <p className="jv-sheet-said">{answer.spoken || lines[0]}</p>
+          {lines.length > 1 ? (
+            <div className="jv-sheet-rows">
+              {lines.slice(answer.spoken ? 0 : 1, 6).map((l, i) => (
+                <p key={i}>{l}</p>
+              ))}
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+      <div className="jv-dock" data-jarvis-ignore>
+        <JarvisOrb state={orb} size={60} audio={voice} />
+        <div className="jv-dock-text">
+          <span className={`jv-mono jv-state-${orb}`}>JARVIS · {label.toUpperCase()}</span>
+          <span>{caption}</span>
+        </div>
         <button
           type="button"
-          className={`btn jarvis-mic${state === "listening" ? " on" : ""}`}
-          onClick={state === "listening" ? stopListening : startListening}
+          className={`jv-sq is-gold jv-hold${state === "listening" ? " is-live" : ""}`}
+          onPointerDown={holdDown}
+          onPointerUp={holdUp}
+          onPointerCancel={holdUp}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              onTalk();
+            }
+          }}
+          onContextMenu={(e) => e.preventDefault()}
           disabled={state === "thinking" || state === "asking"}
-          aria-pressed={state === "listening"}
+          aria-label={state === "listening" ? "Let go or tap to send" : talking ? "Stop Jarvis" : "Hold to talk to Jarvis"}
         >
-          🎙 {mic}
-        </button>
-        <form onSubmit={askTyped} className="jarvis-typed">
-          <input
-            value={typed}
-            onChange={(e) => setTyped(e.target.value)}
-            placeholder="…or type a question"
-            maxLength={500}
-            disabled={state !== "idle"}
-            aria-label="Type a question for Jarvis"
-          />
-          <button type="submit" className="btn" disabled={state !== "idle" || !typed.trim()}>
-            Ask
-          </button>
-        </form>
-        <button type="button" className="btn small" onClick={toggleMute} aria-pressed={muted}>
-          {muted ? "Unmute" : "Mute"}
+          {state === "listening" ? "Let go\nto send" : talking ? "Stop" : "Hold\nto talk"}
         </button>
       </div>
-      <div className="jarvis-wake">
-        <label className="check small">
-          <input
-            type="checkbox"
-            role="switch"
-            checked={wakeOn}
-            onChange={() => void toggleWake()}
-          />
-          Hey Jarvis
-        </label>
-        {wakeOn ? (
-          <span className={`small wake-state ${wakeStatus}`} role="status">
-            <i className="wake-dot" aria-hidden="true" />
-            {wakeLabel(wakeStatus)}
-          </span>
-        ) : null}
-      </div>
-      {wakeNote ? <p className="muted small">{wakeNote}</p> : null}
-      {state === "idle" ? (
-        <div className="jarvis-samples" aria-label="Sample questions">
-          <span className="muted small">{wakeOn ? "Say \u201cHey Jarvis,\u201d then one of these, or tap:" : "Try:"}</span>
-          {SAMPLES.map((q) => (
-            <button key={q} type="button" className="btn small jarvis-sample" onClick={() => askSample(q)}>
-              {q}
-            </button>
-          ))}
-        </div>
-      ) : null}
-      {error ? <p className="error">{error}</p> : null}
-      {answer ? (
-        <div className="jarvis-answer">
-          {answer.question ? <p className="muted">You: {answer.question}</p> : null}
-          <p style={{ whiteSpace: "pre-line" }}>{answer.screen}</p>
-          <p className="muted small">
-            {answer.audio && !muted ? (
-              <button type="button" className="btn small" onClick={() => play(answer)}>
-                {blocked ? "▶ Play Jarvis" : "Replay"}
+
+      {stage && answer ? (
+        <JarvisStage
+          title={answer.question || "Answer"}
+          script={answer.spoken || answer.screen}
+          panels={stagePanels}
+          audio={voice}
+          orb={orb}
+          onClose={() => setStage(false)}
+          controls={
+            answer.audio && !muted ? (
+              <button type="button" className="jv-sq" onClick={() => (talking ? player.current?.pause() : play(answer))}>
+                {talking ? "Stop" : "Replay"}
               </button>
-            ) : null}
-            {answer.voiceError ? <span> {answer.voiceError}</span> : null}
-          </p>
-        </div>
-      ) : (
-        <p className="muted small">Ask about your jobs, schedule, list, subs, bids or costs. Jarvis can look things up but can&apos;t change anything.</p>
-      )}
-    </section>
+            ) : null
+          }
+        />
+      ) : null}
+    </>
   );
+}
+
+/** Lights a panel when Jarvis says its first real word ("Hillside", "Bills"). */
+function wordMatch(head: string): RegExp | undefined {
+  const w = head.split(/\s+/).find((x) => x.length > 2);
+  return w ? new RegExp(`\\b${w.replace(/[^A-Za-z0-9]/g, "")}`, "i") : undefined;
+}
+
+/** Good morning / afternoon / evening, by the clock in Alaska. */
+function greeting(): string {
+  const h = Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/Anchorage", hour: "numeric", hour12: false }).format(new Date())) % 24;
+  const part = h < 12 ? "morning" : h < 17 ? "afternoon" : "evening";
+  return `Good ${part}, sir. What can I do for you?`;
 }
 
 function remember(key: string, on: boolean) {
