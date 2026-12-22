@@ -73,14 +73,26 @@ export async function saveTask(fd: FormData) {
   go(projectId, "schedule", error?.message, ok);
 }
 
-export async function setTaskStatus(fd: FormData) {
+/**
+ * Set a task's % done from the schedule list. Returns a message instead of
+ * redirecting so the screen stays on that task. The % drives the status
+ * (0 = not started, 100 = done); see the database trigger.
+ */
+export async function setTaskPercent(projectId: string, id: string, percent: number): Promise<{ error?: string }> {
   await requireStaff();
+  if (!Number.isFinite(percent)) return { error: "Pick a % done." };
   const supabase = await createClient();
-  // The % done drives the status (0 = not started, 100 = done); see the database trigger.
-  const pct = text(fd, "percent");
-  const change = pct !== null ? { percent_complete: Math.min(100, Math.max(0, Math.round(num(fd, "percent")))) } : { status: text(fd, "status") };
-  const { error } = await supabase.from("schedule_tasks").update(change).eq("id", text(fd, "id")!);
-  go(pid(fd), "schedule", error?.message);
+  const { data, error } = await supabase
+    .from("schedule_tasks")
+    .update({ percent_complete: Math.min(100, Math.max(0, Math.round(percent))) })
+    .eq("id", id)
+    .eq("project_id", projectId)
+    .select("id");
+  if (error) return { error: error.message };
+  if (!data?.length) return { error: "Task not found. Refresh the page." };
+  revalidatePath(`/projects/${projectId}/schedule`);
+  revalidatePath(`/projects/${projectId}`);
+  return {};
 }
 
 /**
