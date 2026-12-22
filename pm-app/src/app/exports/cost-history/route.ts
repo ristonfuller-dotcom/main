@@ -4,7 +4,7 @@ import { toCsv } from "@/lib/qbo";
 import { createClient } from "@/lib/supabase/server";
 import { loadHistory } from "@/lib/cost-history-load";
 import { dollarsPerSf, pickJobs, tradeRows, type JobSummary } from "@/lib/cost-history";
-import { COST_GROUPS } from "@/lib/cost-groups";
+import { JOB_COST_TYPES, TYPE_LABEL } from "@/lib/cost-groups";
 import { todayLocal } from "@/lib/format";
 
 /** Cost history as a spreadsheet: one row per job and cost type or trade, with $ and $/sf. Same filters as the page. */
@@ -29,8 +29,9 @@ export async function GET(req: Request) {
   const trades = tradeRows(jobs);
   const rows: unknown[][] = [["Job", "Building type", "Status", "Sq ft", "Kind", "Section", "Name", "Dollars", "$/sf"]];
   for (const j of jobs) {
-    for (const g of COST_GROUPS) if (j.byGroup[g]) rows.push(line(j, "Cost type", "", g, j.byGroup[g]));
+    for (const g of JOB_COST_TYPES) if (j.byType[g]) rows.push(line(j, "Cost type", "", TYPE_LABEL[g], j.byType[g]));
     rows.push(line(j, "Cost type", "", "Build cost, all-in", j.buildCost));
+    if (j.notJobCost) rows.push(line(j, "Left out", "", TYPE_LABEL.not_job_cost, j.notJobCost));
     for (const t of trades) {
       const v = t.perJob.get(j.id);
       if (v) rows.push(line(j, "Trade", t.section, t.trade, v));

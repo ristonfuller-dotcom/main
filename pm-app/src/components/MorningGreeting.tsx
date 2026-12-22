@@ -5,6 +5,7 @@ import { playAwakening } from "./awakening";
 import { playAngelChoir, playCrystalShimmer, playDeepSpace } from "./ethereal";
 import {
   GREET_DAY_KEY,
+  GREET_NEXT_KEY,
   GREET_OFF_KEY,
   GREET_SOUND_KEY,
   type GreetSound,
@@ -40,7 +41,8 @@ export function savedSound(): GreetSound {
  * play the owner's opening music (or the built-in sound picked in Settings), and once it has
  * finished, Jarvis's morning voice: the owner's uploaded recording.
  * At the evening shutdown the owner presses Good night and the good night recording plays.
- * Job Manager never uses a computer voice: every spoken word is one of the owner's Jarvis recordings.
+ * The greeting and good night are only ever the owner's own recordings (Ask Jarvis on Today answers
+ * questions in the Jarvis voice through ElevenLabs; see JarvisTalk).
  * Browsers don't let a page make sound until you tap or click it once, so if sound is still
  * blocked the morning greeting waits for the first click on the page (not on a form field).
  * "Already greeted today" is only marked once something actually starts playing.
@@ -249,7 +251,9 @@ export function MorningGreeting({ fullName, audioUrl, voiceUrl }: { fullName: st
     }
     const off = () => store.getItem(GREET_OFF_KEY) === "1";
     // Rechecked at the moment of playing, so a second tab that already greeted stays quiet.
-    const due = () => !off() && store.getItem(GREET_DAY_KEY) !== alaskaDay() && isMorning(alaskaHour());
+    // "Play on next open" plays at any hour; otherwise once a morning.
+    const asked = () => store.getItem(GREET_NEXT_KEY) === "1";
+    const due = () => !off() && (asked() || (store.getItem(GREET_DAY_KEY) !== alaskaDay() && isMorning(alaskaHour())));
     if (!due()) return;
 
     const MAX_TRIES = 3; // per page load; a failed morning is never marked, so a reload can try again
@@ -274,6 +278,7 @@ export function MorningGreeting({ fullName, audioUrl, voiceUrl }: { fullName: st
           // Only now is this morning used up.
           try {
             store.setItem(GREET_DAY_KEY, alaskaDay());
+            store.removeItem(GREET_NEXT_KEY);
           } catch {}
           cleanup();
         } else if (tries >= MAX_TRIES) cleanup();

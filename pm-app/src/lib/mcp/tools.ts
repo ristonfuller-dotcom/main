@@ -11,7 +11,7 @@ import { jobProgress, type ProgressTask } from "@/lib/schedule";
 import { myList, needsAttention } from "@/lib/today";
 import { buildBudget } from "@/lib/budget";
 import { benchByTrade, scorecards, tradeGroup, type ScorecardData, type Scorecard } from "@/lib/scorecard";
-import { COST_GROUPS, costGroup, type CostGroup } from "@/lib/cost-groups";
+import { COST_TYPE_NAMES, TYPE_LABEL, defaultType, parseCostTypes, rowPortions } from "@/lib/cost-groups";
 
 export const MAX_ROWS = 200;
 
@@ -282,18 +282,7 @@ const getJob: Tool = {
         [id],
       );
       // Projected final cost, the same math as the app's Budget page.
-      const budget = buildBudget({
-        lines: await rows(tx, "select id, name, category, sort, budgeted_cost, committed_cost, source, finished from public.budget_lines where project_id = $1 order by sort, created_at", [id]),
-        costs: await rows(tx, "select budget_line_id, category, amount from public.cost_entries where project_id = $1", [id]),
-        drawLines: await rows(
-          tx,
-          "select dl.budget_line_id, dl.amount from public.draw_lines dl join public.draws d on d.id = dl.draw_id where d.project_id = $1 and d.status in ('submitted', 'funded')",
-          [id],
-        ),
-        contracts: await rows(tx, "select id, budget_line_id, amount from public.subcontracts where project_id = $1", [id]),
-        billedInvoices: await rows(tx, "select subcontract_id, amount from public.sub_invoices where project_id = $1 and status in ('approved', 'paid')", [id]),
-        jobDone: job.status === "done",
-      });
+      const budget = await jobBudget(tx, id as string);
       const f = budget.forecast;
       return {
         today,
@@ -787,7 +776,7 @@ const perSf = (amount: number, sf: number | null) => (sf && sf > 0 ? r2(amount /
 /** One job's budget rows, the same numbers as its Budget page. */
 async function jobBudget(tx: Transaction, projectId: string) {
   const lines = await rows(tx, "select id, name, category, sort, budgeted_cost, committed_cost, source, finished from public.budget_lines where project_id = $1 order by sort, created_at", [projectId]);
-  const costs = await rows(tx, "select budget_line_id, category, amount from public.cost_entries where project_id = $1", [projectId]);
+  const costs = await rows(tx, "select budget_line_id, category, cost_type, amount from public.cost_entries where project_id = $1", [projectId]);
   const drawLines = await rows(
     tx,
     `select dl.budget_line_id, dl.amount from public.draw_lines dl join public.draws d on d.id = dl.draw_id
@@ -804,7 +793,7 @@ const getJobCosts: Tool = {
   name: "get_job_costs",
   title: "Job costs",
   description:
-    "What one job cost: budget, committed (signed sub contracts), spent and left per cost category, the same numbers as the job's Budget page. Also totals by cost type (construction, site running costs, loan and financing, insurance and taxes, land, after move-in), dollars per square foot, and the vendors paid the most.",
+    "What one job cost: budget, committed (signed sub contracts), spent and left per cost category, the same numbers as the job's Budget page. Also totals by cost type (land, hard costs, soft costs, interest, loan fees and financing, insurance and taxes, site running costs), dollars per square foot, and the vendors paid the most. Costs marked Not job cost (rental operations) are left out of every number and shown apart under not_job_cost.",
   inputSchema: {
     type: "object",
     properties: { job: { type: "string", description: "Job number (12 or #12), id, or part of its name or address." } },
@@ -819,18 +808,10 @@ const getJobCosts: Tool = {
       const [p] = await rows(tx, "select id, number, name, status, square_feet, units, project_type from public.projects where id = $1", [id]);
       const sf = p.square_feet ? Number(p.square_feet) : null;
       const b = await jobBudget(tx, id as string);
-      const groups = new Map<CostGroup, { budget: number; spent: number }>();
-      for (const r of b.rows) {
-        const g = costGroup(r.category ?? r.label);
-        const t = groups.get(g) ?? { budget: 0, spent: 0 };
-        t.budget += r.budget;
-        t.spent += r.actual;
-        groups.set(g, t);
-      }
       const vendors = await rows(
         tx,
         `select coalesce(nullif(trim(vendor), ''), 'No vendor') as vendor, sum(amount)::float8 as total, count(*)::int as bills
-           from public.cost_entries where project_id = $1 group by 1 order by 2 desc limit 15`,
+           from public.cost_entries where project_id = $1 and public.cost_counts(category, cost_type) group by 1 order by 2 desc limit 15`,
         [id],
       );
       return {
@@ -844,21 +825,28 @@ const getJobCosts: Tool = {
           link: link(ctx, `/projects/${id}/budget`),
         },
         totals: { ...b.totals, spent: b.totals.actual, spent_per_sf: perSf(b.totals.actual, sf), budget_per_sf: perSf(b.totals.budget, sf) },
-        by_cost_type: COST_GROUPS.filter((g) => groups.has(g)).map((g) => ({
-          cost_type: g,
-          budget: r2(groups.get(g)!.budget),
-          spent: r2(groups.get(g)!.spent),
-          spent_per_sf: perSf(groups.get(g)!.spent, sf),
-        })),
-        categories: b.rows.slice(0, MAX_ROWS).map((r) => ({
-          category: r.label,
-          cost_type: costGroup(r.category ?? r.label),
-          budget: r.budget,
-          committed: r.committed,
-          spent: r.actual,
-          left: r.remaining,
-          spent_per_sf: perSf(r.actual, sf),
-        })),
+        by_cost_type: b.byType
+          .filter((t) => t.budget || t.spent)
+          .map((t) => ({ cost_type: TYPE_LABEL[t.type], budget: t.budget, spent: t.spent, spent_per_sf: perSf(t.spent, sf) })),
+        categories: b.rows.slice(0, MAX_ROWS).map((r) => {
+          const types = Object.entries(r.spentByType).filter(([, v]) => v);
+          return {
+            category: r.label,
+            cost_type: TYPE_LABEL[defaultType(r.label)],
+            budget: r.budget,
+            committed: r.committed,
+            spent: r.actual,
+            left: r.remaining,
+            spent_per_sf: perSf(r.actual, sf),
+            // Only when some of this category's bills were moved to another type.
+            ...(types.length > 1 || (types.length === 1 && types[0][0] !== defaultType(r.label))
+              ? { spent_by_type: Object.fromEntries(types.map(([t, v]) => [TYPE_LABEL[t as keyof typeof TYPE_LABEL], v])) }
+              : {}),
+          };
+        }),
+        not_job_cost: b.excluded.count || b.excluded.budget
+          ? { note: "Left out of every number above.", spent: b.excluded.actual, budget: b.excluded.budget, bills: b.excluded.count }
+          : undefined,
         top_vendors: vendors,
         note: sf ? undefined : "This job has no square feet entered, so there are no per-sf numbers.",
       };
@@ -869,12 +857,12 @@ const compareCosts: Tool = {
   name: "compare_costs",
   title: "Compare costs across jobs",
   description:
-    "Dollars per square foot across jobs: each job's total and construction cost per sf, and, when a category is given (for example drywall, framing, concrete), what that category cost on each job and per sf, with the average. By default only jobs marked for pricing in the bid helper; jobs: all for every job with square feet.",
+    "Dollars per square foot across jobs: each job's total and hard cost per sf, and, when a category is given (for example drywall, framing, concrete), what that category cost on each job and per sf, with the average. By default only jobs marked for pricing in the bid helper; jobs: all for every job with square feet.",
   inputSchema: {
     type: "object",
     properties: {
       category: { type: "string", description: "Part of a cost category name, e.g. drywall. Leave out for totals only." },
-      cost_type: { type: "string", enum: [...COST_GROUPS], description: "Only this cost type." },
+      cost_type: { type: "string", enum: COST_TYPE_NAMES, description: "Only this cost type. Construction means hard + soft costs; Loan and financing means interest + loan fees." },
       jobs: { type: "string", enum: ["pricing", "all"], description: "pricing (default) = jobs ticked 'use in the bid helper'; all = every job." },
     },
     additionalProperties: false,
@@ -882,8 +870,9 @@ const compareCosts: Tool = {
   run: (a, ctx) =>
     asUser(ctx.userId, async (tx) => {
       const category = str(a, "category", 80)?.toLowerCase();
-      const type = str(a, "cost_type");
-      if (type && !(COST_GROUPS as readonly string[]).includes(type)) throw new ToolInputError(`cost_type must be one of: ${COST_GROUPS.join(", ")}.`);
+      const typeName = str(a, "cost_type");
+      const types = typeName ? parseCostTypes(typeName) : null;
+      if (typeName && !types) throw new ToolInputError(`cost_type must be one of: ${COST_TYPE_NAMES.join(", ")}.`);
       const which = str(a, "jobs") ?? "pricing";
       if (!["pricing", "all"].includes(which)) throw new ToolInputError("jobs must be pricing or all.");
       const jobs = await rows(
@@ -901,12 +890,15 @@ const compareCosts: Tool = {
         }
         const b = await jobBudget(tx, j.id as string);
         const useBudget = j.pricing_basis === "budget";
-        const val = (r: { budget: number; actual: number }) => (useBudget ? r.budget : r.actual);
-        const keep = b.rows.filter((r) => !type || costGroup(r.category ?? r.label) === type);
-        const total = keep.reduce((s, r) => s + val(r), 0);
-        const construction = b.rows.filter((r) => costGroup(r.category ?? r.label) === "Construction").reduce((s, r) => s + val(r), 0);
-        const hits = category ? keep.filter((r) => r.label.toLowerCase().includes(category)) : [];
-        const catTotal = hits.reduce((s, r) => s + val(r), 0);
+        // A row's dollars in the wanted types: its budget goes by the category's type; what was spent, by each bill's type.
+        const val = (r: (typeof b.rows)[number], want: string[] | null) =>
+          useBudget
+            ? !want || want.includes(defaultType(r.label)) ? r.budget : 0
+            : rowPortions(r, r.actual).filter((p) => !want || want.includes(p.type)).reduce((s, p) => s + p.amount, 0);
+        const total = b.rows.reduce((s, r) => s + val(r, types), 0);
+        const hard = b.rows.reduce((s, r) => s + val(r, ["hard"]), 0);
+        const hits = category ? b.rows.filter((r) => r.label.toLowerCase().includes(category) && (!types || types.includes(defaultType(r.label)) || val(r, types))) : [];
+        const catTotal = hits.reduce((s, r) => s + val(r, types), 0);
         out.push({
           job: `#${j.number} ${j.name}`,
           status: PROJECT_STATUS_LABEL[j.status as ProjectStatus] ?? j.status,
@@ -915,7 +907,7 @@ const compareCosts: Tool = {
           numbers_from: useBudget ? "budget" : "actual costs",
           total: r2(total),
           total_per_sf: perSf(total, sf),
-          construction_per_sf: perSf(construction, sf),
+          hard_cost_per_sf: perSf(hard, sf),
           ...(category
             ? { category_matches: hits.map((h) => h.label), category_total: r2(catTotal), category_per_sf: catTotal ? perSf(catTotal, sf) : null }
             : {}),

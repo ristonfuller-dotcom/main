@@ -12,7 +12,7 @@ import {
   typeAverages,
   type JobSummary,
 } from "@/lib/cost-history";
-import { COST_GROUPS, GROUP_HELP } from "@/lib/cost-groups";
+import { JOB_COST_TYPES, TYPE_HELP, TYPE_LABEL } from "@/lib/cost-groups";
 import { money } from "@/lib/format";
 import { saveJobFacts } from "./actions";
 
@@ -70,7 +70,7 @@ export default async function CostHistoryPage({ searchParams }: { searchParams: 
   if (narrowed) for (const j of jobs) query.append("jobs", j.id);
   const back = `/cost-history${query.size ? `?${query}` : ""}`;
 
-  const groupsShown = COST_GROUPS.filter((g) => jobs.some((j) => j.byGroup[g]));
+  const groupsShown = JOB_COST_TYPES.filter((g) => jobs.some((j) => j.byType[g]));
 
   return (
     <>
@@ -169,8 +169,8 @@ export default async function CostHistoryPage({ searchParams }: { searchParams: 
                   <th className="right">Sq ft</th>
                   <th className="right">Total build cost</th>
                   {groupsShown.map((g) => (
-                    <th key={g} className="right" title={GROUP_HELP[g]}>
-                      {g}
+                    <th key={g} className="right" title={TYPE_HELP[g]}>
+                      {TYPE_LABEL[g]}
                     </th>
                   ))}
                   <th className="right">All-in build $/sf</th>
@@ -202,7 +202,7 @@ export default async function CostHistoryPage({ searchParams }: { searchParams: 
 
           <h2>Jobs side by side</h2>
           <p className="muted small" style={{ marginTop: 0 }}>
-            $/sf on top, dollars under it. Build cost is everything but After move-in.
+            $/sf on top, dollars under it. Build cost is every job cost: rows marked Not job cost (rental operations) are left out.
           </p>
           <div className="card table-wrap sticky-first">
             <table>
@@ -243,10 +243,10 @@ export default async function CostHistoryPage({ searchParams }: { searchParams: 
                 </tr>
                 {groupsShown.map((g) => (
                   <tr key={g}>
-                    <td title={GROUP_HELP[g]}>{g}</td>
+                    <td title={TYPE_HELP[g]}>{TYPE_LABEL[g]}</td>
                     {jobs.map((j) => (
                       <td key={j.id} className="right">
-                        <Cell amount={j.byGroup[g]} sf={j.squareFeet} />
+                        <Cell amount={j.byType[g]} sf={j.squareFeet} />
                       </td>
                     ))}
                   </tr>
@@ -261,12 +261,14 @@ export default async function CostHistoryPage({ searchParams }: { searchParams: 
                     </td>
                   ))}
                 </tr>
-                {jobs.some((j) => j.byGroup["After move-in"]) ? (
+                {jobs.some((j) => j.notJobCost) ? (
                   <tr>
-                    <td className="muted">Total spent, with after move-in</td>
+                    <td className="muted" title={TYPE_HELP.not_job_cost}>
+                      Not job cost, left out
+                    </td>
                     {jobs.map((j) => (
                       <td key={j.id} className="right muted">
-                        {dollars(j.totalCost)}
+                        {j.notJobCost ? dollars(j.notJobCost) : "—"}
                       </td>
                     ))}
                   </tr>
@@ -287,7 +289,7 @@ export default async function CostHistoryPage({ searchParams }: { searchParams: 
 
           <h2>By trade</h2>
           <p className="muted small" style={{ marginTop: 0 }}>
-            Construction costs only, grouped by trade. The average leaves out jobs that didn&apos;t have that trade, so one job
+            Hard and soft costs only, grouped by trade. The average leaves out jobs that didn&apos;t have that trade, so one job
             without a well doesn&apos;t pull the well price down.
           </p>
           <div className="card table-wrap sticky-first">

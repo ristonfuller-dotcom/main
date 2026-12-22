@@ -4,6 +4,7 @@ import "./looks.css";
 import "./phone.css";
 import { PhoneTables } from "@/components/PhoneTables";
 import { SubmitGuard } from "@/components/SubmitGuard";
+import { ViewAsBar } from "@/components/ViewAsBar";
 
 export const metadata: Metadata = {
   title: { default: "Job Manager", template: "%s · Job Manager" },
@@ -30,6 +31,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       </head>
       <body>
         <SubmitGuard />
+        <ViewAsBar />
         {children}
         <PhoneTables />
       </body>

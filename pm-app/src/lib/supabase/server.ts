@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
+import { localModeRefusal } from "../local/hosting";
 
 export function supabaseEnv() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -14,7 +15,9 @@ export function supabaseEnv() {
 
 export function isLocalMode(): boolean {
   if (process.env.PM_LOCAL !== "1") return false;
-  if (process.env.VERCEL) throw new Error("Local mode (PM_LOCAL=1) must not run on a hosted server.");
+  // On a server the built-in database must run as the online version (passwords), never the PC one.
+  const refusal = localModeRefusal();
+  if (refusal) throw new Error(refusal);
   return true;
 }
 

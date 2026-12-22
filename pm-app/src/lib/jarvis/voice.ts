@@ -1,0 +1,72 @@
+// ElevenLabs: speech to text (what the owner said) and text to speech (Jarvis's
+// answer, in the Jarvis voice the owner made). Keys stay on the server, in the
+// ELEVENLABS_API_KEY and ELEVENLABS_VOICE_ID settings.
+import "server-only";
+
+const BASE = "https://api.elevenlabs.io/v1";
+/** Most a spoken reply may be, in characters: about a minute of speech (also the cost cap per answer). */
+export const MAX_SPOKEN_CHARS = 1000;
+// ElevenLabs, roughly: speaking about 0.03 cents a character; listening is billed by length,
+// about half a cent for a question of under 30 seconds. When money is held back for a question,
+// listening counts as 10 cents: the biggest recording the server takes (1.5 MB) is under 13
+// minutes at 16 kbps or more, about 9 cents at $0.40 an hour.
+export const SPEAK_CENTS_PER_CHAR = 0.03;
+export const LISTEN_CENTS = 0.5;
+export const MAX_LISTEN_CENTS = 10;
+
+/** At most max characters, cut at the end of a sentence when one ends in the second half. */
+export function clip(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max);
+  let end = -1;
+  for (const m of cut.matchAll(/[.!?](?=\s|$)/g)) end = m.index;
+  return end >= max / 2 ? cut.slice(0, end + 1) : cut.trimEnd();
+}
+
+export class VoiceError extends Error {}
+
+export function voiceReady(): boolean {
+  return Boolean(process.env.ELEVENLABS_API_KEY && process.env.ELEVENLABS_VOICE_ID);
+}
+
+function key(): string {
+  const k = process.env.ELEVENLABS_API_KEY;
+  if (!k) throw new VoiceError("Jarvis's voice isn't set up: add ELEVENLABS_API_KEY in the server settings.");
+  return k;
+}
+
+async function failure(res: Response, what: string): Promise<VoiceError> {
+  if (res.status === 401) return new VoiceError(`ElevenLabs didn't accept the API key (${what}).`);
+  if (res.status === 429) return new VoiceError(`ElevenLabs is busy or out of credits (${what}). Try again in a minute.`);
+  const detail = (await res.text().catch(() => "")).slice(0, 200);
+  console.error(`[jarvis] ElevenLabs ${what} failed`, res.status, detail);
+  return new VoiceError(`ElevenLabs couldn't do the ${what} (${res.status}).`);
+}
+
+/** What the owner said, as text. */
+export async function transcribe(audio: Blob, fetcher: typeof fetch = fetch): Promise<string> {
+  const form = new FormData();
+  form.append("model_id", process.env.ELEVENLABS_STT_MODEL || "scribe_v2");
+  const ext = /mp4|m4a|aac/.test(audio.type) ? "m4a" : /ogg/.test(audio.type) ? "ogg" : /wav/.test(audio.type) ? "wav" : "webm";
+  form.append("file", audio, `question.${ext}`);
+  form.append("tag_audio_events", "false");
+  const res = await fetcher(`${BASE}/speech-to-text`, { method: "POST", headers: { "xi-api-key": key() }, body: form });
+  if (!res.ok) throw await failure(res, "listening");
+  const json = (await res.json()) as { text?: unknown };
+  return typeof json.text === "string" ? json.text.trim() : "";
+}
+
+/** Jarvis's answer spoken in the Jarvis voice, as MP3 bytes. */
+export async function speak(text: string, fetcher: typeof fetch = fetch): Promise<ArrayBuffer> {
+  const voice = process.env.ELEVENLABS_VOICE_ID;
+  if (!voice) throw new VoiceError("Jarvis's voice isn't set up: add ELEVENLABS_VOICE_ID in the server settings.");
+  const body: Record<string, unknown> = { text: clip(text, MAX_SPOKEN_CHARS) };
+  if (process.env.ELEVENLABS_MODEL_ID) body.model_id = process.env.ELEVENLABS_MODEL_ID;
+  const res = await fetcher(`${BASE}/text-to-speech/${encodeURIComponent(voice)}?output_format=mp3_44100_128`, {
+    method: "POST",
+    headers: { "xi-api-key": key(), "content-type": "application/json", accept: "audio/mpeg" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw await failure(res, "speaking");
+  return res.arrayBuffer();
+}

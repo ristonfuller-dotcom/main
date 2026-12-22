@@ -9,12 +9,12 @@ import { taskMarks } from "@/lib/calendar-marks";
 import { criticalPath, isDated, jobProgress } from "@/lib/schedule";
 import { ProjectHeader } from "@/components/ProjectHeader";
 import { TaskDates } from "@/components/TaskDates";
-import { delayTask, deleteTask, saveTask, setTaskStatus, shiftTasks } from "../../field-actions";
+import { TaskPercent } from "@/components/TaskPercent";
+import { delayTask, deleteTask, saveTask, shiftTasks } from "../../field-actions";
 
 export const metadata = { title: "Schedule" };
 
 type Task = { id: string; name: string; start_date: string | null; end_date: string | null; waiting_on: string | null; planned_days: number | null; sub_id: string | null; status: string; percent_complete: number; after_task_id: string | null; notes: string | null };
-const PCTS = [0, 10, 20, 25, 30, 40, 50, 60, 70, 75, 80, 90, 100];
 
 export default async function SchedulePage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string; ok?: string }> }) {
   const { id } = await params;
@@ -111,15 +111,7 @@ export default async function SchedulePage({ params, searchParams }: { params: P
                       <TaskDates key={`${t.id}-${t.start_date}-${t.end_date}`} projectId={id} id={t.id} start={t.start_date} end={t.end_date} />
                     </td>
                     <td>
-                      <form action={setTaskStatus} className="row">
-                        {hidden(t.id)}
-                        <select name="percent" defaultValue={String(PCTS.includes(t.percent_complete) ? t.percent_complete : t.percent_complete)} aria-label="Percent done">
-                          {[...new Set([...PCTS, t.percent_complete])].sort((a, b) => a - b).map((p) => (
-                            <option key={p} value={p}>{p === 0 ? "Not started" : p === 100 ? "Done (100%)" : `${p}%`}</option>
-                          ))}
-                        </select>
-                        <button className="btn small">Set</button>
-                      </form>
+                      <TaskPercent projectId={id} id={t.id} name={t.name} percent={t.percent_complete} />
                     </td>
                     <td>
                       <EditDetails>

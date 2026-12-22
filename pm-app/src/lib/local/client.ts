@@ -6,6 +6,7 @@ import { cache } from "react";
 import { cookies } from "next/headers";
 import { asAdmin, asUser } from "./db";
 import { SESSION_MAX_AGE, readSession, signSession } from "./session";
+import { VIEW_AS_COOKIE, effectiveUser, type TestKind } from "./view-as";
 
 export const LOCAL_COOKIE = "pm_local_uid";
 
@@ -232,10 +233,24 @@ async function rpc(uid: string | null, fn: string, args: Record<string, unknown>
   }
 }
 
-/** Who is signed in. Looked up once per page view, not once per query helper. */
-const currentUser = cache(async (): Promise<{ id: string; email: string } | null> => {
+/**
+ * The test account the owner is looking through (Test logins), or null. The owner's own
+ * sign-in stays in place underneath; see lib/local/view-as.ts.
+ */
+export const viewingAs = cache(async (): Promise<{ ownerId: string; userId: string; kind: TestKind } | null> => {
   const store = await cookies();
-  const uid = readSession(store.get(LOCAL_COOKIE)?.value);
+  const signedIn = readSession(store.get(LOCAL_COOKIE)?.value);
+  if (!signedIn) return null;
+  const view = await effectiveUser(signedIn, store.get(VIEW_AS_COOKIE)?.value);
+  return view ? { ownerId: signedIn, userId: view.id, kind: view.kind } : null;
+});
+
+/** The person actually signed in (the owner, even while viewing as a test login). */
+export const signedInUserId = cache(async (): Promise<string | null> => readSession((await cookies()).get(LOCAL_COOKIE)?.value));
+
+/** Who the app acts as. Looked up once per page view, not once per query helper. */
+const currentUser = cache(async (): Promise<{ id: string; email: string } | null> => {
+  const uid = (await viewingAs())?.userId ?? (await signedInUserId());
   if (!uid) return null;
   const rows = await asAdmin((db) => db.query<{ id: string; email: string }>("select id, email from auth.users where id = $1", [uid]));
   return rows.rows[0] ?? null;
@@ -250,7 +265,9 @@ export async function createLocalClient() {
     auth: {
       getUser: async () => ({ data: { user: user ? { ...user, aud: "authenticated" } : null }, error: null }),
       signOut: async () => {
-        (await cookies()).delete(LOCAL_COOKIE);
+        const store = await cookies();
+        store.delete(LOCAL_COOKIE);
+        store.delete(VIEW_AS_COOKIE);
         return { error: null };
       },
     },
@@ -258,14 +275,14 @@ export async function createLocalClient() {
 }
 
 /** Finds or creates the login for an email and sets the signed cookie. */
-export async function localSignIn(email: string): Promise<void> {
+export async function localSignIn(email: string, how: "password" | "link" | "pc" = "pc"): Promise<void> {
   const clean = email.trim().toLowerCase();
   const id = await asAdmin(async (db) => {
     const found = await db.query<{ id: string }>("select id from auth.users where lower(email) = $1", [clean]);
-    if (found.rows[0]) return found.rows[0].id;
-    const made = await db.query<{ id: string }>("insert into auth.users (email) values ($1) returning id", [clean]);
-    return made.rows[0].id;
+    return found.rows[0]?.id ?? (await db.query<{ id: string }>("insert into auth.users (email) values ($1) returning id", [clean])).rows[0].id;
   });
+  // A new sign-in always starts as yourself, never inside an earlier test view.
+  (await cookies()).delete(VIEW_AS_COOKIE);
   (await cookies()).set(LOCAL_COOKIE, signSession(id), {
     httpOnly: true,
     sameSite: "lax",
@@ -273,6 +290,9 @@ export async function localSignIn(email: string): Promise<void> {
     maxAge: SESSION_MAX_AGE,
     secure: process.env.PM_ONLINE === "1",
   });
+  // For Sign-in activity, after the cookie is set and without waiting: a slow or failed
+  // write must never hold up or stop someone signing in.
+  void asAdmin((db) => db.query("insert into public.sign_ins (user_id, how) values ($1, $2)", [id, how])).catch(() => {});
 }
 
 /** People who have signed in locally, for the quick switch on the sign-in page. */

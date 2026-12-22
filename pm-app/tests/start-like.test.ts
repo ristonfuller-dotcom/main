@@ -85,7 +85,7 @@ describe("scaleBudget", () => {
     { label: "Loan Interest", category: "Loan Interest", budget: 0, actual: 90_000 },
     { label: "Uncategorized", category: null, budget: 0, actual: 5_000 },
   ];
-  const groups = ["Construction", "Site running costs"] as const;
+  const groups = ["hard", "soft", "site_running"] as const;
 
   it("scales construction and site running costs by square feet and leaves land and loan out", () => {
     const r = scaleBudget(rows, { finished: true, pastSf: 16_000, newSf: 8_000, groups: [...groups] });
@@ -99,14 +99,14 @@ describe("scaleBudget", () => {
   });
 
   it("on a job still running, uses the larger of budget and spent", () => {
-    const r = scaleBudget(rows, { finished: false, pastSf: 16_000, newSf: 16_000, groups: ["Construction"] });
+    const r = scaleBudget(rows, { finished: false, pastSf: 16_000, newSf: 16_000, groups: ["hard"] });
     expect(r.lines.find((l) => l.category === "Concrete")!.amount).toBe(200_000);
   });
 
   it("copies amounts as they are when either job has no square feet", () => {
-    const r = scaleBudget(rows, { finished: true, pastSf: null, newSf: 8_000, groups: ["Land"] });
+    const r = scaleBudget(rows, { finished: true, pastSf: null, newSf: 8_000, groups: ["land"] });
     expect(r).toMatchObject({ scaled: false, factor: 1 });
-    expect(r.lines).toEqual([{ category: "Land & Closing", group: "Land", past: 400_000, amount: 400_000 }]);
+    expect(r.lines).toEqual([{ category: "Land & Closing", group: "land", past: 400_000, amount: 400_000 }]);
   });
 
   it("joins rows with the same category and skips empty ones", () => {
@@ -116,8 +116,25 @@ describe("scaleBudget", () => {
         { label: "drywall", category: "drywall", budget: 0, actual: 50 },
         { label: "Paint", category: "Paint", budget: 0, actual: 0 },
       ],
-      { finished: true, pastSf: 1, newSf: 1, groups: ["Construction"] },
+      { finished: true, pastSf: 1, newSf: 1, groups: ["hard"] },
     );
-    expect(r.lines).toEqual([{ category: "Drywall", group: "Construction", past: 150, amount: 150 }]);
+    expect(r.lines).toEqual([{ category: "Drywall", group: "hard", past: 150, amount: 150 }]);
+  });
+
+  it("copies only the parts of a category in the picked types, never Not job cost", () => {
+    const r = scaleBudget(
+      [
+        { label: "Loan Interest", category: "Loan Interest", budget: 0, actual: 5000, spentByType: { interest: 4000, not_job_cost: 1000 } },
+        { label: "Framing", category: "Framing", budget: 0, actual: 1000, spentByType: { hard: 900, soft: 100 } },
+        { label: "After move-in", category: "After move-in", budget: 0, actual: 700 },
+        // Moved back to hard, but a new After move-in line would be left out, so not copied.
+        { label: "After move-in", category: "After move-in", budget: 0, actual: 500, spentByType: { hard: 500 } },
+      ],
+      { finished: true, pastSf: 1, newSf: 1, groups: ["hard", "interest", "not_job_cost"] },
+    );
+    expect(r.lines).toEqual([
+      { category: "Loan Interest", group: "interest", past: 4000, amount: 4000 },
+      { category: "Framing", group: "hard", past: 900, amount: 900 },
+    ]);
   });
 });

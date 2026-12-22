@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { costGroup } from "@/lib/cost-groups";
+import { defaultType } from "@/lib/cost-groups";
 import { isStandardTrade, normalizeType, pickJobs, rowAmount, summarizeJob, tradeOf, tradeRows, typeAverages, NO_TYPE, type HistoryJob } from "@/lib/cost-history";
 
 const job = (id: string, sf: number | null, type: string | null, rows: Record<string, number>, status = "done"): HistoryJob => ({
@@ -50,33 +50,52 @@ const HARBOR_VIEW_CATEGORIES = [
 ];
 
 describe("Harbor View categories", () => {
-  it("every construction category lands on a named trade, none fall through as-is", () => {
-    for (const c of HARBOR_VIEW_CATEGORIES.filter((c) => costGroup(c) === "Construction")) {
+  it("every hard and soft cost category lands on a named trade, none fall through as-is", () => {
+    for (const c of HARBOR_VIEW_CATEGORIES.filter((c) => defaultType(c) === "hard" || defaultType(c) === "soft")) {
       expect(isStandardTrade(c), c).toBe(true);
     }
   });
 
-  it("cost types add back up to the job total shown on its Budget page", () => {
+  it("cost types add back up to the job total shown on its Budget page, After move-in left out", () => {
     const rows = Object.fromEntries(HARBOR_VIEW_CATEGORIES.map((c, i) => [c, 1000 + i * 37.11]));
     const s = summarizeJob(job("hv", 16000, "Multifamily", { ...rows, "Plumbing & HVAC": -250.5 }));
-    const total = Math.round((Object.values(rows).reduce((a, b) => a + b, 0) - rows["Plumbing & HVAC"] - 250.5) * 100) / 100;
-    expect(s.totalCost).toBe(total);
+    const total = Math.round((Object.values(rows).reduce((a, b) => a + b, 0) - rows["Plumbing & HVAC"] - 250.5 - rows["After move-in"]) * 100) / 100;
+    expect(s.buildCost).toBe(total);
+    expect(s.notJobCost).toBe(rows["After move-in"]);
     const trades = [...s.byTrade.values()].reduce((a, b) => a + b, 0);
-    expect(Math.round(trades * 100) / 100).toBe(s.byGroup.Construction);
+    expect(Math.round(trades * 100) / 100).toBe(Math.round((s.byType.hard + s.byType.soft) * 100) / 100);
   });
 });
 
 describe("summarizeJob", () => {
-  it("splits costs into cost types, leaves After move-in out of build cost, and trades only from construction", () => {
+  it("splits costs into cost types, leaves After move-in out of build cost, and trades only from hard and soft costs", () => {
     const s = summarizeJob(
-      job("hv", 16000, "Multifamily", { Framing: 100000, "Plumbing & HVAC": 50000, "Loan Interest": 20000, "Land & Closing": 150000, "After move-in utilities": 5000 }),
+      job("hv", 16000, "Multifamily", { Framing: 100000, "Plumbing & HVAC": 50000, Survey: 3000, "Loan Interest": 20000, "Loan Closing & Fees": 4000, "Land & Closing": 150000, "After move-in utilities": 5000 }),
     );
-    expect(s.byGroup.Construction).toBe(150000);
-    expect(s.byGroup["Loan and financing"]).toBe(20000);
-    expect(s.byGroup.Land).toBe(150000);
-    expect(s.byGroup["After move-in"]).toBe(5000);
-    expect(s.buildCost).toBe(320000);
-    expect([...s.byTrade.keys()].sort()).toEqual(["Framing", "Plumbing and HVAC"]);
+    expect(s.byType.hard).toBe(150000);
+    expect(s.byType.soft).toBe(3000);
+    expect(s.byType.interest).toBe(20000);
+    expect(s.byType.loan_fees).toBe(4000);
+    expect(s.byType.land).toBe(150000);
+    expect(s.notJobCost).toBe(5000);
+    expect(s.buildCost).toBe(327000);
+    expect([...s.byTrade.keys()].sort()).toEqual(["Framing", "Plumbing and HVAC", "Survey"]);
+  });
+
+  it("counts a row's parts under the types they were moved to", () => {
+    const s = summarizeJob({
+      ...job("hv", 1000, "Multifamily", {}),
+      rows: [
+        { label: "Loan Interest", type: "interest", amount: 4000 },
+        { label: "Loan Interest", type: "not_job_cost", amount: 800 },
+        { label: "Framing", type: "soft", amount: 100 },
+      ],
+      notJobCost: 200,
+    });
+    expect(s.byType.interest).toBe(4000);
+    expect(s.byType.soft).toBe(100);
+    expect(s.buildCost).toBe(4100);
+    expect(s.notJobCost).toBe(1000);
   });
 
   it("treats blank type and zero square feet as missing", () => {
@@ -96,7 +115,7 @@ describe("averages", () => {
     expect(m.jobs).toBe(3);
     expect(m.jobsWithSf).toBe(2);
     expect(m.squareFeet).toBe(4000);
-    expect(m.perSf.Construction).toBe(15); // (30,000 + 30,000) / 4,000
+    expect(m.perSf.hard).toBe(15); // (30,000 + 30,000) / 4,000
     expect(m.buildPerSf).toBe(15);
     expect(m.buildCost).toBe(159999);
   });

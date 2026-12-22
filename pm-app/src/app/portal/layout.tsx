@@ -1,6 +1,7 @@
 import { requireClient } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { PortalNav } from "@/components/PortalNav";
+import { Presence } from "@/components/Presence";
 import { loadOwnerJobs } from "@/lib/owner-portal";
 
 export default async function PortalLayout({ children }: { children: React.ReactNode }) {
@@ -25,6 +26,7 @@ export default async function PortalLayout({ children }: { children: React.React
     <div className="shell portal-shell">
       <PortalNav brand={brand} items={items} who={profile.full_name || profile.email} />
       <main className="page">{children}</main>
+      <Presence />
     </div>
   );
 }

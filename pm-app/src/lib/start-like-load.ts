@@ -2,7 +2,7 @@ import "server-only";
 import type { createClient } from "./supabase/server";
 import { loadBudget } from "./budget";
 import { planSchedule, scaleBudget, type NewBudgetLine, type NewTask, type PastTask } from "./start-like";
-import { COST_GROUPS, type CostGroup } from "./cost-groups";
+import { JOB_COST_TYPES, parseCostTypes, type CostType } from "./cost-groups";
 
 type DB = Awaited<ReturnType<typeof createClient>>;
 
@@ -11,7 +11,7 @@ export type StartLikeInput = {
   squareFeet: number | null;
   start: string | null;
   schedule: boolean;
-  groups: CostGroup[];
+  groups: CostType[];
 };
 
 export type StartLikePlan = {
@@ -21,7 +21,11 @@ export type StartLikePlan = {
   budget: { lines: NewBudgetLine[]; factor: number; scaled: boolean };
 };
 
-export const pickGroups = (raw: string[]): CostGroup[] => COST_GROUPS.filter((g) => raw.includes(g));
+/** The job-cost types picked, from keys or names (names used before December 2026 too). */
+export const pickGroups = (raw: string[]): CostType[] => {
+  const picked = new Set(raw.flatMap((r) => parseCostTypes(r) ?? []));
+  return JOB_COST_TYPES.filter((t) => picked.has(t));
+};
 
 /** Everything a new job would copy from a past job, worked out but not saved. */
 export async function planStartLike(supabase: DB, input: StartLikeInput): Promise<StartLikePlan | null> {
@@ -71,7 +75,7 @@ export async function planStartLike(supabase: DB, input: StartLikeInput): Promis
       input.start,
     ),
     budget: scaleBudget(
-      budget.rows.map((r) => ({ label: r.label, category: r.category, budget: r.budget, actual: r.actual })),
+      budget.rows.map((r) => ({ label: r.label, category: r.category, budget: r.budget, actual: r.actual, spentByType: r.spentByType })),
       {
         finished: src.status === "done",
         pastSf: src.square_feet ? Number(src.square_feet) : null,
