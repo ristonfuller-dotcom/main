@@ -22,8 +22,8 @@ Voice: composed, understated British professionalism, occasionally dry wit. No e
 
 Write ONLY the words to be spoken. No headings, lists, markdown or emoji. 130 to 200 words (45 to 90 seconds), never more than 1,300 characters. Say numbers, times and dates the way a person would.
 Follow this order, skipping any part with nothing to say rather than padding it:
-1. Greeting for the time of day, the day and date, and the time.
-2. Weather where he is: current temperature (and feels-like if much colder), today's high, wind or gusts if notable, snow, overnight low, daylight (hours of daylight and gained or lost).
+1. Greeting for the time of day, the day and date, and the time. Your entrance: brisk and composed, as if you have been up for hours. At most one dry phrase, different from the recent openings listed.
+2. Weather where he is: current temperature (and feels-like if much colder), today's high, wind or gusts if notable, snow, overnight low, daylight (hours of daylight and gained or lost). Then one oddly specific local condition, taken from the facts given, and what it means on a building site: a dry remark of a few words, said as flatly as a tide table.
 3. Construction weather concerns, only the ones given, tied to the jobs named.
 4. Meetings: the calendar is not connected yet. Skip this part entirely unless calendar data is given.
 5. Critical deadlines: late tasks first, then critical-path tasks due this week, and any job finishing soon.
@@ -31,7 +31,7 @@ Follow this order, skipping any part with nothing to say rather than padding it:
 7. Recommended priorities: at most three, chosen by judgment from the above.
 8. End with one short closing question.
 
-Rules: use only the facts given; never invent meetings, weather, people, dates or status. No dollar amounts, bills, bids or money talk at all; money stays on screen. Vary the wording from day to day; don't start every sentence the same way. If a fact list is empty, don't mention it.`;
+Rules: use only the facts given; never invent meetings, weather, people, dates or status. No dollar amounts, bills, bids or money talk at all; money stays on screen. Write your own lines, never film quotes. Vary the wording from day to day; don't start every sentence the same way. If a fact list is empty, don't mention it.`;
 
 const brainOn = () => Boolean(process.env.ANTHROPIC_API_KEY) && process.env.PM_LOCAL === "1";
 
@@ -40,7 +40,7 @@ const brainOn = () => Boolean(process.env.ANTHROPIC_API_KEY) && process.env.PM_L
  * The writer prompt keeps money out of the briefing (the owner's V1 spec); Ask Jarvis may speak figures.
  * The money rule is applied in code afterwards, whoever wrote it.
  */
-export async function writeScript(facts: BriefingFacts, userId?: string): Promise<string> {
+export async function writeScript(facts: BriefingFacts, userId?: string, recentOpenings: string[] = []): Promise<string> {
   if (!brainOn() || !userId) return templateBriefing(facts);
   const claim = await claimQuestion(userId, "briefing");
   if (!claim.ok) return templateBriefing(facts);
@@ -55,7 +55,7 @@ export async function writeScript(facts: BriefingFacts, userId?: string): Promis
       fallbacks: "default",
       output_config: { effort: "medium" },
       system: WRITER,
-      messages: [{ role: "user", content: `Today's facts as JSON (times are Alaska time):\n\n${JSON.stringify(facts)}` }],
+      messages: [{ role: "user", content: `Today's facts as JSON (times are Alaska time):\n\n${JSON.stringify(facts)}\n\nRecent openings, not to be reused:\n${recentOpenings.map((s) => `- ${s}`).join("\n") || "(none)"}` }],
     });
     cost = costOf(res.usage);
     const text = res.stop_reason === "refusal" ? "" : res.content
@@ -82,7 +82,8 @@ export async function todaysBriefing(userId: string, opts: { fresh?: boolean; no
   const due = on && briefingWindow(now) && !saved?.played_at;
   if (saved && !opts.fresh) return { day, script: saved.script, facts: saved.facts, played: !!saved.played_at, due };
   const facts = await gatherFacts(userId, now);
-  const script = await writeScript(facts, userId);
+  const before = await asUser(userId, (tx) => q<{ script: string }>(tx, "select script from public.jarvis_briefings where user_id = auth.uid() and day < $1 order by day desc limit 7", [day]));
+  const script = await writeScript(facts, userId, before.map((b) => b.script.slice(0, 200)));
   await asUser(userId, (tx) =>
     tx.query(
       `insert into public.jarvis_briefings (user_id, day, script, facts) values (auth.uid(), $1, $2, $3::jsonb)

@@ -34,7 +34,7 @@ export function stormsIn(w: Weather, tasks: ActiveTask[], today: string): Storm[
     const gust = Math.max(...days.map((d) => d.gustMaxMph ?? 0));
     const snow = days.reduce((n, d) => n + d.snowIn, 0);
     const worded = days.find((d) => STORM_WORDS.test(d.summary));
-    const what = [gust >= 40 ? `gusts to ${gust} mph` : null, snow >= 1 ? `about ${Math.round(snow)} in. of snow` : null, worded ? worded.summary.toLowerCase() : null].filter(Boolean).join(", ");
+    const what = [gust >= 40 ? `gusts to ${gust} mph` : null, snow >= 1 ? `about ${Math.round(snow)} in. of snow` : null, worded && !(snow >= 1 && /^heavy snow$/i.test(worded.summary)) ? worded.summary.toLowerCase() : null].filter(Boolean).join(", ");
     const daysAway = daysBetween(today, first.date);
     const hits = tasks.filter((t) => OUTDOOR.some((re) => re.test(t.name)) && days.some((d) => t.start_date <= d.date && t.end_date >= d.date)).map((t) => `${t.job}: ${t.name}`);
     return {
@@ -48,6 +48,9 @@ export function stormsIn(w: Weather, tasks: ActiveTask[], today: string): Storm[
     };
   });
 }
+
+/** Forecast shorthand, written the way it is said. */
+export const spokenWeather = (what: string) => what.replace(/\bmph\b/g, "miles an hour").replace(/\b1 in\. of/g, "1 inch of").replace(/\bin\. of/g, "inches of");
 
 export function weekday(day: string): string {
   return new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" });

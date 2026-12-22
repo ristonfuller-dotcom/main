@@ -9,6 +9,7 @@ import type { Gathered } from "@/lib/jarvis/gather";
 import type { DayOutlook, Weather } from "@/lib/jarvis/weather";
 import { buildReport, daylight, freshSignoff, hasSevereAlert, lastSentence, moodOf, reportLines, SIGNOFFS } from "@/lib/jarvis/report";
 import { stormsIn } from "@/lib/jarvis/storms";
+import { ENTRANCES, freshLine, introduction, siteCondition } from "@/lib/jarvis/intros";
 import { quickReply } from "@/lib/jarvis/persona";
 import { readEvents, type JarvisEvent } from "@/lib/jarvis/events";
 import { statusReport, STATUS_SPOKEN_CHARS } from "@/lib/jarvis/status";
@@ -156,5 +157,40 @@ describe("answers in pieces", () => {
     const got: JarvisEvent[] = [];
     await readEvents(body, (e) => got.push(e));
     expect(got).toEqual([{ type: "heard", question: "14° out?" }, { type: "error", status: 502, error: "x" }]);
+  });
+});
+
+describe("introductions", () => {
+  const first = () => 0;
+  it("knows an entrance cue from a real question", () => {
+    const cue = (q: string) => quickReply(q)?.intro;
+    expect(["Hey Jarvis", "Jarvis, wake up.", "I'm back, Jarvis", "Jarvis, introduce yourself", "Good evening, Jarvis"].map(cue)).toEqual(["hello", "up", "back", "who", "hello"]);
+    for (const q of ["I'm back on Elm Court Monday, move the roofing", "Who are you waiting on?", "Hello, what's late?"]) expect(quickReply(q)).toBeNull();
+  });
+  it("gives time, weather, the local condition, then the bad news, from the facts", () => {
+    const g = facts({
+      weather: { ...weather([day(0), day(2, { gustMaxMph: 50, snowIn: 8, summary: "Heavy Snow" })]) },
+      late: [{ job: "Elm Court", task: "Drywall", due: add(-3), critical: true }, { job: "Spruce Ridge", task: "Siding", due: add(-9), critical: false }],
+      active: [{ job: "Elm Court", name: "Roofing", start_date: add(2), end_date: add(2) }],
+    });
+    expect(introduction("up", g, [], first)).toBe(
+      "Jarvis online. I was never really off, but it sounds better. It's 8:00 AM and 14 degrees in Wasilla. Excellent weather for catching up on paperwork, sir. There is a storm on Thursday: gusts to 50 miles an hour, about 8 inches of snow. It has chosen to land on Elm Court, Roofing. 2 tasks are late, the oldest being Siding at Spruce Ridge.",
+    );
+    expect(introduction("who", facts(), [], first)).toMatch(/2 active jobs\. Nothing is late on the schedule/);
+  });
+  it("claims nothing about the weather when it can't be reached", () => {
+    expect(siteCondition(null)).toBeNull();
+    expect(introduction("hello", facts({ weather: null }), [], first)).not.toMatch(/degree|storm/);
+  });
+  it("doesn't repeat an entrance used this week", () => {
+    expect(freshLine(ENTRANCES, [`${ENTRANCES[0]} Threat level green.`], first)).toBe(ENTRANCES[1]);
+    expect(ENTRANCES).toContain(freshLine(ENTRANCES, [...ENTRANCES], first));
+  });
+  it("puts the entrance ahead of the threat level, inside the minute", async () => {
+    const r = buildReport(facts(), []);
+    const stream = () => ({ finalMessage: async () => ({ stop_reason: "end_turn", usage: {}, content: [{ type: "text", text: JSON.stringify({ spoken: "Threat level green. ".repeat(80), signoff: "Mind the ice." }) }] }) });
+    const a = await statusReport(TODAY, r, moodOf(r, false), [], { beta: { messages: { countTokens: async () => ({ input_tokens: 900 }), stream } } } as never, ENTRANCES[0]);
+    expect(a.spoken.startsWith(`${ENTRANCES[0]} Threat level green.`)).toBe(true);
+    expect(a.spoken.length).toBeLessThanOrEqual(STATUS_SPOKEN_CHARS);
   });
 });

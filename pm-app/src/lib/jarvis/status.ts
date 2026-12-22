@@ -15,7 +15,7 @@ const STATUS_SYSTEM = `${PERSONA}
 
 The owner just said "status report". This is the show: the fun one, a minute at most. Here you may be drier and more theatrical than usual, like a flight director who has seen every launch. The boring specifics (this week's tasks, bills, money) have their own questions, so leave them out.
 
-You're given the facts as JSON. Say them in this order, skipping any part with nothing in it:
+A one-line entrance has already been said for you, so begin with the threat level. You're given the facts as JSON. Say them in this order, skipping any part with nothing in it:
 1. "Threat level green", "amber" or "red", with one dry line on why.
 2. Storms and weather alerts, before anything else about the weather: when, how bad, and which jobs get hit.
 3. The weather: now, today, tomorrow, and the shape of the rest of the week in a sentence. Not a list of numbers.
@@ -40,7 +40,7 @@ const SCHEMA = {
 
 export type StatusAnswer = JarvisAnswer & { mood: Mood };
 
-export async function statusReport(day: string, report: Report, mood: Mood, recentSignoffs: string[], client: Client = new Anthropic()): Promise<StatusAnswer> {
+export async function statusReport(day: string, report: Report, mood: Mood, recentSignoffs: string[], client: Client = new Anthropic(), entrance = ""): Promise<StatusAnswer> {
   let cost = 0;
   let fast = fastOn();
   const request: Anthropic.Beta.Messages.MessageCountTokensParams = {
@@ -97,6 +97,7 @@ export async function statusReport(day: string, report: Report, mood: Mood, rece
   }
   if (!said.spoken?.trim()) fail("Jarvis came back with nothing. Try again.");
   const signoff = freshSignoff(String(said.signoff ?? ""), recentSignoffs);
-  const spoken = `${clip(said.spoken.trim(), STATUS_SPOKEN_CHARS - signoff.length - 1)} ${signoff}`;
+  const opening = entrance ? `${entrance} ` : "";
+  const spoken = `${opening}${clip(said.spoken.trim(), STATUS_SPOKEN_CHARS - opening.length - signoff.length - 1)} ${signoff}`;
   return { screen: reportLines(report), spoken, tools: ["status_report"], did: [], open: null, costCents: cost, mood };
 }

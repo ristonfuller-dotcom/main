@@ -52,6 +52,7 @@ const SAMPLES = [
   "What's running late?",
   "Bills and bids waiting on me",
   "What am I forgetting?",
+  "Introduce yourself",
 ];
 
 type Answer = {

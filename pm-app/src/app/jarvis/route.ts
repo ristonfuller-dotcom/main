@@ -6,9 +6,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getProfile } from "@/lib/auth";
 import { askJarvis, isStatusReport, JarvisError, type JarvisAnswer } from "@/lib/jarvis/brain";
-import { recentSignoffs, recentTalk, recentWins, snapshot, WEATHER_TOOL, weatherIfAsked } from "@/lib/jarvis/context";
+import { recentlySaid, recentSignoffs, recentTalk, recentWins, snapshot, WEATHER_TOOL, weatherIfAsked } from "@/lib/jarvis/context";
 import type { JarvisEvent } from "@/lib/jarvis/events";
 import { gather } from "@/lib/jarvis/gather";
+import { ENTRANCES, freshLine, introduction } from "@/lib/jarvis/intros";
 import { claimQuestion, finishQuestion } from "@/lib/jarvis/limits";
 import { quickReply } from "@/lib/jarvis/persona";
 import { buildReport, hasSevereAlert, moodOf, type Mood } from "@/lib/jarvis/report";
@@ -137,6 +138,11 @@ async function answer({ me, audio, typed, claimId, origin }: Job, emit: (e: Jarv
     // "Thank you", "stand by", "good morning": no thinking needed.
     const quick = quickReply(question);
     if (quick) {
+      // "Hello", "I'm back", "introduce yourself": his entrance, with today's real facts in it.
+      if (quick.intro) {
+        const [g, said] = await Promise.all([gather(me.id), recentlySaid(me.id).catch(() => [])]);
+        quick.spoken = clip(introduction(quick.intro, g, said), MAX_SPOKEN_CHARS);
+      }
       const v = await say(quick.spoken, true);
       await finish({ question, answer: quick.spoken, spoken: quick.spoken, status: "answered" });
       return emit({ type: "done", question, screen: quick.spoken, spoken: quick.spoken, did: [], open: null, mood: null, briefing: quick.briefing === true, ...v });
@@ -144,9 +150,9 @@ async function answer({ me, audio, typed, claimId, origin }: Job, emit: (e: Jarv
 
     let a: JarvisAnswer & { mood?: Mood };
     if (isStatusReport(question)) {
-      const [g, wins, signoffs] = await Promise.all([gather(me.id), recentWins(me.id).catch(() => []), recentSignoffs(me.id).catch(() => [])]);
+      const [g, wins, signoffs, said] = await Promise.all([gather(me.id), recentWins(me.id).catch(() => []), recentSignoffs(me.id).catch(() => []), recentlySaid(me.id).catch(() => [])]);
       const report = buildReport(g, wins);
-      a = await statusReport(g.facts.clock.day, report, moodOf(report, hasSevereAlert(g.facts.weather)), signoffs);
+      a = await statusReport(g.facts.clock.day, report, moodOf(report, hasSevereAlert(g.facts.weather)), signoffs, undefined, freshLine(ENTRANCES, said));
     } else {
       const [[today, history], weather] = await Promise.all([ready, weatherIfAsked(question, ctx)]);
       a = await askJarvis(question, ctx, undefined, {

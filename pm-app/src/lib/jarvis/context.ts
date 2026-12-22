@@ -88,6 +88,14 @@ export async function recentSignoffs(userId: string): Promise<string[]> {
   return [...new Set(rows.filter((r) => isStatusReport(r.question)).map((r) => lastSentence(r.spoken)))];
 }
 
+/** Everything Jarvis said to this owner in the last week, so an entrance isn't used twice. */
+export async function recentlySaid(userId: string): Promise<string[]> {
+  const { rows } = await asAdmin((db) =>
+    db.query<{ spoken: string }>("select spoken from public.jarvis_questions where user_id = $1 and spoken is not null and asked_at > now() - interval '7 days' order by asked_at desc limit 350", [userId]),
+  );
+  return rows.map((r) => r.spoken);
+}
+
 /** Things finished in the last three days, newest first. */
 export async function recentWins(userId: string): Promise<Win[]> {
   return asUser(userId, (tx) =>

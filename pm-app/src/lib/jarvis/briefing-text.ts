@@ -1,6 +1,7 @@
 // The parts of the morning briefing that don't need the server: the Alaska
 // clock, when the briefing plays, and the plain template used when there is no
 // Anthropic key. Kept separate so they can be tested.
+import { siteCondition } from "./intros";
 import type { Weather } from "./weather";
 import type { Concern } from "./concerns";
 
@@ -64,6 +65,8 @@ export function templateBriefing(f: BriefingFacts): string {
     const told = f.weatherConcerns.slice(0, 3).map((c) => c.text).join(" ");
     if (w.next24.gustMaxMph != null && w.next24.gustMaxMph >= 20 && !/Gusts/.test(told)) out.push(`Gusts up to ${w.next24.gustMaxMph} miles an hour are expected.`);
     if (w.next24.snowIn >= 1 && !/inches of snow today/.test(told)) out.push(`About ${Math.round(w.next24.snowIn)} inches of snow in the next day.`);
+    const site = siteCondition(w);
+    if (site && (bits.length || site.fact)) out.push(site.quip);
     if (w.next24.lowF != null) out.push(`Overnight, down to ${w.next24.lowF}.`);
     const ch = w.sun.changeMin;
     const change = Math.abs(ch) < 1 ? "about the same as yesterday" : `${Math.abs(Math.round(ch))} ${Math.abs(Math.round(ch)) === 1 ? "minute" : "minutes"} ${ch > 0 ? "more" : "less"} than yesterday`;
