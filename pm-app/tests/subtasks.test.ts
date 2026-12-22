@@ -147,7 +147,7 @@ describe("how the list page arranges items", () => {
     expect(searchTree(todoTree(rows), "permit")[0].kids).toHaveLength(2);
   });
   it("splits by day", () => {
-    const g = Object.fromEntries(byDay(rows, "2026-12-21", "2026-12-28").map((x) => [x.label, x.rows.map((r) => r.id)]));
-    expect(g).toEqual({ Late: ["survey"], "Next 7 days": ["soon"], Later: ["pfas"], "No date": ["permit", "orphan", "undated"] });
+    const g = Object.fromEntries(byDay(rows.map((r) => ({ ...r, day: r.planned_for ?? r.due_date })), "2026-12-21", "2026-12-28").map((x) => [x.label, x.rows.map((r) => r.id)]));
+    expect(g).toEqual({ Late: ["survey"], "Next 7 days": ["soon"], Later: ["pfas"], "No date": ["undated", "permit", "orphan"] });
   });
 });

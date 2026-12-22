@@ -7,7 +7,8 @@ import { createClient } from "@/lib/supabase/server";
 import { clientFeaturesOn } from "@/lib/settings";
 import { date, localDate, money, PROJECT_STATUS_LABEL, todayLocal, type ProjectStatus } from "@/lib/format";
 import { JobPicker } from "@/components/JobPicker";
-import { WaitingCard } from "@/components/WaitingCard";
+import { shortDue, sortWaiting, type WaitingItem } from "@/lib/waiting";
+import { setWaitingDone } from "../waiting/actions";
 import { GoodNightButton } from "@/components/MorningGreeting";
 import { greetingFiles } from "@/lib/files";
 import { guessJob } from "@/lib/guess-job";
@@ -37,7 +38,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
 
   // Open items, plus ones finished since yesterday (for "Done today").
   const since = new Date(Date.now() - 2 * 86400000).toISOString();
-  const [projects, openTodos, doneTodos, tasks, subInv, sels, scopes, bids, cos, cinv, draws, subs, contracts, totals] = await Promise.all([
+  const [projects, openTodos, doneTodos, tasks, subInv, sels, scopes, bids, cos, cinv, draws, subs, contracts, totals, waitQ, profiles] = await Promise.all([
     supabase.from("projects").select("id, name, status, target_date").order("name"),
     supabase.from("todos").select("*").is("done_at", null).order("created_at"),
     supabase.from("todos").select("*").gte("done_at", since).order("created_at"),
@@ -53,12 +54,20 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
     supabase.from("subcontracts").select("id, sub_id, project_id, title, sent_at"),
     // Budget, spent and last daily log per job, added up by the database.
     supabase.from("project_totals").select("project_id, budgeted, spent, last_log"),
+    supabase.from("waiting_items").select("*").is("done_at", null).order("created_at"),
+    supabase.from("profiles").select("id, email, full_name").in("role", ["owner", "crew"]),
   ]);
   const jobs = (projects.data ?? []) as { id: string; name: string; status: ProjectStatus; target_date: string | null }[];
   const jobName = new Map(jobs.map((j) => [j.id, j.name]));
   const subName = new Map(((subs.data ?? []) as R[]).map((s) => [s.id as string, s.name as string]));
   const open = (openTodos.data ?? []) as Todo[];
   const { list, carried, upcoming, someday } = myList(open, today);
+  // "Waiting on" items share My list. One due within 3 days, late, or with nobody on it is up top.
+  const waits = sortWaiting((waitQ.data ?? []) as WaitingItem[]);
+  const waitNow = waits.filter((w) => !w.owner_id || (w.due_date && w.due_date <= in3));
+  const waitLater = waits.filter((w) => !waitNow.includes(w) && w.due_date);
+  const waitSomeday = waits.filter((w) => !waitNow.includes(w) && !w.due_date);
+  const personName = new Map(((profiles.data ?? []) as { id: string; email: string; full_name: string | null }[]).map((p) => [p.id, p.full_name || p.email]));
   const openTitle = new Map(open.map((t) => [t.id, t.title]));
   const partOf = (t: Todo) => (t.parent_id && openTitle.has(t.parent_id) ? <div className="small muted">Part of: {openTitle.get(t.parent_id)}</div> : null);
   const doneToday = ((doneTodos.data ?? []) as Todo[]).filter((t) => t.done_at && localDate(t.done_at) === today);
@@ -141,6 +150,25 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
 
   // Jobs you can put an item on (plus whatever job an item is already on).
   const pickJobs = jobs.filter((j) => j.status !== "done" && j.status !== "lost");
+
+  const waitRow = (w: WaitingItem) => (
+    <li key={w.id} className="today-item">
+      <form action={setWaitingDone}>
+        <input type="hidden" name="id" value={w.id} /><input type="hidden" name="done" value="1" /><input type="hidden" name="back" value="/today" />
+        <button className="tick" aria-label="Done" title="Done">✓</button>
+      </form>
+      <div className="grow">
+        <div><Link href={`/waiting/${w.id}`}>{w.title}</Link></div>
+        <div className="small muted">
+          <span className="wait-tag">Waiting on</span>
+          {w.waiting_for ? `${w.waiting_for} · ` : ""}
+          <span className={w.owner_id ? undefined : "late"}>{!w.owner_id ? "Nobody has it yet" : w.owner_id === me.id ? "You have it" : `${personName.get(w.owner_id) ?? "Someone"} has it`}</span>
+          {" · "}<span className={w.due_date && w.due_date <= today ? "late" : undefined}>{shortDue(w.due_date, today)}</span>
+          {w.project_id ? ` · ${jobName.get(w.project_id)}` : ""}
+        </div>
+      </div>
+    </li>
+  );
 
   const row = (t: Todo) => (
     <li key={t.id} className="today-item">
@@ -262,29 +290,27 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
         </div>
       </form>
 
-      <WaitingCard meId={me.id} />
-
       <div className="grid-2">
         <section className="card">
           <div className="page-head" style={{ margin: 0 }}>
-            <h2 style={{ margin: 0 }}>My list <span className="small muted">{list.length}</span></h2>
+            <h2 style={{ margin: 0 }}>My list <span className="small muted">{list.length + waitNow.length}</span></h2>
             <div className="row">
               {carried.length > 1 && <form action={carryAll}><button className="btn small">Move {carried.length} old items to today</button></form>}
               <Link href="/list" className="btn small">Full list</Link>
               <Link href="/today/done" className="btn small">Done items</Link>
             </div>
           </div>
-          {list.length === 0 ? <p className="muted">Nothing on your list. Add something above.</p> : <ul className="today-list">{list.map(row)}</ul>}
-          {upcoming.length > 0 && (
+          {list.length + waitNow.length === 0 ? <p className="muted">Nothing on your list. Add something above.</p> : <ul className="today-list">{waitNow.map(waitRow)}{list.map(row)}</ul>}
+          {upcoming.length + waitLater.length > 0 && (
             <details>
-              <summary className="small">Coming up ({upcoming.length})</summary>
-              <ul className="today-list">{upcoming.map(row)}</ul>
+              <summary className="small">Coming up ({upcoming.length + waitLater.length})</summary>
+              <ul className="today-list">{waitLater.map(waitRow)}{upcoming.map(row)}</ul>
             </details>
           )}
-          {someday.length > 0 && (
+          {someday.length + waitSomeday.length > 0 && (
             <details>
-              <summary className="small">Someday ({someday.length})</summary>
-              <ul className="today-list">{someday.map((t) => (
+              <summary className="small">Someday ({someday.length + waitSomeday.length})</summary>
+              <ul className="today-list">{waitSomeday.map(waitRow)}{someday.map((t) => (
                 <li key={t.id} className="today-item">
                   <form action={setDone}><input type="hidden" name="id" value={t.id} /><input type="hidden" name="done" value="1" /><button className="tick" aria-label="Done">✓</button></form>
                   <div className="grow">{t.title}{partOf(t)}<div className="small muted">{t.project_id ? jobName.get(t.project_id) : "General"}</div></div>

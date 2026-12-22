@@ -10,7 +10,7 @@ import { publicUrl } from "@/lib/notify";
 import { requestOrigin } from "@/lib/origin";
 
 const go = (to: string, error?: string): never => {
-  revalidatePath("/waiting");
+  revalidatePath("/list");
   revalidatePath("/today");
   redirect(`${to}${error ? `${to.includes("?") ? "&" : "?"}error=${encodeURIComponent(error)}` : ""}`);
 };
@@ -31,7 +31,7 @@ function fields(fd: FormData) {
 
 export async function addWaiting(fd: FormData) {
   const me = await requireStaff();
-  const back = safePath(text(fd, "back"), "/waiting");
+  const back = safePath(text(fd, "back"), "/list?show=waiting");
   const f = fields(fd);
   if (!f.title) go(back, "Say what's needed.");
   if (text(fd, "link") && !f.link) go(back, "The link has to start with https://");
@@ -95,5 +95,5 @@ export async function deleteWaiting(fd: FormData) {
   await requireStaff();
   const supabase = await createClient();
   const { error } = await supabase.from("waiting_items").delete().eq("id", text(fd, "id")!);
-  go("/waiting", error?.message);
+  go("/list", error?.message);
 }

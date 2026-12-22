@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-type Item = { href: string; label: string; count?: number; short?: string };
+type Item = { href: string; label: string; count?: number; short?: string; /** Another address whose pages light up this link. */ also?: string };
 
 /** Left menu on a PC, bottom tabs on a phone. Same links as before, only placed differently. */
 export function SideNav({ brand, main, more, who, home = "/today", moreLabel = "More" }: { brand: string; main: Item[]; more: Item[]; who: string; home?: string; moreLabel?: string }) {
@@ -11,7 +11,7 @@ export function SideNav({ brand, main, more, who, home = "/today", moreLabel = "
   // A home link like /sub only lights up on itself, not on every page under it.
   const hit = (href: string) => path === href || (href !== "/sub" && path.startsWith(`${href}/`));
   // The longest matching link wins, so /subs/paperwork lights up its own link and not Subs.
-  const active = [...main, ...more].filter((m) => hit(m.href)).sort((a, b) => b.href.length - a.href.length)[0]?.href;
+  const active = [...main, ...more].filter((m) => hit(m.href) || (m.also && hit(m.also))).sort((a, b) => b.href.length - a.href.length)[0]?.href;
   const on = (href: string) => href === active;
   const link = (m: Item) => (
     <Link key={m.href} href={m.href} className={on(m.href) ? "on" : undefined} aria-current={on(m.href) ? "page" : undefined}>
