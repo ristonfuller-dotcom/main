@@ -39,10 +39,10 @@ export function savedSound(): GreetSound {
 /*
  * Jarvis: on a morning (4 AM to noon, Alaska time), the first time the owner opens Job Manager,
  * play the owner's opening music (or the built-in sound picked in Settings), and once it has
- * finished, Jarvis's morning voice: the owner's uploaded recording.
+ * finished, Jarvis's morning voice: today's new line from /jarvis/greeting, never
+ * a recording. When the live voice isn't available, the line is shown on screen instead.
  * At the evening shutdown the owner presses Good night and the good night recording plays.
- * The greeting and good night are only ever the owner's own recordings (Ask Jarvis on Today answers
- * questions in the Jarvis voice through ElevenLabs; see JarvisTalk).
+ * Good night is only ever the owner's own recording.
  * Browsers don't let a page make sound until you tap or click it once, so if sound is still
  * blocked the morning greeting waits for the first click on the page (not on a form field).
  * "Already greeted today" is only marked once something actually starts playing.
@@ -59,12 +59,25 @@ function newContext(): Ctx | null {
   }
 }
 
-/** The owner's own uploaded greeting audio, fetched ahead of time so it starts instantly. A failed fetch is forgotten so the next try fetches again. */
+/** What the live greeting says, once it has arrived (the caption), and whether it came without a voice. */
+let liveLine: string | null = null;
+let voiceless = false;
+
+/** Greeting audio, fetched ahead of time so it starts instantly. A failed fetch is forgotten so the next try fetches again. */
 const audioCache = new Map<string, Promise<ArrayBuffer>>();
 export function preloadAudio(url: string) {
   let p = audioCache.get(url);
   if (!p) {
-    p = fetch(url, { credentials: "same-origin" }).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error("missing"))));
+    p = fetch(url, { credentials: "same-origin", signal: url.startsWith(LIVE_GREETING) ? AbortSignal.timeout(LIVE_WAIT_MS) : undefined }).then((r) => {
+      // The words come even when the voice doesn't.
+      const line = r.headers.get("x-jarvis-line");
+      if (line) {
+        liveLine = decodeURIComponent(line);
+        voiceless = !r.ok;
+      }
+      if (!r.ok) throw new Error("missing");
+      return r.arrayBuffer();
+    });
     p.catch(() => audioCache.delete(url));
     audioCache.set(url, p);
   }
@@ -89,9 +102,19 @@ async function awake(ctx: Ctx, resumed: Promise<unknown>): Promise<boolean> {
 /**
  * sound: the built-in sound.
  * audioUrl: the owner's opening music (plays first, in place of the built-in sound).
- * voiceUrl: the owner's Jarvis recording (morning or good night). Without one, nothing is spoken.
+ * live: say today's morning line in Jarvis's live voice.
+ * voiceUrl: the owner's good night recording.
  */
-export type GreetingPlan = { sound: GreetSound; audioUrl?: string | null; voiceUrl?: string | null };
+export type GreetingPlan = { sound: GreetSound; audioUrl?: string | null; voiceUrl?: string | null; live?: boolean };
+
+/** Today's spoken greeting, made by the server; a new line each day. */
+const LIVE_GREETING = "/jarvis/greeting";
+/** By day, so a page left open overnight never plays yesterday's line. */
+const liveUrl = () => `${LIVE_GREETING}?day=${alaskaDay()}`;
+/** The live line has this long to arrive. */
+const LIVE_WAIT_MS = 25_000;
+/** Without a voice, how long the line stays on screen. */
+const READ_SECONDS = 8;
 
 /** A play in progress: resolves true as soon as something is actually playing, false if nothing could. */
 export type Playing = Promise<boolean> & { stop: () => void };
@@ -230,8 +253,14 @@ export function playGreeting(plan: GreetingPlan, opts: { ctx?: Ctx | null; onEnd
       }
     }
     if (stopped) return;
-    // 2. The voice (over the fading music, if any): the owner's Jarvis recording. No recording, no voice.
-    if (plan.voiceUrl) await playFile(plan.voiceUrl);
+    // 2. The voice (over the fading music, if any): today's live line, or the good night recording.
+    if (plan.live) {
+      const spoke = await playFile(liveUrl());
+      if (!spoke && !stopped && liveLine && voiceless) {
+        settle(true); // no voice today: the line on screen is the greeting
+        await sleep(READ_SECONDS);
+      }
+    } else if (plan.voiceUrl) await playFile(plan.voiceUrl);
     void musicDone.then(finish);
   })();
 
@@ -253,7 +282,7 @@ export function greetingPending(): boolean {
 }
 
 /** Mounted in the staff layout for owners only. */
-export function MorningGreeting({ fullName, audioUrl, voiceUrl }: { fullName: string | null; audioUrl: string | null; voiceUrl: string | null }) {
+export function MorningGreeting({ fullName, audioUrl }: { fullName: string | null; audioUrl: string | null }) {
   const [shown, setShown] = useState<string | null>(null);
 
   useEffect(() => {
@@ -282,11 +311,18 @@ export function MorningGreeting({ fullName, audioUrl, voiceUrl }: { fullName: st
       tries++;
       const line = greetingLine(fullName, "morning");
       setShown(line);
+      // The caption becomes today's line as soon as it's here (usually before the first click).
+      const caption = () => {
+        if (attempt === mine && !ended && liveLine) setShown(liveLine);
+      };
+      void preloadAudio(liveUrl()).then(caption, caption);
+      let ended = false;
       const mine = playGreeting(
-        { sound: savedSound(), audioUrl, voiceUrl },
+        { sound: savedSound(), audioUrl, live: true },
         {
           ctx,
           onEnd: () => {
+            ended = true;
             setShown(null);
             // Jarvis's morning briefing (when it's due) follows the greeting.
             window.dispatchEvent(new Event(GREETING_ENDED));
@@ -317,7 +353,7 @@ export function MorningGreeting({ fullName, audioUrl, voiceUrl }: { fullName: st
     const cleanup = () => window.removeEventListener("click", onClick, true);
 
     if (audioUrl) void preloadAudio(audioUrl).catch(() => {});
-    if (voiceUrl) void preloadAudio(voiceUrl).catch(() => {});
+    void preloadAudio(liveUrl()).catch(() => {});
     window.addEventListener("click", onClick, true); // the first click plays it (and retries if a try fails)
     const probe = newContext();
     const active = (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation?.hasBeenActive;
@@ -328,7 +364,7 @@ export function MorningGreeting({ fullName, audioUrl, voiceUrl }: { fullName: st
       cleanup();
       attempt?.stop();
     };
-  }, [fullName, audioUrl, voiceUrl]);
+  }, [fullName, audioUrl]);
 
   if (!shown) return null;
   return (

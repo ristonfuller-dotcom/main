@@ -112,9 +112,6 @@ export default async function StaffLayout({
           audioUrl={
             greet?.greeting_audio ? `/files/${greet.greeting_audio.id}` : null
           }
-          voiceUrl={
-            greet?.greeting_voice ? `/files/${greet.greeting_voice.id}` : null
-          }
         />
       ) : null}
       {isOwner ? <JarvisBriefing due={briefingDue} /> : null}

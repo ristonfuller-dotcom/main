@@ -118,7 +118,8 @@ describe("when the briefing plays", () => {
       todayList: [],
       counts: { billsToApprove: 0, bidsIn: 0 },
     });
-    expect(script).toMatch(/^Good morning, sir\. It's Monday, December 21, and the time is 8:00 AM\./);
+    expect(script).toMatch(/^[^?]*Monday, December 21[^?]*8:00 AM|^[^?]*8:00 AM[^?]*Monday, December 21/);
+    expect(script).not.toMatch(/good morning/i);
     expect(script).toContain("It's 3 degrees in Wasilla, feeling like -11");
     expect(script).toMatch(/daylight today/);
     expect(script).toContain("Hillside Duplex is 11 days from its scheduled finish, with 3 items open on the critical path");

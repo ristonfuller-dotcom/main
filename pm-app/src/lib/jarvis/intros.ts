@@ -58,25 +58,37 @@ export function freshLine(lines: string[], recent: string[], pick: Pick = random
   return from[pick(from.length)];
 }
 
+const QUIPS = {
+  wind: ["Anything not nailed down should consider its position.", "The tarps will be auditioning as sails.", "I'd carry plywood edge-on today.", "A poor day to be a porta-potty."],
+  snow: ["The shovels have been promoted.", "Expect the site to look finished from a distance.", "I'd count the tools before it lands.", "The driveway will want a word."],
+  bitter: ["Fresh concrete and I would both rather stay in.", "The caulk has resigned.", "Even the nails are reluctant.", "Diesel and good humor may both thicken."],
+  cold: ["Excellent weather for catching up on paperwork, sir.", "The mud has at least agreed to hold still.", "Gloves, sir. I insist, having no hands to lose.", "Nothing a thermos and low expectations can't handle.", "Paint will be taking the day off."],
+  mild: ["Nobody gets to blame the thermometer today.", "The mud is considering its options.", "Suspiciously reasonable, I'd call it.", "I've nothing to complain about, which is unsettling."],
+  warm: ["By local standards, that's a heat wave.", "Sunscreen has entered the budget.", "The crews may be seen smiling. Don't be alarmed.", "Even I'd open a window."],
+};
+
 /** The oddly specific local condition: one fact from the forecast, and what it means on a job site. */
-export function siteCondition(w: Weather | null): { about: "wind" | "snow" | "cold" | "mild"; fact: string; quip: string } | null {
+export function siteCondition(w: Weather | null, recent: string[] = [], pick: Pick = random): { about: "wind" | "snow" | "cold" | "mild"; fact: string; quip: string } | null {
   if (!w) return null;
+  const say = (k: keyof typeof QUIPS) => freshLine(QUIPS[k], recent, pick);
   const gust = w.next24.gustMaxMph ?? 0;
   const snow = Math.round(w.next24.snowIn);
   const t = w.now.tempF;
-  if (gust >= 30) return { about: "wind", fact: `Gusts to ${gust} miles an hour are expected.`, quip: "Anything not nailed down should consider its position." };
-  if (snow >= 2) return { about: "snow", fact: `About ${snow} inches of snow are on the way.`, quip: "The shovels have been promoted." };
+  if (gust >= 30) return { about: "wind", fact: `Gusts to ${gust} miles an hour are expected.`, quip: say("wind") };
+  if (snow >= 2) return { about: "snow", fact: `About ${snow} inches of snow are on the way.`, quip: say("snow") };
   if (t == null) return null;
-  if (t <= 0) return { about: "cold", fact: "", quip: "Fresh concrete and I would both rather stay in." };
-  if (t <= 32) return { about: "cold", fact: "", quip: "Excellent weather for catching up on paperwork, sir." };
-  if (t >= 55) return { about: "mild", fact: "", quip: "By local standards, that's a heat wave." };
-  return { about: "mild", fact: "", quip: "Nobody gets to blame the thermometer today." };
+  if (t <= 0) return { about: "cold", fact: "", quip: say("bitter") };
+  if (t <= 32) return { about: "cold", fact: "", quip: say("cold") };
+  if (t >= 55) return { about: "mild", fact: "", quip: say("warm") };
+  return { about: "mild", fact: "", quip: say("mild") };
 }
 
 const s = (n: number, one: string) => `${n === 1 ? "one" : n} ${one}${n === 1 ? "" : "s"}`;
 
+const QUIET = ["Nothing is late on the schedule. I checked twice, out of disbelief.", "Nothing is late on the schedule. Let's not tell anyone.", "The schedule has nothing late on it. I find that suspicious.", "Nothing is late, sir. I'll be brief, since there's nothing to be grim about."];
+
 /** The news, said flatly: a storm within three days, else what's late, else nothing. */
-function news(g: Gathered): string {
+function news(g: Gathered, recent: string[], pick: Pick): string {
   const { weather, clock, waiting } = g.facts;
   const storm = weather ? stormsIn(weather, g.active, clock.day).find((x) => x.daysAway <= 3) : undefined;
   const late = [...g.late].sort((a, b) => a.due.localeCompare(b.due));
@@ -85,7 +97,7 @@ function news(g: Gathered): string {
   if (storm) out.push(`There is a storm ${storm.when === "today" || storm.when === "tomorrow" ? storm.when : `on ${storm.when}`}: ${spokenWeather(storm.what)}.${storm.hits.length ? ` It has chosen to land on ${storm.hits[0].replace(": ", ", ")}.` : ""}`);
   if (late.length) out.push(`${cap(s(late.length, "task"))} ${late.length === 1 ? "is" : "are"} late, ${late.length === 1 ? "namely" : "the oldest being"} ${late[0].task} at ${late[0].job}.`);
   else if (waitingLate.length) out.push(`${cap(s(waitingLate.length, "item"))} on the waiting list ${waitingLate.length === 1 ? "is" : "are"} late, starting with ${waitingLate[0].title}.`);
-  return out.length ? out.join(" ") : "Nothing is late on the schedule. I checked twice, out of disbelief.";
+  return out.length ? out.join(" ") : freshLine(QUIET, recent, pick);
 }
 const cap = (x: string) => x.charAt(0).toUpperCase() + x.slice(1);
 
@@ -97,9 +109,9 @@ export function introduction(kind: IntroKind, g: Gathered, recent: string[], pic
   if (kind === "who") out.push(`At present that means ${s(g.jobs.length, "active job")}.`);
   if (kind === "hello" || kind === "up") {
     out.push(`It's ${clock.time}${w?.now.tempF != null ? ` and ${s(w.now.tempF, "degree")} in ${w.place}` : ""}.`);
-    const c = siteCondition(w);
+    const c = siteCondition(w, recent, pick);
     if (c) out.push([c.fact, c.quip].filter(Boolean).join(" "));
   }
-  out.push(news(g));
+  out.push(news(g, recent, pick));
   return out.join(" ");
 }

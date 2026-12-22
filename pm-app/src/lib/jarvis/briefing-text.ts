@@ -49,9 +49,26 @@ const niceDate = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateStrin
 /** The plain briefing used when Claude isn't switched on. Short, factual, a little varied. */
 export function templateBriefing(f: BriefingFacts): string {
   const seed = Number(f.clock.day.replace(/-/g, ""));
-  const part = f.clock.hour < 12 ? "morning" : f.clock.hour < 17 ? "afternoon" : "evening";
   const out: string[] = [];
-  out.push(`Good ${part}, sir. It's ${f.clock.weekday}, ${f.clock.dateText}, and the time is ${f.clock.time}.`);
+  // A new first line each day. The morning greeting has usually just said good morning.
+  const { weekday, dateText, time } = f.clock;
+  const dayNumber = Math.round(Date.parse(`${f.clock.day}T12:00:00Z`) / 86400000);
+  out.push(
+    pick(
+      [
+        `It's ${weekday}, ${dateText}, and the time is ${time}. Here is what the day has planned for us.`,
+        `${time} on ${weekday}, ${dateText}, sir. The particulars, such as they are.`,
+        `The date is ${weekday}, ${dateText}. The time is ${time}. The rest is less settled.`,
+        `Your briefing, sir, for ${weekday}, ${dateText}. It's ${time}, and I've read everything so you needn't.`,
+        `${weekday}, ${dateText}, ${time}. I'll start with the sky and work down.`,
+        `Right, sir. It's ${time} on ${weekday}, ${dateText}, and there are matters to discuss.`,
+        `For the record, it's ${weekday}, ${dateText}, at ${time}. On to the evidence.`,
+        `It's ${time}, sir. ${weekday}, ${dateText}, has begun without asking either of us.`,
+        `${weekday}, ${dateText}, sir, and ${time} by my clock, which is never wrong. Shall we.`,
+      ],
+      dayNumber,
+    ),
+  );
 
   const w = f.weather;
   if (w) {
@@ -65,7 +82,7 @@ export function templateBriefing(f: BriefingFacts): string {
     const told = f.weatherConcerns.slice(0, 3).map((c) => c.text).join(" ");
     if (w.next24.gustMaxMph != null && w.next24.gustMaxMph >= 20 && !/Gusts/.test(told)) out.push(`Gusts up to ${w.next24.gustMaxMph} miles an hour are expected.`);
     if (w.next24.snowIn >= 1 && !/inches of snow today/.test(told)) out.push(`About ${Math.round(w.next24.snowIn)} inches of snow in the next day.`);
-    const site = siteCondition(w);
+    const site = siteCondition(w, [], (n) => seed % n);
     if (site && (bits.length || site.fact)) out.push(site.quip);
     if (w.next24.lowF != null) out.push(`Overnight, down to ${w.next24.lowF}.`);
     const ch = w.sun.changeMin;

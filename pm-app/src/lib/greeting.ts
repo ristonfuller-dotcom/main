@@ -1,5 +1,6 @@
 /**
- * Jarvis greeting (owner only). Two lines, nothing else:
+ * Jarvis greeting (owner only). The recorded lines, and the caption until the live one arrives
+ * (the live morning line, new each day, is lib/jarvis/morning.ts):
  * - "Good morning, Mr. Fuller." the first time the app is opened on a morning (Alaska time).
  * - "Good night, Mr. Fuller." when the owner presses Good night at the evening shutdown.
  * Pure helpers here so they can be tested; the sound itself is in components/MorningGreeting.tsx.

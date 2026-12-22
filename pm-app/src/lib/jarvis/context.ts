@@ -8,6 +8,7 @@ import { isStatusReport } from "./brain";
 import { weatherConcerns } from "./concerns";
 import { gather, q } from "./gather";
 import { daylight, lastSentence, shortWeather, type Win } from "./report";
+import { MORNING_REST_DAYS, type MorningLine } from "./morning";
 import { stormsIn } from "./storms";
 
 /** One part of the snapshot is left out (and can be looked up) when it's longer than this. */
@@ -94,6 +95,34 @@ export async function recentlySaid(userId: string): Promise<string[]> {
     db.query<{ spoken: string }>("select spoken from public.jarvis_questions where user_id = $1 and spoken is not null and asked_at > now() - interval '7 days' order by asked_at desc limit 350", [userId]),
   );
   return rows.map((r) => r.spoken);
+}
+
+/** Morning lines used lately, by id, newest first. */
+export async function recentGreetings(userId: string): Promise<string[]> {
+  const { rows } = await asAdmin((db) =>
+    db.query<{ answer: string }>(
+      `select answer from public.jarvis_questions
+        where user_id = $1 and question = 'Morning greeting' and answer is not null
+          and asked_at > now() - $2 * interval '1 day'
+        order by asked_at desc`,
+      [userId, MORNING_REST_DAYS],
+    ),
+  );
+  return rows.map((r) => r.answer);
+}
+
+/** The line already said today (Alaska), if there is one. */
+export async function greetingToday(userId: string): Promise<MorningLine | null> {
+  const { rows } = await asAdmin((db) =>
+    db.query<MorningLine>(
+      `select answer as id, spoken as text from public.jarvis_questions
+        where user_id = $1 and question = 'Morning greeting' and answer is not null and spoken is not null
+          and (asked_at at time zone 'America/Anchorage')::date = (now() at time zone 'America/Anchorage')::date
+        order by asked_at desc limit 1`,
+      [userId],
+    ),
+  );
+  return rows[0] ?? null;
 }
 
 /** Things finished in the last three days, newest first. */

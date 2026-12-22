@@ -212,8 +212,8 @@ export async function makePasswordLink(_prev: PasswordLinkState, fd: FormData): 
 }
 
 /**
- * Settings > Jarvis greeting: upload the opening music (kind greeting_audio) or Jarvis's
- * morning voice (kind greeting_voice). Replaces any earlier file of that kind.
+ * Settings > Jarvis greeting: upload the opening music (kind greeting_audio) or the
+ * good night recording (kind greeting_night). The morning line is always live, never a recording. Replaces any earlier file of that kind.
  */
 export async function uploadGreetingAudio(fd: FormData) {
   await requireOwner();
@@ -237,7 +237,7 @@ export async function uploadGreetingAudio(fd: FormData) {
   redirect(err ? `/settings?error=${encodeURIComponent(err)}#greeting` : "/settings?saved=1#greeting");
 }
 
-/** Settings > Jarvis greeting: remove the opening music or the morning voice (back to the built-in one). */
+/** Settings > Jarvis greeting: remove the opening music (back to the built-in sound) or the good night recording. */
 export async function removeGreetingAudio(fd: FormData) {
   await requireOwner();
   const supabase = await createClient();

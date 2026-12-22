@@ -84,7 +84,7 @@ export default async function SettingsPage({
         </div>
       </form>
 
-      {isOwner ? <GreetingSetting fullName={me.full_name ?? null} music={greet?.greeting_audio ?? null} voice={greet?.greeting_voice ?? null} night={greet?.greeting_night ?? null} /> : null}
+      {isOwner ? <GreetingSetting fullName={me.full_name ?? null} music={greet?.greeting_audio ?? null} night={greet?.greeting_night ?? null} /> : null}
 
       {isOwner ? (
         <form action={saveJarvis} className="card stack" id="jarvis">

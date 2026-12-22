@@ -10,6 +10,7 @@ import type { DayOutlook, Weather } from "@/lib/jarvis/weather";
 import { buildReport, daylight, freshSignoff, hasSevereAlert, lastSentence, moodOf, reportLines, SIGNOFFS } from "@/lib/jarvis/report";
 import { stormsIn } from "@/lib/jarvis/storms";
 import { ENTRANCES, freshLine, introduction, siteCondition } from "@/lib/jarvis/intros";
+import { morningLine, morningLines, suitsHour } from "@/lib/jarvis/morning";
 import { quickReply } from "@/lib/jarvis/persona";
 import { readEvents, type JarvisEvent } from "@/lib/jarvis/events";
 import { statusReport, STATUS_SPOKEN_CHARS } from "@/lib/jarvis/status";
@@ -157,6 +158,39 @@ describe("answers in pieces", () => {
     const got: JarvisEvent[] = [];
     await readEvents(body, (e) => got.push(e));
     expect(got).toEqual([{ type: "heard", question: "14° out?" }, { type: "error", status: 502, error: "x" }]);
+  });
+});
+
+describe("the morning greeting", () => {
+  const on = (n: number, over: Partial<Gathered["facts"]["clock"]> = {}) => {
+    const g = facts();
+    const d = new Date(`${add(n)}T12:00:00Z`);
+    const f = (o: Intl.DateTimeFormatOptions) => d.toLocaleDateString("en-US", { timeZone: "UTC", ...o });
+    g.facts.clock = { day: add(n), weekday: f({ weekday: "long" }), dateText: f({ month: "long", day: "numeric" }), time: "7:00 AM", hour: 7, ...over };
+    g.facts.weather = weather([0, 1, 2].map((k) => day(n + k)));
+    return g;
+  };
+  it("doesn't repeat a line for two weeks, even when every day is the same quiet day", () => {
+    const used: string[] = [];
+    for (let i = 0; i < 14; i++) used.unshift(morningLine(on(i), used).id);
+    expect(new Set(used).size).toBe(14);
+  });
+  it("leads with weather worth knowing, and uses the one heard longest ago when all are used", () => {
+    const g = on(0);
+    g.facts.weather = weather([day(0), day(1, { gustMaxMph: 55 })]);
+    expect(morningLine(g, [], () => 0).text).toBe("Good morning, Mr. Fuller. We're expecting a storm tomorrow. It didn't ring ahead, so I'm doing it.");
+    const { notable, rest } = morningLines(g);
+    const all = [...notable, ...rest].map((x) => x.id);
+    expect(morningLine(g, all).id).toBe(all.at(-1));
+  });
+  it("never says good morning in the evening, and says nothing of weather it doesn't have", () => {
+    const g = on(0, { hour: 18 });
+    g.facts.weather = null;
+    const { notable, rest } = morningLines(g);
+    expect(notable).toEqual([]);
+    expect(suitsHour("Good evening, sir.", 7)).toBe(false);
+    expect(suitsHour("Monday, sir. I did look into alternatives.", 7)).toBe(true);
+    for (const l of rest) expect(l.text).not.toMatch(/good morning|degree|daylight|snow/i);
   });
 });
 
