@@ -120,6 +120,8 @@ export function JarvisTalk({
   const mounted = useRef(false);
   const mutedNow = useRef(false);
   const request = useRef<AbortController | null>(null);
+  /** He's already talking and only the screen part is still coming: a new question may cut in. */
+  const spoke = useRef(false);
   /** Set when a recording is thrown away (page left), so it is never sent. */
   const discard = useRef(false);
   /** The answer audio that is playing now; Hey Jarvis waits until it's done. */
@@ -430,7 +432,18 @@ export function JarvisTalk({
     });
   }
 
+  /** A new question while only the last answer's screen part is still coming: drop the rest of it. */
+  function cutIn() {
+    if (!spoke.current) return;
+    spoke.current = false;
+    const old = request.current;
+    request.current = null;
+    busy.current = false;
+    old?.abort();
+  }
+
   async function send(body: FormData) {
+    cutIn();
     // One thing at a time: not while the mic is being set up or recording.
     if (
       busy.current ||
@@ -489,6 +502,7 @@ export function JarvisTalk({
             mood: null,
           };
           setAnswer(early);
+          spoke.current = true;
           setState("idle");
           play(early);
         } else if (e.type === "error") {
@@ -500,20 +514,24 @@ export function JarvisTalk({
           finished(e, early);
         }
       });
-      if (!ended && mounted.current) {
+      if (!ended && mounted.current && request.current === ctrl) {
         cue("error");
         setError("Jarvis was cut off. Try again.");
       }
     } catch {
-      if (mounted.current) {
+      if (mounted.current && request.current === ctrl) {
         cue("error");
         setError("Couldn't reach Job Manager. Check the connection.");
       }
     } finally {
-      busy.current = false;
-      if (request.current === ctrl) request.current = null;
-      if (mounted.current) setState("idle");
-      holdWake();
+      // Unless a newer question has taken over.
+      if (request.current === ctrl) {
+        request.current = null;
+        busy.current = false;
+        spoke.current = false;
+        if (mounted.current) setState("idle");
+        holdWake();
+      }
     }
   }
 
@@ -545,6 +563,7 @@ export function JarvisTalk({
   }
 
   async function startListening() {
+    cutIn();
     // Taken right away, before the browser asks about the mic, so a double tap can't open two recordings.
     if (busy.current || starting.current || recorder.current) return;
     starting.current = true;
@@ -635,6 +654,8 @@ export function JarvisTalk({
 
   function askTyped(e: React.FormEvent) {
     e.preventDefault();
+    // Not a save: SubmitGuard would hold this form for 20 seconds, losing a quick second question.
+    e.stopPropagation();
     const q = typed.trim();
     if (!q) return;
     const fd = new FormData();
