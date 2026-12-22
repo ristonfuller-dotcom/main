@@ -718,6 +718,18 @@ form[aria-busy="true"] button, form[aria-busy="true"] .btn { opacity: 0.6; curso
 .jv-chapters .is-on i { background: #f0c24a; }
 .jv-chapters .jv-mono { color: #777; font-size: 0.66rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .jv-chapters .is-on .jv-mono { color: #f0c24a; }
+/* Status report: the threat level colors the ring; a storm darkens the screen and blows snow. */
+.lv-green .jv-orb:not(.is-listening):not(.is-muted) { --c: #59d98e; }
+.lv-amber .jv-orb:not(.is-listening):not(.is-muted) { --c: #ff9f1c; }
+.lv-red .jv-orb:not(.is-listening):not(.is-muted) { --c: #ff4d3d; }
+.lv-green .jv-panel:first-child strong { color: #59d98e; }
+.lv-amber .jv-panel:first-child strong { color: #ff9f1c; }
+.lv-red .jv-panel:first-child strong { color: #ff6b5c; }
+.jv-stage.is-storm { background: radial-gradient(120% 90% at 30% 0%, #16202b 0%, #070a0e 55%, #020304 100%); }
+.jv-stage.is-storm > :not(.jv-snow) { position: relative; z-index: 1; }
+.jv-snow { position: fixed; inset: -20% -20%; z-index: 0; pointer-events: none; opacity: 0.55; background-image: radial-gradient(1.5px 1.5px at 20px 30px, #fff, transparent), radial-gradient(1px 1px at 90px 110px, #cfe3f2, transparent), radial-gradient(2px 2px at 150px 60px, #e8f2fa, transparent), radial-gradient(1px 1px at 190px 170px, #fff, transparent); background-size: 220px 200px; animation: jv-snow 2.6s linear infinite; }
+@keyframes jv-snow { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-220px, 200px, 0); } }
+@media (prefers-reduced-motion: reduce) { .jv-snow { animation: none; } }
 @media (prefers-reduced-motion: reduce) { .jv-stage, .jv-panel, .jv-chapters i { animation: none; transition: none; } }
 
 @media (max-width: 860px) {

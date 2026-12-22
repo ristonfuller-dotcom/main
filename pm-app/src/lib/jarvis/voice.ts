@@ -56,17 +56,28 @@ export async function transcribe(audio: Blob, fetcher: typeof fetch = fetch): Pr
   return typeof json.text === "string" ? json.text.trim() : "";
 }
 
-/** Jarvis's answer spoken in the Jarvis voice, as MP3 bytes. */
-export async function speak(text: string, fetcher: typeof fetch = fetch): Promise<ArrayBuffer> {
+/** ElevenLabs' quickest voice model: starts talking in about a tenth of a second, half the price. */
+export const QUICK_MODEL = "eleven_flash_v2_5";
+
+/**
+ * Jarvis's answer spoken in the Jarvis voice, as MP3 bytes. quick uses the fast voice model
+ * (ELEVENLABS_FAST_MODEL_ID, or "off" to always use the usual one); if ElevenLabs won't take
+ * it for this voice, the usual model says it instead.
+ */
+export async function speak(text: string, fetcher: typeof fetch = fetch, opts: { quick?: boolean } = {}): Promise<ArrayBuffer> {
   const voice = process.env.ELEVENLABS_VOICE_ID;
   if (!voice) throw new VoiceError("Jarvis's voice isn't set up: add ELEVENLABS_VOICE_ID in the server settings.");
-  const body: Record<string, unknown> = { text: clip(text, MAX_SPOKEN_CHARS) };
-  if (process.env.ELEVENLABS_MODEL_ID) body.model_id = process.env.ELEVENLABS_MODEL_ID;
-  const res = await fetcher(`${BASE}/text-to-speech/${encodeURIComponent(voice)}?output_format=mp3_44100_128`, {
-    method: "POST",
-    headers: { "xi-api-key": key(), "content-type": "application/json", accept: "audio/mpeg" },
-    body: JSON.stringify(body),
-  });
+  const say = (extra: Record<string, unknown>) =>
+    fetcher(`${BASE}/text-to-speech/${encodeURIComponent(voice)}?output_format=mp3_44100_128`, {
+      method: "POST",
+      headers: { "xi-api-key": key(), "content-type": "application/json", accept: "audio/mpeg" },
+      body: JSON.stringify({ text: clip(text, MAX_SPOKEN_CHARS), ...extra }),
+    });
+  const usual = process.env.ELEVENLABS_MODEL_ID ? { model_id: process.env.ELEVENLABS_MODEL_ID } : {};
+  const quickId = process.env.ELEVENLABS_FAST_MODEL_ID || QUICK_MODEL;
+  const quick = Boolean(opts.quick) && quickId !== "off";
+  let res = await say(quick ? { model_id: quickId } : usual);
+  if (quick && (res.status === 400 || res.status === 403 || res.status === 422)) res = await say(usual);
   if (!res.ok) throw await failure(res, "speaking");
   return res.arrayBuffer();
 }

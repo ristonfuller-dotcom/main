@@ -78,6 +78,43 @@ export function cue(kind: Cue): void {
   }
 }
 
+/** Storm mode's wind: soft filtered noise that rises and falls. Returns a function that fades it out. */
+export function startWind(): (() => void) | undefined {
+  if (jarvisMuted()) return undefined;
+  const c = audio();
+  if (!c) return undefined;
+  const noise = c.createBuffer(1, c.sampleRate * 4, c.sampleRate);
+  const d = noise.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  const src = c.createBufferSource();
+  src.buffer = noise;
+  src.loop = true;
+  const band = c.createBiquadFilter();
+  band.type = "bandpass";
+  band.frequency.value = 420;
+  band.Q.value = 1.4;
+  // Gusts: the pitch of the wind wanders slowly.
+  const gust = c.createOscillator();
+  gust.frequency.value = 0.13;
+  const depth = c.createGain();
+  depth.gain.value = 220;
+  gust.connect(depth).connect(band.frequency);
+  const vol = c.createGain();
+  vol.gain.setValueAtTime(0.0001, c.currentTime);
+  // Well under his voice.
+  vol.gain.exponentialRampToValueAtTime(0.05, c.currentTime + 2.5);
+  src.connect(band).connect(vol).connect(c.destination);
+  src.start();
+  gust.start();
+  return () => {
+    const t = c.currentTime;
+    vol.gain.cancelScheduledValues(t);
+    vol.gain.setTargetAtTime(0.0001, t, 0.4);
+    src.stop(t + 2);
+    gust.stop(t + 2);
+  };
+}
+
 // Each audio element can only be routed through the browser's sound graph once.
 const taps = new WeakMap<HTMLMediaElement, AnalyserNode>();
 

@@ -1,0 +1,105 @@
+// What Jarvis has ready before he's asked to think: a snapshot of today, the last few
+// questions, the wins worth a drumroll, and the sign-offs used this week.
+import "server-only";
+import { asAdmin, asUser } from "@/lib/local/db";
+import { todayLocal } from "@/lib/format";
+import { TOOLS, type Tool } from "@/lib/mcp/tools";
+import { isStatusReport } from "./brain";
+import { weatherConcerns } from "./concerns";
+import { gather, q } from "./gather";
+import { daylight, lastSentence, shortWeather, type Win } from "./report";
+import { stormsIn } from "./storms";
+
+/** One part of the snapshot is left out (and can be looked up) when it's longer than this. */
+const PART_CHARS = 6000;
+
+/** The weather, storms and what they land on. Jarvis only, read-only. */
+export const WEATHER_TOOL: Tool = {
+  name: "get_weather",
+  title: "Weather",
+  description:
+    "The National Weather Service forecast where the jobs are: now, today, tomorrow and the rest of the next 7 days, active alerts, storms coming (with the scheduled outdoor work each one lands on), construction weather concerns, and daylight.",
+  inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  run: async (_a, ctx) => {
+    const g = await gather(ctx.userId);
+    const w = g.facts.weather;
+    const today = g.facts.clock.day;
+    if (!w) return { date: today, error: "The weather service couldn't be reached." };
+    return { date: today, ...shortWeather(w, today), alerts: w.alerts, storms: stormsIn(w, g.active, today), concerns: weatherConcerns(w, g.active), daylight: daylight(today, g.place.lat, g.place.lon) };
+  },
+};
+
+const ABOUT_WEATHER = /weather|storm|snow|rain|\bwind|gust|forecast|temperature|how (?:cold|warm|hot)|degrees|daylight|freez|sunrise|sunset|\bice\b|blizzard/i;
+
+/** The lookups most questions need, done side by side while the question is still being heard. */
+export async function snapshot(ctx: { userId: string; origin: string }): Promise<string> {
+  const parts: [string, Record<string, unknown>][] = [
+    ["get_my_list", {}],
+    ["get_needs_attention", {}],
+    ["list_jobs", {}],
+    ["get_schedule", { from: todayLocal(), to: todayLocal(7) }],
+  ];
+  const got = await Promise.all(parts.map(([name, args]) => part(TOOLS.find((t) => t.name === name), args, ctx)));
+  return got.filter(Boolean).join("\n");
+}
+
+/** The forecast as a snapshot part, only when the question is about the weather. */
+export async function weatherIfAsked(question: string, ctx: { userId: string; origin: string }): Promise<string> {
+  return ABOUT_WEATHER.test(question) ? part(WEATHER_TOOL, {}, ctx) : "";
+}
+
+async function part(tool: Tool | undefined, args: Record<string, unknown>, ctx: { userId: string; origin: string }): Promise<string> {
+  if (!tool) return "";
+  try {
+    const json = JSON.stringify(await tool.run(args, ctx));
+    const asked = Object.keys(args).length ? ` ${JSON.stringify(args)}` : "";
+    return json.length <= PART_CHARS ? `${tool.name}${asked}: ${json}` : "";
+  } catch (e) {
+    console.warn(`[jarvis] snapshot ${tool.name} failed`, (e as Error).message);
+    return "";
+  }
+}
+
+/** The last few answered questions, if recent enough to be the same conversation. */
+export async function recentTalk(userId: string): Promise<{ question: string; answer: string }[]> {
+  const { rows } = await asAdmin((db) =>
+    db.query<{ question: string; answer: string | null; spoken: string | null }>(
+      `select question, answer, spoken from public.jarvis_questions
+        where user_id = $1 and status = 'answered' and how in ('voice', 'typed') and question is not null
+          and asked_at > now() - interval '20 minutes'
+        order by asked_at desc limit 4`,
+      [userId],
+    ),
+  );
+  return rows.reverse().map((r) => ({ question: r.question.slice(0, 300), answer: [r.spoken, r.answer].filter(Boolean).join("\n").slice(0, 900) }));
+}
+
+/** How this owner's status reports ended in the last week. */
+export async function recentSignoffs(userId: string): Promise<string[]> {
+  const { rows } = await asAdmin((db) =>
+    db.query<{ question: string; spoken: string }>(
+      `select question, spoken from public.jarvis_questions
+        where user_id = $1 and status = 'answered' and spoken is not null and question ilike '%status report%'
+          and asked_at > now() - interval '7 days'
+        order by asked_at desc limit 60`,
+      [userId],
+    ),
+  );
+  return [...new Set(rows.filter((r) => isStatusReport(r.question)).map((r) => lastSentence(r.spoken)))];
+}
+
+/** Things finished in the last three days, newest first. */
+export async function recentWins(userId: string): Promise<Win[]> {
+  return asUser(userId, (tx) =>
+    q<Win>(
+      tx,
+      `select text, at::text as "when" from (
+         select w.title || coalesce(' (' || p.name || ')', '') as text, w.done_at as at
+           from public.waiting_items w left join public.projects p on p.id = w.project_id where w.done_at > now() - interval '3 days'
+         union all
+         select t.title || coalesce(' (' || p.name || ')', ''), t.done_at
+           from public.todos t left join public.projects p on p.id = t.project_id where t.done_at > now() - interval '3 days'
+       ) x order by at desc limit 5`,
+    ),
+  );
+}

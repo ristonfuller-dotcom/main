@@ -1,6 +1,9 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { readEvents, type JarvisDone, type JarvisEvent } from "@/lib/jarvis/events";
+import type { Mood } from "@/lib/jarvis/report";
 import { JarvisOrb, type OrbState } from "./JarvisOrb";
 import { JarvisStage, type StagePanel } from "./JarvisStage";
 import { carriedNow, carryOn, onCarry, stopCarried } from "./jarvis-carry";
@@ -44,10 +47,11 @@ const MAX_SECONDS = 30;
 /** Tap-to-ask examples, also what to say after "Hey Jarvis". Sent as typed questions. */
 const SAMPLES = [
   "Status report",
+  "Any storms this week?",
   "What's on this week?",
   "What's running late?",
   "Bills and bids waiting on me",
-  "Where's the money on each job?",
+  "What am I forgetting?",
 ];
 
 type Answer = {
@@ -56,6 +60,8 @@ type Answer = {
   spoken: string;
   audio: string | null;
   voiceError: string | null;
+  did: string[];
+  mood: Mood | null;
 };
 type State = "idle" | "asking" | "listening" | "thinking";
 
@@ -87,7 +93,9 @@ export function JarvisTalk({
   ownerId: string;
   stats?: DeckStats;
 }) {
+  const router = useRouter();
   const [state, setState] = useState<State>("idle");
+  const [heard, setHeard] = useState("");
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [typed, setTyped] = useState("");
@@ -437,16 +445,15 @@ export function JarvisTalk({
     request.current = ctrl;
     setState("thinking");
     setError(null);
+    setHeard("");
     cue("sent");
     try {
       const res = await fetch("/jarvis", {
         method: "POST",
+        headers: { accept: "application/x-ndjson" },
         body,
         signal: ctrl.signal,
       });
-      const json = (await res.json().catch(() => ({}))) as Partial<Answer> & {
-        error?: string;
-      };
       if (!mounted.current) return;
       if (res.redirected) {
         // Sent to the login page: signed out (in another tab, or the session ran out).
@@ -457,25 +464,46 @@ export function JarvisTalk({
       // Refused as not the owner: maybe signed out or someone else, maybe a hiccup. Check before listening on.
       if ((res.status === 401 || res.status === 404) && recall(wakeKey))
         session.current?.check(true);
-      if (!res.ok || json.error) {
+      if (!res.ok || !res.body) {
+        const json = (await res.json().catch(() => ({}))) as {
+          error?: string;
+        };
         cue("error");
         setError(json.error || "Jarvis didn't answer. Try again.");
         return;
       }
-      const a: Answer = {
-        question: json.question ?? "",
-        screen: json.screen ?? "",
-        spoken: json.spoken ?? "",
-        audio: json.audio ?? null,
-        voiceError: json.voiceError ?? null,
-      };
-      setAnswer(a);
-      setSheet(true);
-      // Long reports go full screen; a short answer stays on the deck.
-      if (/status report|catch me up|weekly update/i.test(a.question))
-        setStage(true);
-      if (!a.audio || mutedNow.current) cue("answer");
-      play(a);
+      // The answer comes in pieces: what he heard, his voice, then the full answer.
+      let ended = false;
+      let early: Answer | null = null;
+      await readEvents(res.body, (e: JarvisEvent) => {
+        if (!mounted.current || request.current !== ctrl) return;
+        if (e.type === "heard") setHeard(e.question);
+        else if (e.type === "voice") {
+          early = {
+            question: e.question,
+            screen: e.spoken,
+            spoken: e.spoken,
+            audio: e.audio,
+            voiceError: null,
+            did: [],
+            mood: null,
+          };
+          setAnswer(early);
+          setState("idle");
+          play(early);
+        } else if (e.type === "error") {
+          ended = true;
+          cue("error");
+          setError(e.error);
+        } else {
+          ended = true;
+          finished(e, early);
+        }
+      });
+      if (!ended && mounted.current) {
+        cue("error");
+        setError("Jarvis was cut off. Try again.");
+      }
     } catch {
       if (mounted.current) {
         cue("error");
@@ -487,6 +515,33 @@ export function JarvisTalk({
       if (mounted.current) setState("idle");
       holdWake();
     }
+  }
+
+  /** The full answer is in. early: the voice already playing for it, if any. */
+  function finished(e: JarvisDone, early: Answer | null) {
+    if (e.briefing) {
+      window.dispatchEvent(new Event(OPEN_BRIEFING));
+      return;
+    }
+    const a: Answer = {
+      question: e.question,
+      screen: e.screen,
+      spoken: e.spoken,
+      audio: e.audio ?? early?.audio ?? null,
+      voiceError: e.voiceError,
+      did: e.did,
+      mood: e.mood,
+    };
+    setAnswer(a);
+    setSheet(true);
+    // Long reports go full screen; a short answer stays on the deck.
+    if (a.mood || /catch me up|weekly update/i.test(a.question)) setStage(true);
+    if (!a.audio || mutedNow.current) cue("answer");
+    // Already talking: leave it playing.
+    if (e.audio || !early) play(a);
+    // List changes show on Today straight away; an opened page keeps his voice going.
+    if (e.open && e.open !== window.location.pathname) router.push(e.open);
+    else if (e.did.length) router.refresh();
   }
 
   async function startListening() {
@@ -643,7 +698,9 @@ export function JarvisTalk({
       : state === "listening"
         ? "I\u2019m listening, sir."
         : state === "thinking"
-          ? "One moment, sir."
+          ? heard
+            ? `\u201c${heard}\u201d`
+            : "One moment, sir."
           : answer?.spoken || answer?.screen.split("\n")[0] || greeting();
   const micText =
     state === "listening"
@@ -656,8 +713,7 @@ export function JarvisTalk({
             ? "Stop"
             : "Talk";
   const lines = answer
-    ? answer.screen
-        .split("\n")
+    ? [...answer.did.map((d) => `\u2713 ${d}`), ...answer.screen.split("\n")]
         .map((l) => l.trim())
         .filter(Boolean)
     : [];
@@ -688,14 +744,15 @@ export function JarvisTalk({
     else if (starting.current) stopWhenReady.current = true;
   }
 
-  const stagePanels: StagePanel[] = lines.slice(0, 6).map((l, i) => {
+  const stagePanels: StagePanel[] = lines.slice(0, answer?.mood ? 9 : 6).map((l, i) => {
     const [head, ...rest] = l.replace(/^[-•*]\s*/, "").split(/:\s+/);
     return rest.length && head.length < 40
       ? {
           key: String(i),
           label: head.toUpperCase(),
           value: rest.join(": "),
-          match: wordMatch(head),
+          match: REPORT_WORDS[head] ?? wordMatch(head),
+          tone: head === "Storm watch" ? "warn" : undefined,
         }
       : {
           key: String(i),
@@ -706,7 +763,7 @@ export function JarvisTalk({
 
   return (
     <>
-      <section className="jv-deck" aria-label="Ask Jarvis">
+      <section className={`jv-deck${answer?.mood ? ` lv-${answer.mood.level}` : ""}`} aria-label="Ask Jarvis">
         <button
           type="button"
           className="jv-deck-orb"
@@ -959,6 +1016,7 @@ export function JarvisTalk({
           panels={stagePanels}
           audio={voice}
           orb={orb}
+          mood={answer.mood}
           onClose={() => setStage(false)}
           controls={
             answer.audio && !muted ? (
@@ -978,6 +1036,18 @@ export function JarvisTalk({
     </>
   );
 }
+
+/** What he says when he gets to each part of a status report. */
+const REPORT_WORDS: Record<string, RegExp> = {
+  "Threat level": /threat level/i,
+  "Storm watch": /storm|gust|snow|warning|watch|blizzard|advisory/i,
+  Weather: /degrees|currently|outside|forecast|weather/i,
+  "Week ahead": /rest of the week|later in the week|by the weekend|the week|through (?:mon|tues|wednes|thurs|fri|satur|sun)day/i,
+  "Roll call": /roll call|, go\b|have a problem/i,
+  Daylight: /daylight|sunlight|solstice/i,
+  "Most overdue": /overdue|days? late|weeks? late|days? old/i,
+  "Win of the day": /drum ?roll|win of the day/i,
+};
 
 /** Lights a panel when Jarvis says its first real word ("Hillside", "Bills"). */
 function wordMatch(head: string): RegExp | undefined {

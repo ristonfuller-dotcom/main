@@ -6,7 +6,7 @@ import type { Weather } from "./weather";
 export type Concern = { level: "watch" | "warning"; text: string; jobs?: string[] };
 export type ActiveTask = { job: string; name: string; start_date: string; end_date: string };
 
-const KINDS = {
+export const KINDS = {
   concrete: /concrete|pour|footing|foundation|slab|flatwork|stem ?wall|grout|masonry|block/i,
   lift: /roof|truss|crane|sheath|siding|steel|frame|framing|metal building|erect|lift|window|gutter/i,
   earth: /excavat|site ?work|grading|grade|paving|asphalt|trench|utilit|septic|well|backfill|gravel|fill/i,

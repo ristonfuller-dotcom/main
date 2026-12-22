@@ -5,7 +5,9 @@
 // panel lights up when he gets to it. Escape or Close leaves; nothing is lost.
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import type { Mood } from "@/lib/jarvis/report";
 import { JarvisOrb, type OrbState } from "./JarvisOrb";
+import { startWind } from "./jarvis-sound";
 
 export type StagePanel = { key: string; label: string; value: string; sub?: string; tone?: "cold" | "warn" | "gold" | "plain"; match?: RegExp };
 
@@ -54,6 +56,7 @@ export function JarvisStage({
   onClose,
   controls,
   note,
+  mood = null,
 }: {
   title: string;
   script: string;
@@ -63,6 +66,8 @@ export function JarvisStage({
   onClose: () => void;
   controls?: ReactNode;
   note?: string | null;
+  /** Status report: the threat level colors the ring, and a storm darkens the screen. */
+  mood?: Mood | null;
 }) {
   const sentences = useMemo(() => sentencesOf(script), [script]);
   const owner = useMemo(() => panelsBySentence(sentences, panels), [sentences, panels]);
@@ -91,6 +96,9 @@ export function JarvisStage({
 
   // No voice playing: show it all.
   const live = !!audio && orb === "speaking";
+  // Storm mode: wind under his voice, only while he talks.
+  const windy = live && !!mood?.storm;
+  useEffect(() => (windy ? startWind() : undefined), [windy]);
   const at = live ? idx : sentences.length - 1;
   const reached = Math.max(-1, ...owner.slice(0, at + 1));
   const active = live ? owner[at] : -1;
@@ -111,7 +119,8 @@ export function JarvisStage({
   }, [onClose]);
 
   return (
-    <div className="jv-stage" role="dialog" aria-modal="true" aria-label={title} data-jarvis-ignore>
+    <div className={`jv-stage${mood ? ` lv-${mood.level}` : ""}${mood?.storm ? " is-storm" : ""}`} role="dialog" aria-modal="true" aria-label={title} data-jarvis-ignore>
+      {mood?.storm ? <div className="jv-snow" aria-hidden="true" /> : null}
       <header className="jv-stage-top">
         <span className="jv-mono jv-gold">JARVIS · {title.toUpperCase()}</span>
         <span className="jv-mono jv-dim">{clock.d ? `${fmt(clock.t)} / ${fmt(clock.d)}` : ""}</span>
