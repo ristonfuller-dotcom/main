@@ -372,6 +372,7 @@ describe("Jarvis and the Today list", () => {
     const id = "00000000-0000-4000-8000-00000000000a";
     expect(safePath(`/projects/${id}/schedule`, ctx.origin, `x ${id} y`)).toBe(`/projects/${id}/schedule`);
     expect(safePath(`${ctx.origin}/bills`, ctx.origin, "")).toBe("/bills");
+    for (const page of ["/list", "/list?show=waiting", "/wind"]) expect(safePath(page, ctx.origin, "")).toBe(page);
     expect(safePath(`/projects/${id}`, ctx.origin, "")).toBeNull();
     for (const bad of ["//evil.test", "https://evil.test/bills", "/auth/signout", "/files/1", "javascript:alert(1)", "/projects/../auth/signout"]) expect(safePath(bad, ctx.origin, "")).toBeNull();
   });
