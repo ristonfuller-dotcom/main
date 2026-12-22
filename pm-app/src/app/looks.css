@@ -195,3 +195,6 @@ html[data-look="flat"] .steps a.step { border-top: 0; border-right: 0; }
 html[data-look="flat"] .paper-list { gap: 0; }
 html[data-look="flat"] .paper-list li { border: 0; border-left: 4px solid; border-bottom: 1px solid var(--border); padding: 10px 12px; }
 html[data-look="flat"] .paper-list .paper-mark { width: 24px; height: 24px; font-size: 13px; }
+
+/* Jarvis: its status dot stays a dot */
+html[data-look="flat"] .wake-dot { border-radius: 50% !important; }
