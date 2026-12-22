@@ -6,6 +6,8 @@ import { getProfile } from "@/lib/auth";
 import { ROLE_LABEL } from "@/lib/format";
 import type { CompanySettings, Profile } from "@/lib/types";
 import { cancelInvite, changeMyPassword, saveCompany, saveMyName, saveSubRules, setRole, saveJarvis } from "./actions";
+import { cookies } from "next/headers";
+import { LOOK_COOKIE, LOOKS, lookFor } from "@/lib/look";
 import { PasswordLinkButton } from "./PasswordLinkButton";
 import { InviteForm } from "./InviteForm";
 import { GreetingSetting } from "./GreetingSetting";
@@ -43,6 +45,7 @@ export default async function SettingsPage({
   const online = process.env.PM_LOCAL === "1" && process.env.PM_ONLINE === "1";
   const hasPw = online ? await (await import("@/lib/local/online")).hasPassword(me.email) : false;
   const greet = isOwner ? await (await import("@/lib/files")).greetingFiles(supabase) : null;
+  const look = lookFor((await cookies()).get(LOOK_COOKIE)?.value);
   const MAIL_STATUS: Record<string, string> = { sent: "Sent", not_sent: "Not sent", failed: "Failed" };
 
   return (
@@ -61,6 +64,25 @@ export default async function SettingsPage({
         </button>
       </form>
 
+
+      {/* A plain form (no script) so the whole page reloads in the new look. */}
+      <form action="/look" method="post" className="card stack" id="look">
+        <div>
+          <h2 style={{ margin: 0 }}>Look</h2>
+          <p className="small muted" style={{ margin: "0.25rem 0 0" }}>
+            Changes only colors and lettering, on this computer or phone. Nothing else changes. Now: <strong>{look.name}</strong>
+          </p>
+        </div>
+        <div className="look-pick">
+          {LOOKS.map((l) => (
+            <button key={l.id || "current"} name="look" value={l.id} className={`look-opt${l.id === look.id ? " on" : ""}`} aria-pressed={l.id === look.id}>
+              <span className={`look-swatch look-sw-${l.id || "current"}`} aria-hidden="true" />
+              <strong>{l.name}</strong>
+              <span className="small muted">{l.about}</span>
+            </button>
+          ))}
+        </div>
+      </form>
 
       {isOwner ? <GreetingSetting fullName={me.full_name ?? null} music={greet?.greeting_audio ?? null} voice={greet?.greeting_voice ?? null} night={greet?.greeting_night ?? null} /> : null}
 
