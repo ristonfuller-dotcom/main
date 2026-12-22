@@ -5,7 +5,7 @@ import { createClient } from "@/lib/supabase/server";
 import { getProfile } from "@/lib/auth";
 import { ROLE_LABEL } from "@/lib/format";
 import type { CompanySettings, Profile } from "@/lib/types";
-import { cancelInvite, changeMyPassword, saveCompany, saveMyName, saveSubRules, setRole } from "./actions";
+import { cancelInvite, changeMyPassword, saveCompany, saveMyName, saveSubRules, setRole, saveJarvis } from "./actions";
 import { PasswordLinkButton } from "./PasswordLinkButton";
 import { InviteForm } from "./InviteForm";
 import { GreetingSetting } from "./GreetingSetting";
@@ -63,6 +63,39 @@ export default async function SettingsPage({
 
 
       {isOwner ? <GreetingSetting fullName={me.full_name ?? null} music={greet?.greeting_audio ?? null} voice={greet?.greeting_voice ?? null} night={greet?.greeting_night ?? null} /> : null}
+
+      {isOwner ? (
+        <form action={saveJarvis} className="card stack" id="jarvis">
+          <h2 style={{ margin: 0 }}>Jarvis</h2>
+          <p className="small muted" style={{ margin: 0 }}>
+            Brain (Anthropic): {process.env.ANTHROPIC_API_KEY ? "on" : "off, add ANTHROPIC_API_KEY in Railway"}. Voice (ElevenLabs):{" "}
+            {process.env.ELEVENLABS_API_KEY && process.env.ELEVENLABS_VOICE_ID ? "on" : "off (the briefing shows as text) until ELEVENLABS_API_KEY and ELEVENLABS_VOICE_ID are added in Railway"}.
+          </p>
+          <label className="check">
+            <input type="checkbox" name="briefing_on" defaultChecked={c.briefing_on !== false} /> Morning briefing on workdays (Mon-Fri), first time you open Job Manager between 5 AM and noon. Plays once a day across all your devices.
+          </label>
+          <div className="form-grid">
+            <label>
+              Weather for
+              <input name="weather_place" defaultValue={c.weather_place ?? "Wasilla"} maxLength={60} />
+            </label>
+            <label>
+              Latitude
+              <input name="weather_lat" inputMode="decimal" defaultValue={String(c.weather_lat ?? 61.5814)} />
+            </label>
+            <label>
+              Longitude
+              <input name="weather_lon" inputMode="decimal" defaultValue={String(c.weather_lon ?? -149.4394)} />
+            </label>
+          </div>
+          <p className="small muted" style={{ margin: 0 }}>
+            Weather comes free from the National Weather Service. Wasilla is 61.5814, -149.4394; Anchorage is 61.2181, -149.9003; Palmer is 61.5997, -149.1128.
+          </p>
+          <div>
+            <button className="btn primary">Save Jarvis settings</button>
+          </div>
+        </form>
+      ) : null}
 
       {online ? (
         <form action={changeMyPassword} className="card stack" id="password">
