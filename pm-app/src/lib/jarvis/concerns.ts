@@ -6,7 +6,7 @@ import type { Weather } from "./weather";
 export type Concern = { level: "watch" | "warning"; text: string; jobs?: string[] };
 export type ActiveTask = { job: string; name: string; start_date: string; end_date: string };
 
-const KINDS = {
+export const KINDS = {
   concrete: /concrete|pour|footing|foundation|slab|flatwork|stem ?wall|grout|masonry|block/i,
   lift: /roof|truss|crane|sheath|siding|steel|frame|framing|metal building|erect|lift|window|gutter/i,
   earth: /excavat|site ?work|grading|grade|paving|asphalt|trench|utilit|septic|well|backfill|gravel|fill/i,
@@ -53,7 +53,7 @@ export function weatherConcerns(w: Weather, tasks: ActiveTask[]): Concern[] {
       if (gust >= 35 || jobs.length)
         out.push({
           level: gust >= 35 ? "warning" : "watch",
-          text: `Gusts to ${gust} miles an hour ${when}${jobs.length ? ", with roofing, framing or lifts scheduled" : ""}. ${gust >= 35 ? "No crane picks or loose sheets." : "Secure materials and watch the lifts."}`,
+          text: `Gusts to ${gust} miles an hour forecast ${when}${jobs.length ? ", with roofing, framing or lifts scheduled" : ""}. ${gust >= 35 ? "No crane picks or loose sheets." : "Secure materials and watch the lifts."}`,
           jobs,
         });
     }

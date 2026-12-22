@@ -41,7 +41,7 @@ const raw = {
       snowfallAmount: { uom: "wmoUnit:mm", values: [{ validTime: "2026-12-21T21:00:00+00:00/PT12H", value: 76.2 }] }, // 3 in
     },
   },
-  latest: { properties: { temperature: { value: -16.1 }, windChill: { value: -23.9 }, windSpeed: { value: 16 }, textDescription: "Cloudy" } },
+  readings: [{ id: "PAWS", name: "Wasilla Airport", miles: 3.4, toward: "W", at: "2026-12-21T16:56:00Z", mph: 8, gustMph: 17, from: "NE", peak3h: null, tempF: 3, feelsF: -11 }],
   alerts: { features: [{ properties: { event: "Winter Weather Advisory", headline: "Winter Weather Advisory until 6 PM", severity: "Moderate", ends: "2026-12-22T03:00:00Z" } }] },
 };
 
@@ -65,7 +65,7 @@ describe("weather", () => {
     expect(span("2026-12-21T00:00:00+00:00/P1DT2H")[1] - span("2026-12-21T00:00:00+00:00/P1DT2H")[0]).toBe(26 * 3600000);
     expect(maxMph("10 to 20 mph")).toBe(20);
     const w = parseWeather(raw, WASILLA, MON_8AM);
-    expect(w.now).toMatchObject({ tempF: 3, feelsLikeF: -11, windMph: 10 });
+    expect(w.now).toMatchObject({ tempF: 3, feelsLikeF: -11, windMph: 8, gustMph: 17 });
     expect(w.today).toMatchObject({ date: "2026-12-21", high: 8, low: -6, summary: "Light Snow" });
     expect(w.next24.snowIn).toBe(3);
     expect(w.next24.gustMaxMph).toBe(40);
@@ -84,7 +84,7 @@ describe("weather", () => {
     expect(c[0].level).toBe("warning");
     expect(all).toContain("Winter Weather Advisory");
     expect(all).toMatch(/concrete or masonry scheduled/);
-    expect(all).toMatch(/Gusts to 40 miles an hour today, with roofing/);
+    expect(all).toMatch(/Gusts to 40 miles an hour forecast today, with roofing/);
     expect(all).toMatch(/About 3 inches of snow today/);
   });
   it("stays quiet about ordinary cold when nothing is being poured", () => {
@@ -118,7 +118,8 @@ describe("when the briefing plays", () => {
       todayList: [],
       counts: { billsToApprove: 0, bidsIn: 0 },
     });
-    expect(script).toMatch(/^Good morning, sir\. It's Monday, December 21, and the time is 8:00 AM\./);
+    expect(script).toMatch(/^[^?]*Monday, December 21[^?]*8:00 AM|^[^?]*8:00 AM[^?]*Monday, December 21/);
+    expect(script).not.toMatch(/good morning/i);
     expect(script).toContain("It's 3 degrees in Wasilla, feeling like -11");
     expect(script).toMatch(/daylight today/);
     expect(script).toContain("Hillside Duplex is 11 days from its scheduled finish, with 3 items open on the critical path");

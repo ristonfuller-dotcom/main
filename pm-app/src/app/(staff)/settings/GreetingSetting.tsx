@@ -8,7 +8,7 @@ import { removeGreetingAudio, uploadGreetingAudio } from "./actions";
 type GreetFile = { id: string; file_name: string } | null;
 
 /** Settings > Jarvis greeting: on/off and sound for this device, your own music and voice files, test buttons. */
-export function GreetingSetting({ fullName, music, voice, night: nightFile }: { fullName: string | null; music: GreetFile; voice: GreetFile; night: GreetFile }) {
+export function GreetingSetting({ fullName, music, night: nightFile }: { fullName: string | null; music: GreetFile; night: GreetFile }) {
   const [on, setOn] = useState(true);
   const [sound, setSound] = useState<GreetSound>("deep-space");
   const [ready, setReady] = useState(false);
@@ -38,12 +38,10 @@ export function GreetingSetting({ fullName, music, voice, night: nightFile }: { 
       window.localStorage.setItem(GREET_SOUND_KEY, id);
     } catch {}
   };
-  const morning = greetingLine(fullName, "morning");
   const night = greetingLine(fullName, "night");
   const url = (f: GreetFile) => (f ? `/files/${f.id}` : null);
   const row = { display: "flex", flexDirection: "row", alignItems: "center", gap: "0.5rem", margin: 0, fontWeight: 700 } as const;
   const opening = music ? "your opening music" : "a sound";
-  const says = voice ? "your recorded Jarvis voice plays." : "Jarvis is silent until you upload his morning voice below.";
 
   return (
     // data-jarvis-ignore: clicks in here never start the automatic morning greeting.
@@ -51,10 +49,9 @@ export function GreetingSetting({ fullName, music, voice, night: nightFile }: { 
       <div>
         <h2 style={{ margin: 0 }}>Jarvis greeting</h2>
         <p className="small muted" style={{ margin: "0.25rem 0 0" }}>
-          Mornings (4 AM to noon, Alaska time), the first time you open Job Manager, {opening} plays, then {says} If your browser holds the
+          Mornings (4 AM to noon, Alaska time), the first time you open Job Manager, {opening} plays, then Jarvis says a new line for the day, about the real weather and jobs. If your browser holds the
           sound back, it plays on your first click on the page. At your evening shutdown, press <strong>Good night</strong> on the Today page
-          and your recorded good night plays{nightFile ? "" : " (the button shows once you upload it below)"}. The greeting and good night are
-          always your own recordings. On/off and the sound are set separately on each
+          and your recorded good night plays{nightFile ? "" : " (the button shows once you upload it below)"}. On/off and the sound are set separately on each
           computer or phone.
         </p>
       </div>
@@ -79,7 +76,7 @@ export function GreetingSetting({ fullName, music, voice, night: nightFile }: { 
           onClick={() => {
             if (playing) return stopGreeting();
             setPlaying(true);
-            void playGreeting({ sound, audioUrl: url(music), voiceUrl: url(voice) }, { onEnd: () => setPlaying(false) });
+            void playGreeting({ sound, audioUrl: url(music), live: true }, { onEnd: () => setPlaying(false) });
           }}
         >
           {playing ? "Stop" : "Play it now"}
@@ -114,14 +111,6 @@ export function GreetingSetting({ fullName, music, voice, night: nightFile }: { 
         help="Upload an MP3, WAV or M4A file (up to 15 MB). It plays first, in place of the built-in sound: just the first 45 seconds, full volume for 20 seconds, then a slow fade over 25. Jarvis comes in 5 seconds into the fade and the music drops to a quarter volume under the voice."
       />
       <GreetingFileSlot
-        kind="greeting_voice"
-        title="Jarvis's morning voice"
-        file={voice}
-        using="Plays 5 seconds into the opening music's fade"
-        removeLabel="Remove (Jarvis stays silent)"
-        help={`Upload a recording of Jarvis saying "${morning}" or your morning briefing (MP3, WAV or M4A, up to 15 MB). It plays 5 seconds into the opening music's fade.`}
-      />
-      <GreetingFileSlot
         kind="greeting_night"
         title="Jarvis's good night voice"
         file={nightFile}
@@ -144,7 +133,7 @@ function GreetingFileSlot({
   removeLabel,
   help,
 }: {
-  kind: "greeting_audio" | "greeting_voice" | "greeting_night";
+  kind: "greeting_audio" | "greeting_night";
   title: string;
   file: GreetFile;
   using: string;
