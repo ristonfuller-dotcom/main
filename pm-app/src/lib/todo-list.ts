@@ -24,7 +24,7 @@ export function nextDay(n: TodoNode): string | null {
   return days.sort()[0] ?? null;
 }
 
-const byDate = (a: string | null, b: string | null) => (a === b ? 0 : a === null ? 1 : b === null ? -1 : a < b ? -1 : 1);
+export const byDate = (a: string | null, b: string | null) => (a === b ? 0 : a === null ? 1 : b === null ? -1 : a < b ? -1 : 1);
 
 /**
  * Main tasks with their subtasks under them, soonest first, undated last.
@@ -44,21 +44,23 @@ export function todoTree(rows: TodoRow[]): TodoNode[] {
     .sort((a, b) => byDate(nextDay(a), nextDay(b)) || a.item.created_at.localeCompare(b.item.created_at));
 }
 
+/** Does this text have every word of the search? */
+export function matches(q: string, ...text: (string | null | undefined)[]): boolean {
+  const s = text.join(" ").toLowerCase();
+  return q.trim().toLowerCase().split(/\s+/).every((w) => s.includes(w));
+}
+
 /** Keep what matches every word. A matching main task keeps all its subtasks; a matching subtask keeps its main task. */
 export function searchTree(nodes: TodoNode[], q: string): TodoNode[] {
-  const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  if (!words.length) return nodes;
-  const hit = (t: TodoRow) => {
-    const s = `${t.title} ${t.notes ?? ""} ${t.location ?? ""}`.toLowerCase();
-    return words.every((w) => s.includes(w));
-  };
+  if (!q.trim()) return nodes;
+  const hit = (t: TodoRow) => matches(q, t.title, t.notes, t.location);
   return nodes.flatMap((n) => (hit(n.item) ? [n] : n.kids.some(hit) ? [{ item: n.item, kids: n.kids.filter(hit) }] : []));
 }
 
-/** Open items by the day they fall on. Each subtask sits on its own day. */
-export function byDay(open: TodoRow[], today: string, in7: string): { label: string; rows: TodoRow[] }[] {
-  const sorted = [...open].sort((a, b) => byDate(dueBy(a), dueBy(b)) || a.created_at.localeCompare(b.created_at));
-  const pick = (f: (d: string | null) => boolean) => sorted.filter((t) => f(dueBy(t)));
+/** Open items by the day they fall on, whatever kind they are. Each subtask sits on its own day. */
+export function byDay<T extends { day: string | null }>(open: T[], today: string, in7: string): { label: string; rows: T[] }[] {
+  const sorted = [...open].sort((a, b) => byDate(a.day, b.day));
+  const pick = (f: (d: string | null) => boolean) => sorted.filter((t) => f(t.day));
   return [
     { label: "Late", rows: pick((d) => !!d && d < today) },
     { label: "Today", rows: pick((d) => d === today) },

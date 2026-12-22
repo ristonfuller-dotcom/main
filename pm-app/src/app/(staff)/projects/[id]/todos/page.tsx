@@ -3,6 +3,8 @@ import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { date, todayLocal } from "@/lib/format";
 import { todoTree, type TodoRow } from "@/lib/todo-list";
+import { requireStaff } from "@/lib/auth";
+import { WaitingCard } from "@/components/WaitingCard";
 import { ProjectHeader } from "@/components/ProjectHeader";
 import { addTodo, deleteTodo, toggleTodo } from "../../field-actions";
 
@@ -11,6 +13,7 @@ export const metadata = { title: "To-dos" };
 type Todo = TodoRow & { done_by_name: string | null };
 
 export default async function TodosPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string; ok?: string; show?: string }> }) {
+  const me = await requireStaff();
   const { id } = await params;
   const { error, show, ok } = await searchParams;
   const supabase = await createClient();
@@ -102,6 +105,7 @@ export default async function TodosPage({ params, searchParams }: { params: Prom
         <p className="small muted" style={{ margin: 0 }}>A sub you assign sees the item in their portal and can mark it done.</p>
         <div><button className="btn primary">Add</button></div>
       </form>
+      <WaitingCard projectId={id} meId={me.id} />
       {list("todo", "To-dos")}
       {list("punch", "Punch list")}
     </>

@@ -56,6 +56,18 @@ export async function setItemDone(id: string, done: boolean): Promise<Result> {
   return finish(error, !data?.length);
 }
 
+/** Mark a "Waiting on" item done or not done, from its line on the list. */
+export async function setWaitingItemDone(id: string, done: boolean): Promise<Result> {
+  const me = await requireStaff();
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("waiting_items")
+    .update({ done_at: done ? new Date().toISOString() : null, done_by_name: done ? me.full_name || me.email : null })
+    .eq("id", id)
+    .select("id");
+  return finish(error, !data?.length);
+}
+
 export type ItemChange = { title?: string; notes?: string; planned_for?: string; due_date?: string; project_id?: string; parent_id?: string };
 
 /** Save only what was changed. "" clears a date, notes, the job or the main task. */
