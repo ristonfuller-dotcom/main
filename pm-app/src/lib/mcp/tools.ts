@@ -79,13 +79,18 @@ async function findJob(tx: Transaction, job: string): Promise<R> {
 
 const ACTIVE = ["signed", "active", "punch_list"];
 
+/** Where a list item (t) sits: the main task it's under, and how many subtasks it has itself. */
+const TREE_COLS = `(select json_build_object('id', m.id, 'title', m.title) from public.todos m where m.id = t.parent_id) as main_task,
+                (select count(*)::int from public.todos k where k.parent_id = t.id) as subtasks,
+                (select count(*)::int from public.todos k where k.parent_id = t.id and k.done_at is null) as open_subtasks`;
+
 // ---- the tools -------------------------------------------------------------
 
 const getMyList: Tool = {
   name: "get_my_list",
   title: "My list",
   description:
-    "The shared to-do list from the Today screen: what's planned for today or overdue (carried over), what's coming up, and what has no date. Also lists sub punch items that are past due.",
+    "The shared to-do list from the Today screen: what's planned for today or overdue (carried over), what's coming up, and what has no date. Items can be main tasks with subtasks under them: a subtask names its main_task, and a main task counts its subtasks and open_subtasks. Also lists sub punch items that are past due.",
   inputSchema: { type: "object", properties: {}, additionalProperties: false },
   run: (_a, ctx) =>
     asUser(ctx.userId, async (tx) => {
@@ -93,7 +98,7 @@ const getMyList: Tool = {
       const open = await rows<R & { title: string; planned_for: string | null; due_date: string | null; assigned_sub_id: string | null }>(
         tx,
         `select t.id, t.title, t.kind, t.location, t.notes, t.due_date, t.planned_for, t.assigned_sub_id, t.created_at,
-                t.source, t.external_ref as ref, p.name as job, s.name as sub
+                t.source, t.external_ref as ref, p.name as job, s.name as sub, ${TREE_COLS}
            from public.todos t
            left join public.projects p on p.id = t.project_id
            left join public.subs s on s.id = t.assigned_sub_id
@@ -271,7 +276,7 @@ const getJob: Tool = {
       const in7 = todayLocal(7);
       const todos = await rows(
         tx,
-        `select t.id, t.kind, t.title, t.location, t.due_date, t.planned_for, s.name as sub
+        `select t.id, t.kind, t.title, t.location, t.due_date, t.planned_for, s.name as sub, ${TREE_COLS}
            from public.todos t left join public.subs s on s.id = t.assigned_sub_id
           where t.project_id = $1 and t.done_at is null order by t.due_date nulls last, t.created_at limit ${MAX_ROWS}`,
         [id],
@@ -586,7 +591,8 @@ async function jobOrGeneral(tx: Transaction, a: Args): Promise<string | null | u
 }
 
 const ITEM_SQL = `select t.id, t.title, t.kind, t.notes, t.due_date::text as due_date, t.planned_for::text as planned_for,
-       t.done_at, t.done_by_name, t.source, t.external_ref as ref, t.assigned_sub_id, t.updated_at, p.name as job, t.project_id
+       t.done_at, t.done_by_name, t.source, t.external_ref as ref, t.assigned_sub_id, t.updated_at, p.name as job, t.project_id, t.parent_id,
+       ${TREE_COLS}
   from public.todos t left join public.projects p on p.id = t.project_id`;
 
 function shapeItem(ctx: Ctx, t: R) {
@@ -597,6 +603,9 @@ function shapeItem(ctx: Ctx, t: R) {
     due_date: t.due_date ?? null,
     planned_for: t.planned_for ?? null,
     notes: t.notes ?? null,
+    main_task: t.main_task ?? null,
+    subtasks: t.subtasks,
+    open_subtasks: t.open_subtasks,
     done: !!t.done_at,
     done_at: t.done_at ?? null,
     done_by: t.done_by_name ?? null,
@@ -621,6 +630,39 @@ async function findItem(tx: Transaction, a: Args): Promise<R> {
   return found[0];
 }
 
+/** The open main task named by main_task (an id, or its title), or null for "none". undefined = not given. */
+async function findMain(tx: Transaction, a: Args, projectId?: string | null): Promise<R | null | undefined> {
+  const m = str(a, "main_task", 500);
+  if (m === undefined) return undefined;
+  if (m.toLowerCase() === "none") return null;
+  let found: R[];
+  if (UUID.test(m)) found = await rows(tx, `${ITEM_SQL} where t.id = $1`, [m]);
+  else {
+    const like = `%${m.replace(/[%_\\]/g, "\\$&")}%`;
+    found = await rows(
+      tx,
+      `${ITEM_SQL} where t.done_at is null and t.parent_id is null and t.assigned_sub_id is null and t.title ilike $1
+         and (not $2::boolean or t.project_id is not distinct from $3::uuid) order by t.created_at limit 6`,
+      [like, projectId !== undefined, projectId ?? null],
+    );
+    const exact = found.filter((f) => String(f.title).toLowerCase() === m.toLowerCase());
+    if (exact.length === 1) found = exact;
+  }
+  if (!found.length) throw new ToolInputError(`No open item matches the main task "${m}". Give its id from get_my_list, or add it first.`);
+  if (found.length > 1) throw new ToolInputError(`"${m}" matches more than one item: ${found.map((f) => `${f.title} (${f.id})`).join("; ")}. Give the id.`);
+  const main = found[0];
+  if (main.parent_id) throw new ToolInputError(`"${main.title}" is a subtask itself, so it can't have subtasks.`);
+  if (main.assigned_sub_id) throw new ToolInputError(`"${main.title}" is assigned to a sub, so it can't be a main task.`);
+  if (main.done_at) throw new ToolInputError(`"${main.title}" is already done. Mark it not done first.`);
+  return main;
+}
+
+/** Stops with a plain message when this item can't go under that main task. */
+function checkUnder(item: R, main: R) {
+  if (item.id === main.id) throw new ToolInputError("An item can't be its own subtask.");
+  if (item.subtasks) throw new ToolInputError(`"${item.title}" has subtasks of its own, so it can't go under another task.`);
+}
+
 const itemArgs = {
   id: { type: "string", description: "The item's id (from get_my_list or add_to_my_list)." },
   ref: { type: "string", description: "Or the link of the task in Claude that the item is tied to." },
@@ -631,7 +673,7 @@ const addToMyList: Tool = {
   title: "Add to my list",
   writes: true,
   description:
-    "Add one item to the shared list on the Today screen (everyone on staff sees it), on a job or as General. Give ref (the task's link in Claude) so it is never added twice: if an item already has that ref, or an open item on the same job has the same title, that item is returned instead of a new one.",
+    "Add one item to the shared list on the Today screen (everyone on staff sees it), on a job or as General. Give ref (the task's link in Claude) so it is never added twice: if an item already has that ref, or an open item on the same job has the same title, that item is returned instead of a new one. Give main_task to add it as a subtask under a bigger task; an open item with the same title that has no main task yet is put under it (status put_under_main_task).",
   inputSchema: {
     type: "object",
     properties: {
@@ -641,6 +683,7 @@ const addToMyList: Tool = {
       planned_for: { type: "string", description: "Day to put it on, YYYY-MM-DD. Optional; without either date it sits under No date." },
       notes: { type: "string", description: "Optional notes." },
       ref: { type: "string", description: "The task's link in Claude, so the two stay tied together." },
+      main_task: { type: "string", description: "Optional. The bigger task this is a step of: its id or title. The subtask goes on the same job. One level only." },
     },
     required: ["title"],
     additionalProperties: false,
@@ -653,18 +696,33 @@ const addToMyList: Tool = {
       const due = isoDay(a, "due_date") ?? null;
       const planned = isoDay(a, "planned_for") ?? null;
       const notes = str(a, "notes", 2000) ?? null;
-      const projectId = (await jobOrGeneral(tx, a)) ?? null;
+      const job = await jobOrGeneral(tx, a);
 
       if (ref) {
         const linked = await rows(tx, `${ITEM_SQL} where t.external_ref = $1`, [ref]);
         if (linked.length) return { status: "already_linked", item: shapeItem(ctx, linked[0]) };
       }
+      const main = (await findMain(tx, a, job)) ?? null;
+      if (main && job !== undefined && job !== main.project_id) throw new ToolInputError(`"${main.title}" is on ${main.job ?? "General"}. A subtask goes on the same job, so leave job out.`);
+      const projectId = main ? (main.project_id as string | null) : (job ?? null);
       const same = await rows(
         tx,
         `${ITEM_SQL} where t.done_at is null and t.assigned_sub_id is null and lower(t.title) = lower($1)
-           and t.project_id is not distinct from $2 order by t.created_at limit 1`,
-        [title, projectId],
+           and t.project_id is not distinct from $2
+           and ($3::uuid is null or (t.id <> $3::uuid and (t.parent_id is null or t.parent_id = $3::uuid)))
+         order by (t.parent_id is not null) desc, t.created_at limit 1`,
+        [title, projectId, main?.id ?? null],
       );
+      if (same.length && main && !same[0].parent_id) {
+        checkUnder(same[0], main);
+        await tx.query(
+          `update public.todos set parent_id = $1, external_ref = coalesce(external_ref, $2::text),
+             source = case when $2::text is null then source else coalesce(source, 'claude') end where id = $3`,
+          [main.id, ref ?? null, same[0].id],
+        );
+        const [item] = await rows(tx, `${ITEM_SQL} where t.id = $1`, [same[0].id]);
+        return { status: "put_under_main_task", item: shapeItem(ctx, item) };
+      }
       if (same.length) {
         if (ref && !same[0].ref) {
           await tx.query("update public.todos set external_ref = $1, source = coalesce(source, 'claude') where id = $2", [ref, same[0].id]);
@@ -675,9 +733,9 @@ const addToMyList: Tool = {
       }
       const [made] = await rows<{ id: string }>(
         tx,
-        `insert into public.todos (title, project_id, kind, due_date, planned_for, notes, source, external_ref)
-         values ($1, $2, 'todo', $3, $4, $5, 'claude', $6) returning id`,
-        [title, projectId, due, planned, notes, ref ?? null],
+        `insert into public.todos (title, project_id, kind, due_date, planned_for, notes, source, external_ref, parent_id)
+         values ($1, $2, 'todo', $3, $4, $5, 'claude', $6, $7) returning id`,
+        [title, projectId, due, planned, notes, ref ?? null, main?.id ?? null],
       );
       const [item] = await rows(tx, `${ITEM_SQL} where t.id = $1`, [made.id]);
       return { status: "added", item: shapeItem(ctx, item) };
@@ -688,7 +746,7 @@ const setItemDone: Tool = {
   name: "set_item_done",
   title: "Mark list item done",
   writes: true,
-  description: "Mark one list item done, or not done again (done: false). Find it by id or by ref.",
+  description: "Mark one list item done, or not done again (done: false). Find it by id or by ref. A main task can only be marked done once all its subtasks are.",
   inputSchema: {
     type: "object",
     properties: { ...itemArgs, done: { type: "boolean", description: "true = done (default), false = not done." } },
@@ -700,6 +758,10 @@ const setItemDone: Tool = {
       const done = a.done !== false;
       const item = await findItem(tx, a);
       if (!!item.done_at === done) return { status: "unchanged", item: shapeItem(ctx, item) };
+      if (done && item.open_subtasks) {
+        const left = await rows(tx, "select title from public.todos where parent_id = $1 and done_at is null order by created_at", [item.id]);
+        throw new ToolInputError(`"${item.title}" still has open subtasks: ${left.map((l) => l.title).join("; ")}. Finish those first.`);
+      }
       const by = `${ctx.who || "Someone"} (via Claude)`.slice(0, 120);
       await tx.query(
         "update public.todos set done_at = case when $1 then now() else null end, done_by_name = case when $1 then $2 else null end where id = $3",
@@ -715,7 +777,7 @@ const moveListItem: Tool = {
   title: "Move list item",
   writes: true,
   description:
-    'Change one list item\'s day, due date or job. Find it by id or by ref. Only what you give changes; "none" clears a date and job "general" takes it off a job.',
+    'Change one list item\'s day, due date, job or main task. Find it by id or by ref. Only what you give changes; "none" clears a date or takes it out from under its main task, and job "general" takes it off a job. Subtasks are always on their main task\'s job and move with it.',
   inputSchema: {
     type: "object",
     properties: {
@@ -723,6 +785,7 @@ const moveListItem: Tool = {
       planned_for: { type: "string", description: 'Day to put it on, YYYY-MM-DD, or "none".' },
       due_date: { type: "string", description: 'Due date, YYYY-MM-DD, or "none".' },
       job: { type: "string", description: 'Job number, name or address, or "general".' },
+      main_task: { type: "string", description: 'Put it under this main task (its id or title), or "none" to stand on its own.' },
     },
     additionalProperties: false,
   },
@@ -732,14 +795,22 @@ const moveListItem: Tool = {
       const planned = dayOrNone(a, "planned_for");
       const due = dayOrNone(a, "due_date");
       const job = await jobOrGeneral(tx, a);
-      if (planned === undefined && due === undefined && job === undefined) throw new ToolInputError("Give planned_for, due_date or job to change.");
+      const main = await findMain(tx, a, job);
+      if (planned === undefined && due === undefined && job === undefined && main === undefined) throw new ToolInputError("Give planned_for, due_date, job or main_task to change.");
+      if (main) {
+        checkUnder(item, main);
+        if (job !== undefined && job !== main.project_id) throw new ToolInputError(`"${main.title}" is on ${main.job ?? "General"}. A subtask goes on the same job, so leave job out.`);
+      } else if (main === undefined && item.parent_id && job !== undefined && job !== item.project_id) {
+        throw new ToolInputError(`"${item.title}" is a subtask of "${(item.main_task as { title: string }).title}". Move the main task, or give main_task "none" too.`);
+      }
       await tx.query(
         `update public.todos set
            planned_for = case when $1 then $2::date else planned_for end,
            due_date = case when $3 then $4::date else due_date end,
-           project_id = case when $5 then $6::uuid else project_id end
+           project_id = case when $5 then $6::uuid else project_id end,
+           parent_id = case when $8 then $9::uuid else parent_id end
          where id = $7`,
-        [planned !== undefined, planned ?? null, due !== undefined, due ?? null, job !== undefined, job ?? null, item.id],
+        [planned !== undefined, planned ?? null, due !== undefined, due ?? null, job !== undefined, job ?? null, item.id, main !== undefined, main?.id ?? null],
       );
       const [after] = await rows(tx, `${ITEM_SQL} where t.id = $1`, [item.id]);
       return { status: "moved", item: shapeItem(ctx, after) };

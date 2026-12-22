@@ -31,6 +31,7 @@ export default async function StaffLayout({ children }: { children: React.ReactN
     { href: "/waiting", label: "Waiting on", short: "Waiting", count: lateCount ?? 0 },
     { href: "/projects", label: "Jobs" },
     { href: "/bills", label: "Bills", count: waiting },
+    { href: "/list", label: "To-do list" },
     { href: "/schedule", label: "Schedule" },
     { href: "/subs", label: "Subs" },
     { href: "/equipment", label: "Equipment" },

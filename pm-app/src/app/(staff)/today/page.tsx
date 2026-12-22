@@ -19,7 +19,7 @@ import { carryAll, deleteItem, moveItem, quickAdd, setDone, setJob } from "./act
 
 export const metadata = { title: "Today" };
 
-type Todo = { id: string; project_id: string | null; kind: string; title: string; location: string | null; assigned_sub_id: string | null; due_date: string | null; planned_for: string | null; done_at: string | null; created_at: string };
+type Todo = { id: string; parent_id: string | null; project_id: string | null; kind: string; title: string; location: string | null; assigned_sub_id: string | null; due_date: string | null; planned_for: string | null; done_at: string | null; created_at: string };
 type Task = { id: string; project_id: string; name: string; start_date: string; end_date: string; status: string; sub_id: string | null };
 type R = Record<string, unknown>;
 
@@ -59,6 +59,8 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   const subName = new Map(((subs.data ?? []) as R[]).map((s) => [s.id as string, s.name as string]));
   const open = (openTodos.data ?? []) as Todo[];
   const { list, carried, upcoming, someday } = myList(open, today);
+  const openTitle = new Map(open.map((t) => [t.id, t.title]));
+  const partOf = (t: Todo) => (t.parent_id && openTitle.has(t.parent_id) ? <div className="small muted">Part of: {openTitle.get(t.parent_id)}</div> : null);
   const doneToday = ((doneTodos.data ?? []) as Todo[]).filter((t) => t.done_at && localDate(t.done_at) === today);
   const subsLate = open.filter((t) => t.assigned_sub_id && t.due_date && t.due_date < today);
 
@@ -141,10 +143,11 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
         <button className="tick" aria-label="Done" title="Done">✓</button>
       </form>
       <div className="grow">
-        <div>{t.kind === "punch" && <span className="small muted">Punch: </span>}{t.title}</div>
+        <div>{t.kind === "punch" && <span className="small muted">Punch: </span>}{t.title}{partOf(t)}</div>
         <div className="small muted">
-          <JobPicker action={setJob} id={t.id} value={t.project_id} jobs={pickJobs} />
-          {!t.project_id && (() => {
+          {/* A subtask is always on its main task's job. */}
+          {t.parent_id ? <span>{(t.project_id && jobName.get(t.project_id)) || "General"}</span> : <JobPicker action={setJob} id={t.id} value={t.project_id} jobs={pickJobs} />}
+          {!t.project_id && !t.parent_id && (() => {
             const g = guessJob(t.title, pickJobs);
             return g && (
               <form action={setJob} className="job-guess">
@@ -261,6 +264,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
             <h2 style={{ margin: 0 }}>My list <span className="small muted">{list.length}</span></h2>
             <div className="row">
               {carried.length > 1 && <form action={carryAll}><button className="btn small">Move {carried.length} old items to today</button></form>}
+              <Link href="/list" className="btn small">Full list</Link>
               <Link href="/today/done" className="btn small">Done items</Link>
             </div>
           </div>
@@ -277,7 +281,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
               <ul className="today-list">{someday.map((t) => (
                 <li key={t.id} className="today-item">
                   <form action={setDone}><input type="hidden" name="id" value={t.id} /><input type="hidden" name="done" value="1" /><button className="tick" aria-label="Done">✓</button></form>
-                  <div className="grow">{t.title}<div className="small muted">{t.project_id ? jobName.get(t.project_id) : "General"}</div></div>
+                  <div className="grow">{t.title}{partOf(t)}<div className="small muted">{t.project_id ? jobName.get(t.project_id) : "General"}</div></div>
                   <form action={moveItem} className="row move"><input type="hidden" name="id" value={t.id} /><input type="hidden" name="when" value="today" /><button className="btn small">Today</button></form>
                   <form action={deleteItem}><input type="hidden" name="id" value={t.id} /><button className="btn small danger" aria-label="Delete">×</button></form>
                 </li>
