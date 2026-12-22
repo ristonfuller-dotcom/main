@@ -25,7 +25,9 @@ export default async function StaffLayout({
     clients,
     { count },
     { data: company },
-    { count: lateCount },
+    { count: lateWaiting },
+    { count: latePlanned },
+    { count: lateDue },
     greet,
     { data: briefing },
   ] = await Promise.all([
@@ -40,6 +42,20 @@ export default async function StaffLayout({
       .from("waiting_items")
       .select("id", { count: "exact", head: true })
       .is("done_at", null)
+      .lte("due_date", todayLocal()),
+    // Our own to-dos for today or carried over, the same ones Today's My list shows.
+    supabase
+      .from("todos")
+      .select("id", { count: "exact", head: true })
+      .is("done_at", null)
+      .is("assigned_sub_id", null)
+      .lte("planned_for", todayLocal()),
+    supabase
+      .from("todos")
+      .select("id", { count: "exact", head: true })
+      .is("done_at", null)
+      .is("assigned_sub_id", null)
+      .is("planned_for", null)
       .lte("due_date", todayLocal()),
     // The owner's opening music and morning voice, if uploaded in Settings.
     isOwner ? greetingFiles(supabase) : Promise.resolve(null),
@@ -69,14 +85,14 @@ export default async function StaffLayout({
   const main = [
     { href: "/today", label: "Today" },
     {
-      href: "/waiting",
-      label: "Waiting on",
-      short: "Waiting",
-      count: lateCount ?? 0,
+      href: "/list",
+      label: "To-do list",
+      short: "To-dos",
+      count: (lateWaiting ?? 0) + (latePlanned ?? 0) + (lateDue ?? 0),
+      also: "/waiting",
     },
     { href: "/projects", label: "Jobs" },
     { href: "/bills", label: "Bills", count: waiting },
-    { href: "/list", label: "To-do list" },
     { href: "/schedule", label: "Schedule" },
     { href: "/subs", label: "Subs" },
     { href: "/equipment", label: "Equipment" },

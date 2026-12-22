@@ -35,7 +35,7 @@ export default async function WaitingItemPage({ params, searchParams }: { params
     <>
       <div className="page-head">
         <div>
-          <div className="small"><Link href="/waiting">← Waiting on</Link></div>
+          <div className="small"><Link href="/list">← To-do list</Link></div>
           <h1 style={{ marginBottom: 0 }}>{item.title}</h1>
           <div className="small">
             {item.done_at ? <span className="muted">Done {date(item.done_at)}{item.done_by_name ? ` by ${item.done_by_name}` : ""}</span> : (
