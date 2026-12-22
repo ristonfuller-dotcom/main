@@ -1,5 +1,4 @@
-/* The one look for everyone (Dec 19 2026): "flat". Square corners, no shadows, sections are ruled
-   like a spec sheet instead of boxed. The root layout always sets html[data-look="flat"]. */
+/* Looks picked in Settings > Look. Generated from the concept files: each rule only applies under html[data-look=...]. */
 
 /* ===== Shared UI scale (all new looks) ===== */
 html[data-look] { --fs-xs: 0.75rem; --fs-sm: 0.875rem; --fs-md: 1rem; --fs-lg: 1.25rem; --fs-xl: 1.5rem; --fs-2xl: 2rem; --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px; --sp-6: 32px; --tap: 40px; }
@@ -57,144 +56,412 @@ html[data-look] { --fs-xs: 0.75rem; --fs-sm: 0.875rem; --fs-md: 1rem; --fs-lg: 1
 :where(html[data-look]) .steps .step.hot,
 :where(html[data-look]) .steps .step.hot * { color: #111 !important; }
 
+/* ===== Look A ===== */
+html[data-look="a"] { --bg: #f4f3ef; --border: #e4e2db; --line: #e4e2db; --muted: #6b6a65; --link: #111; --radius: 10px; }
+:where(html[data-look="a"]) h1 { text-transform: none; font-weight: 800; letter-spacing: -0.02em; }
+:where(html[data-look="a"]) h2 { font-weight: 700; letter-spacing: -0.01em; }
+:where(html[data-look="a"]) .card,
+:where(html[data-look="a"]) .stat,
+:where(html[data-look="a"]) .steps a.step { border: 1px solid var(--border); border-radius: var(--radius); box-shadow: 0 1px 2px rgba(17,17,17,.04), 0 4px 16px rgba(17,17,17,.04); }
+:where(html[data-look="a"]) .stat { border-top: 4px solid var(--gold); }
+:where(html[data-look="a"]) .stat .label { text-transform: none; letter-spacing: 0; font-weight: 600; }
+:where(html[data-look="a"]) a { color: #111; }
+:where(html[data-look="a"]) a:hover { color: #8a6400; text-decoration: none; }
+:where(html[data-look="a"]) .money-job a,
+:where(html[data-look="a"]) .money-job { color: #111; }
+:where(html[data-look="a"]) th { text-transform: none; letter-spacing: 0; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--border); }
+:where(html[data-look="a"]) td { border-bottom: 1px solid #efede7; }
+:where(html[data-look="a"]) .btn { border: 1px solid #d6d4cc; border-radius: 8px; font-weight: 600; background: #fff; }
+:where(html[data-look="a"]) .btn:hover { background: #faf9f6; border-color: #bdbab0; }
+:where(html[data-look="a"]) .btn.primary { background: #111; color: #fff; border-color: #111; text-transform: none; letter-spacing: 0; font-weight: 700; }
+:where(html[data-look="a"]) .btn.primary:hover { background: #2b2b2b; }
+:where(html[data-look="a"]) .row > .btn.small.primary { background: #111; color: #fff; }
+:where(html[data-look="a"]) .badge,
+:where(html[data-look="a"]) .stage { border-radius: 999px; text-transform: none; letter-spacing: 0; font-weight: 700; padding: 2px 10px; }
+:where(html[data-look="a"]) .badge.bidding,
+:where(html[data-look="a"]) .badge.sent,
+:where(html[data-look="a"]) .badge.chosen,
+:where(html[data-look="a"]) .stage.todo,
+:where(html[data-look="a"]) .badge.open,
+:where(html[data-look="a"]) .badge.punch_list { background: #fbefcc; color: #6b4d00; }
+:where(html[data-look="a"]) .badge.signed,
+:where(html[data-look="a"]) .badge.active,
+:where(html[data-look="a"]) .badge.approved,
+:where(html[data-look="a"]) .stage.done { background: #e3f3e8; color: #17663a; }
+:where(html[data-look="a"]) input,
+:where(html[data-look="a"]) select,
+:where(html[data-look="a"]) textarea { border: 1px solid #d6d4cc; border-radius: 8px; }
+:where(html[data-look="a"]) .money-bar { height: 28px; border-radius: 8px; }
+:where(html[data-look="a"]) .money-bar .left { background: var(--gold); }
+:where(html[data-look="a"]) .needs li,
+:where(html[data-look="a"]) .needs li.bad { border-left-width: 3px; }
+:where(html[data-look="a"]) .needs li a { color: #111; }
+:where(html[data-look="a"]) .sidenav { border-right: 0; padding: var(--sp-5) var(--sp-3); }
+:where(html[data-look="a"]) .sidenav .brand { font-size: var(--fs-md); padding-bottom: var(--sp-5); }
+:where(html[data-look="a"]) .sidenav nav a { text-transform: none; letter-spacing: 0; font-weight: 600; font-size: var(--fs-sm); padding: 10px 12px; border-radius: 8px; opacity: .75; }
+:where(html[data-look="a"]) .sidenav nav a.on { background: rgba(217,165,32,.16); color: var(--gold); box-shadow: inset 3px 0 0 var(--gold); }
+:where(html[data-look="a"]) .side-label { color: #777; letter-spacing: .08em; }
+:where(html[data-look="a"]) .tabbar { border-top: 0; }
+:where(html[data-look="a"]) .tabbar > a,
+:where(html[data-look="a"]) .tab-more > summary { text-transform: none; font-weight: 600; }
+:where(html[data-look="a"]) .tabbar > a.on,
+:where(html[data-look="a"]) .tab-more.on > summary { background: transparent; color: var(--gold); box-shadow: inset 0 3px 0 var(--gold); }
 
-/* ===== Flat ("Ledger") look: no boxes, no rounded corners, no shadows. Sections are ruled, like a spec sheet. ===== */
-html[data-look="flat"] { --bg: #ffffff; --surface: #ffffff; --text: #111; --muted: #5f5f5a; --border: #e3e2dc; --line: #111; --link: #111; --radius: 0; --gold: #d9a520; --gold-dark: #8a6400; --gold-soft: #fbf3dc; }
-html[data-look="flat"] *, html[data-look="flat"] *::before, html[data-look="flat"] *::after { border-radius: 0 !important; }
-html[data-look="flat"] body { background: #fff; font-size: 15px; line-height: 1.45; }
+/* ===== Look B ===== */
+html[data-look="b"] { --bg: #0f1011; --surface: #18191b; --text: #ecebe6; --muted: #9a9890; --border: #2a2b2e; --line: #2a2b2e; --link: #ecebe6; --radius: 12px; --gold-soft: #2a2414; }
+:where(html[data-look="b"]) body,
+html[data-look="b"] { background: var(--bg); color: var(--text); }
+:where(html[data-look="b"]) h1 { text-transform: none; letter-spacing: -0.02em; color: #fff; }
+:where(html[data-look="b"]) a { color: var(--text); }
+:where(html[data-look="b"]) a:hover { color: var(--gold); text-decoration: none; }
+:where(html[data-look="b"]) .card,
+:where(html[data-look="b"]) .stat,
+:where(html[data-look="b"]) .steps a.step { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+:where(html[data-look="b"]) .stat .label { text-transform: none; letter-spacing: 0; font-weight: 600; }
+:where(html[data-look="b"]) .stat .value { color: #fff; }
+:where(html[data-look="b"]) th { color: var(--muted); text-transform: none; letter-spacing: 0; font-weight: 600; border-bottom: 1px solid var(--border); }
+:where(html[data-look="b"]) td { border-bottom: 1px solid #222326; color: var(--text); }
+:where(html[data-look="b"]) tfoot td { color: var(--muted); }
+:where(html[data-look="b"]) .btn { background: #222326; color: var(--text); border: 1px solid #34363a; border-radius: 10px; font-weight: 600; }
+:where(html[data-look="b"]) .btn:hover { background: #2a2b2e; border-color: #45474c; }
+:where(html[data-look="b"]) .btn.primary { background: var(--gold); color: #111; border-color: var(--gold); text-transform: none; letter-spacing: 0; }
+:where(html[data-look="b"]) .btn.primary:hover { background: #e8b52e; }
+:where(html[data-look="b"]) input,
+:where(html[data-look="b"]) select,
+:where(html[data-look="b"]) textarea { background: #111214; color: var(--text); border: 1px solid #34363a; border-radius: 10px; }
+:where(html[data-look="b"]) .badge,
+:where(html[data-look="b"]) .stage { border-radius: 999px; text-transform: none; letter-spacing: 0; padding: 2px 10px; background: #2a2b2e; color: var(--text); }
+:where(html[data-look="b"]) .badge.bidding,
+:where(html[data-look="b"]) .badge.sent,
+:where(html[data-look="b"]) .badge.chosen,
+:where(html[data-look="b"]) .stage.todo,
+:where(html[data-look="b"]) .badge.open,
+:where(html[data-look="b"]) .badge.punch_list { background: rgba(217,165,32,.18); color: #f0c24b; }
+:where(html[data-look="b"]) .badge.signed,
+:where(html[data-look="b"]) .badge.active,
+:where(html[data-look="b"]) .badge.approved,
+:where(html[data-look="b"]) .stage.done { background: rgba(46,160,90,.18); color: #5fd08a; }
+:where(html[data-look="b"]) .money-bar { background: var(--gold); height: 28px; border-radius: 8px; }
+:where(html[data-look="b"]) .money-bar .billed { background: #3a3b3f; color: #fff; }
+:where(html[data-look="b"]) .sw.billed { background: #3a3b3f; }
+:where(html[data-look="b"]) .money-under .gold-text { color: #f0c24b; }
+:where(html[data-look="b"]) .needs li { border-left-color: var(--gold); }
+:where(html[data-look="b"]) .needs li a { color: var(--text); }
+:where(html[data-look="b"]) .late { color: #ff6b5e; }
+:where(html[data-look="b"]) .tick { border-color: #45474c; }
+:where(html[data-look="b"]) .tick.on { background: var(--gold); border-color: var(--gold); color: #111; }
+:where(html[data-look="b"]) .job-pick select { color: var(--muted); }
+:where(html[data-look="b"]) .sidenav { background: #0b0c0d; border-right: 1px solid var(--border); padding: var(--sp-5) var(--sp-3); }
+:where(html[data-look="b"]) .sidenav nav a { text-transform: none; letter-spacing: 0; font-weight: 600; font-size: var(--fs-sm); padding: 10px 12px; border-radius: 10px; color: #b9b7af; opacity: 1; }
+:where(html[data-look="b"]) .sidenav nav a.on { background: var(--gold); color: #111; }
+:where(html[data-look="b"]) .side-label { color: #6b6a65; }
+:where(html[data-look="b"]) .tabbar { background: #0b0c0d; border-top: 1px solid var(--border); }
+:where(html[data-look="b"]) .tabbar > a,
+:where(html[data-look="b"]) .tab-more > summary { text-transform: none; font-weight: 600; color: #9a9890; }
+:where(html[data-look="b"]) .tabbar > a.on,
+:where(html[data-look="b"]) .tab-more.on > summary { background: transparent; color: var(--gold); }
+:where(html[data-look="b"]) .notice { background: var(--gold-soft); color: var(--text); border: 1px solid #5a4a1c; }
+:where(html[data-look="b"]) .success { background: #12261a; color: #5fd08a; border: 1px solid #1e4a2d; }
+:where(html[data-look="b"]) tr.group-row td,
+:where(html[data-look="b"]) tr.expand-detail > td { background: #1e1f22; }
+:where(html[data-look="b"]) details summary { color: var(--text); }
+:where(html[data-look="b"]) .steps .step.hot,
+:where(html[data-look="b"]) .steps .step.hot * { color: #111 !important; }
+:where(html[data-look="b"]) .steps a.step { color: var(--text); }
 
-/* Type: plain case, tight, numbers line up */
-html[data-look="flat"] h1 { text-transform: none; font-size: 28px; font-weight: 800; letter-spacing: -0.025em; line-height: 1.1; margin: 0 0 4px; }
-html[data-look="flat"] h2 { font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.09em; margin: 0 0 12px; }
-html[data-look="flat"] h2 .small, html[data-look="flat"] h2 small { font-size: 12px; color: var(--muted); }
-html[data-look="flat"] h3 { font-size: 15px; font-weight: 700; }
-html[data-look="flat"] .page-head { margin-bottom: 20px; padding-bottom: 16px; border-bottom: 1px solid var(--border); }
-html[data-look="flat"] td, html[data-look="flat"] .stat .value, html[data-look="flat"] .money-pct { font-variant-numeric: tabular-nums; }
-html[data-look="flat"] a { color: #111; text-decoration: none; }
-html[data-look="flat"] a:hover { color: var(--gold-dark); text-decoration: underline; text-underline-offset: 3px; }
-html[data-look="flat"] .notice a, html[data-look="flat"] td a, html[data-look="flat"] .money-job a { text-decoration: underline; text-decoration-color: var(--gold); text-underline-offset: 3px; text-decoration-thickness: 2px; }
+/* ===== Look C ===== */
+html[data-look="c"] { --bg: #ffffff; --surface: #ffffff; --text: #16181d; --muted: #6b7079; --border: #e8e9ec; --line: #e8e9ec; --link: #16181d; --radius: 12px; }
+:where(html[data-look="c"]) body { font-family: Inter, Archivo, system-ui, sans-serif; }
+:where(html[data-look="c"]) h1 { text-transform: none; font-weight: 700; letter-spacing: -0.025em; }
+:where(html[data-look="c"]) h2 { font-weight: 650; }
+:where(html[data-look="c"]) a { color: var(--text); }
+:where(html[data-look="c"]) a:hover { color: #9a6f00; text-decoration: none; }
+:where(html[data-look="c"]) .card { border: 1px solid var(--border); border-radius: var(--radius); box-shadow: none; }
+:where(html[data-look="c"]) .stat,
+:where(html[data-look="c"]) .steps a.step { border: 0; background: #f6f6f7; border-radius: var(--radius); }
+:where(html[data-look="c"]) .stat .label { text-transform: none; letter-spacing: 0; font-weight: 500; }
+:where(html[data-look="c"]) .stat .value { font-weight: 700; letter-spacing: -0.02em; }
+:where(html[data-look="c"]) th { text-transform: none; letter-spacing: 0; font-weight: 500; color: var(--muted); border-bottom: 1px solid var(--border); background: #fafafa; }
+:where(html[data-look="c"]) td { border-bottom: 1px solid #f0f1f3; }
+:where(html[data-look="c"]) .btn { border: 1px solid var(--border); border-radius: 999px; font-weight: 600; background: #fff; color: var(--text); }
+:where(html[data-look="c"]) .btn:hover { background: #f6f6f7; border-color: #d5d7db; }
+:where(html[data-look="c"]) .btn.primary { background: var(--gold); border-color: var(--gold); color: #16181d; text-transform: none; letter-spacing: 0; font-weight: 700; }
+:where(html[data-look="c"]) .btn.primary:hover { background: #c99515; }
+:where(html[data-look="c"]) .row > .btn.small.primary { background: #16181d; color: #fff; border-color: #16181d; }
+:where(html[data-look="c"]) input,
+:where(html[data-look="c"]) select,
+:where(html[data-look="c"]) textarea { border: 1px solid #dcdee2; border-radius: 10px; background: #fff; }
+:where(html[data-look="c"]) .badge,
+:where(html[data-look="c"]) .stage { border-radius: 6px; text-transform: none; letter-spacing: 0; font-weight: 600; padding: 2px 8px; background: #f0f1f3; color: #3b3f47; }
+:where(html[data-look="c"]) .badge.bidding,
+:where(html[data-look="c"]) .badge.sent,
+:where(html[data-look="c"]) .badge.chosen,
+:where(html[data-look="c"]) .stage.todo,
+:where(html[data-look="c"]) .badge.open,
+:where(html[data-look="c"]) .badge.punch_list { background: #fdf3d6; color: #7a5600; }
+:where(html[data-look="c"]) .badge.signed,
+:where(html[data-look="c"]) .badge.active,
+:where(html[data-look="c"]) .badge.approved,
+:where(html[data-look="c"]) .stage.done { background: #e6f4ea; color: #16683a; }
+:where(html[data-look="c"]) .money-bar { height: 10px; border-radius: 999px; background: #f1e3b8; font-size: 0; }
+:where(html[data-look="c"]) .money-bar .billed { background: #16181d; }
+:where(html[data-look="c"]) .money-bar .left { background: transparent; }
+:where(html[data-look="c"]) .money-under { display: flex !important; }
+:where(html[data-look="c"]) .money-under .fits { visibility: visible; }
+:where(html[data-look="c"]) .money-under .gold-text { color: #9a6f00; }
+:where(html[data-look="c"]) .sw.left { background: #f1e3b8; }
+:where(html[data-look="c"]) .needs li { border-left: 0; padding-left: 0; }
+:where(html[data-look="c"]) .needs li a { color: var(--text); }
+:where(html[data-look="c"]) .needs li::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--gold); margin-right: 10px; vertical-align: 1px; }
+:where(html[data-look="c"]) .needs li.bad::before { background: var(--bad); }
+:where(html[data-look="c"]) .tick.on { background: #16181d; border-color: #16181d; color: #fff; }
+:where(html[data-look="c"]) .sidenav { background: #fafafa; color: var(--text); border-right: 1px solid var(--border); padding: var(--sp-5) var(--sp-3); }
+:where(html[data-look="c"]) .sidenav .brand { color: var(--text); font-size: var(--fs-md); font-weight: 800; padding-bottom: var(--sp-5); }
+:where(html[data-look="c"]) .sidenav .brand::before { content: ""; display: inline-block; width: 10px; height: 10px; background: var(--gold); border-radius: 3px; margin-right: 8px; }
+:where(html[data-look="c"]) .sidenav nav a { color: #3b3f47; text-transform: none; letter-spacing: 0; font-weight: 500; font-size: var(--fs-sm); padding: 9px 12px; border-radius: 8px; opacity: 1; }
+:where(html[data-look="c"]) .sidenav nav a:hover { background: #f0f1f3; color: var(--text); }
+:where(html[data-look="c"]) .sidenav nav a.on { background: #fff; color: var(--text); font-weight: 700; box-shadow: 0 0 0 1px var(--border), 0 1px 2px rgba(0,0,0,.05); }
+:where(html[data-look="c"]) .side-label { color: #9a9ea6; }
+:where(html[data-look="c"]) .side-who { color: var(--muted); }
+:where(html[data-look="c"]) .side-who button { color: var(--text); border-color: var(--border); }
+:where(html[data-look="c"]) .tabbar { background: #fff; border-top: 1px solid var(--border); }
+:where(html[data-look="c"]) .tabbar > a,
+:where(html[data-look="c"]) .tab-more > summary { color: #6b7079; text-transform: none; font-weight: 600; }
+:where(html[data-look="c"]) .tabbar > a.on,
+:where(html[data-look="c"]) .tab-more.on > summary { background: transparent; color: #16181d; box-shadow: inset 0 -3px 0 var(--gold); }
 
-/* Sections: no box. A black rule on top, white underneath. */
-html[data-look="flat"] .card { background: transparent; border: 0; border-top: 2px solid #111; box-shadow: none; padding: 14px 0 8px; margin: 0 0 28px; }
-html[data-look="flat"] .grid-2 { gap: 32px; }
-html[data-look="flat"] .card .card { border-top: 1px solid var(--border); }
+/* ===== Look D ===== */
+html[data-look="d"] { --bg: #0d3b66; --surface: rgba(13,59,102,.6); --text: #eaf2fb; --muted: #9fbfdc; --border: rgba(234,242,251,.55); --line: rgba(234,242,251,.55); --link: #fff; --gold: #ffd166; --radius: 0; --good: #7ee0a1; --bad: #ff6b6b; }
+:where(html[data-look="d"]) body,
+html[data-look="d"] { font-family: "IBM Plex Sans Condensed", system-ui, sans-serif; color: var(--text); background-color: #0d3b66; background-image: linear-gradient(rgba(255,255,255,.07) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.07) 1px, transparent 1px), linear-gradient(rgba(255,255,255,.035) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.035) 1px, transparent 1px); background-size: 96px 96px, 96px 96px, 16px 16px, 16px 16px; }
+:where(html[data-look="d"]) h1,
+:where(html[data-look="d"]) h2,
+:where(html[data-look="d"]) h3,
+:where(html[data-look="d"]) th,
+:where(html[data-look="d"]) .stat .label,
+:where(html[data-look="d"]) .badge,
+:where(html[data-look="d"]) .btn,
+:where(html[data-look="d"]) .sidenav nav a,
+:where(html[data-look="d"]) .tabbar a,
+:where(html[data-look="d"]) .money-pct,
+:where(html[data-look="d"]) .stat .value,
+:where(html[data-look="d"]) td.num { font-family: "IBM Plex Mono", monospace; }
+:where(html[data-look="d"]) h1 { text-transform: uppercase; letter-spacing: .06em; font-weight: 700; border-bottom: 2px solid var(--text); padding-bottom: 8px; display: inline-block; }
+:where(html[data-look="d"]) h2 { text-transform: uppercase; letter-spacing: .05em; font-size: var(--fs-md); }
+:where(html[data-look="d"]) a { color: #fff; text-decoration: underline; text-decoration-color: rgba(255,255,255,.35); text-underline-offset: 3px; }
+:where(html[data-look="d"]) a:hover { color: var(--gold); }
+:where(html[data-look="d"]) .card,
+:where(html[data-look="d"]) .stat,
+:where(html[data-look="d"]) .steps a.step { background: rgba(10,47,82,.75); border: 1.5px solid var(--border); border-radius: 0; box-shadow: none; position: relative; }
+:where(html[data-look="d"]) .card::before { content: ""; position: absolute; inset: 4px; border: 1px dashed rgba(234,242,251,.18); pointer-events: none; }
+:where(html[data-look="d"]) .stat .label { text-transform: uppercase; }
+:where(html[data-look="d"]) th { color: var(--muted); border-bottom: 1.5px solid var(--border); }
+:where(html[data-look="d"]) td { border-bottom: 1px dashed rgba(234,242,251,.25); color: var(--text); }
+:where(html[data-look="d"]) .btn { background: transparent; color: #fff; border: 1.5px solid #fff; border-radius: 0; text-transform: uppercase; letter-spacing: .04em; font-weight: 500; }
+:where(html[data-look="d"]) .btn:hover { background: rgba(255,255,255,.1); }
+:where(html[data-look="d"]) .btn.primary { background: var(--gold); color: #0d3b66; border-color: var(--gold); font-weight: 700; }
+:where(html[data-look="d"]) input,
+:where(html[data-look="d"]) select,
+:where(html[data-look="d"]) textarea { background: rgba(255,255,255,.06); color: #fff; border: 1.5px solid var(--border); border-radius: 0; }
+:where(html[data-look="d"]) input::placeholder,
+:where(html[data-look="d"]) textarea::placeholder { color: #9fbfdc; }
+:where(html[data-look="d"]) .badge,
+:where(html[data-look="d"]) .stage { border-radius: 0; background: transparent; color: #fff; border: 1px solid #fff; text-transform: uppercase; }
+:where(html[data-look="d"]) .badge.bidding,
+:where(html[data-look="d"]) .badge.sent,
+:where(html[data-look="d"]) .badge.chosen,
+:where(html[data-look="d"]) .stage.todo,
+:where(html[data-look="d"]) .badge.open,
+:where(html[data-look="d"]) .badge.punch_list { color: var(--gold); border-color: var(--gold); background: transparent; }
+:where(html[data-look="d"]) .badge.signed,
+:where(html[data-look="d"]) .badge.active,
+:where(html[data-look="d"]) .badge.approved,
+:where(html[data-look="d"]) .stage.done { color: var(--good); border-color: var(--good); background: transparent; }
+:where(html[data-look="d"]) .money-bar { background: transparent; border: 1.5px solid #fff; border-radius: 0; height: 26px; }
+:where(html[data-look="d"]) .money-bar .billed { background: repeating-linear-gradient(45deg, #fff 0 2px, rgba(255,255,255,.25) 2px 7px); color: #0d3b66; font-weight: 700; }
+:where(html[data-look="d"]) .money-bar .billed { text-shadow: 0 0 4px #fff, 0 0 2px #fff; }
+:where(html[data-look="d"]) .money-bar .left { color: var(--gold); }
+:where(html[data-look="d"]) .sw.billed { background: #fff; }
+:where(html[data-look="d"]) .sw.left { background: transparent; border: 1px solid #fff; }
+:where(html[data-look="d"]) .money-under .gold-text { color: var(--gold); }
+:where(html[data-look="d"]) .needs li,
+:where(html[data-look="d"]) .needs li.bad { border-left: 1.5px solid var(--gold); }
+:where(html[data-look="d"]) .needs li.bad { border-left-color: var(--bad); }
+:where(html[data-look="d"]) .needs li a { color: #fff; }
+:where(html[data-look="d"]) .tick { border-radius: 0; border-color: #fff; }
+:where(html[data-look="d"]) .tick.on { background: var(--gold); border-color: var(--gold); color: #0d3b66; }
+:where(html[data-look="d"]) .job-pick select { color: var(--muted); }
+:where(html[data-look="d"]) .steps .step.hot { background: var(--gold); }
+:where(html[data-look="d"]) .steps .step.hot,
+:where(html[data-look="d"]) .steps .step.hot * { color: #0d3b66 !important; }
+:where(html[data-look="d"]) .sidenav { background: #082a4a; border-right: 2px solid #fff; }
+:where(html[data-look="d"]) .sidenav .brand { color: #fff; font-family: "IBM Plex Mono", monospace; text-transform: uppercase; font-size: var(--fs-sm); letter-spacing: .08em; border: 1.5px solid #fff; padding: 10px; margin: 0 4px 16px; }
+:where(html[data-look="d"]) .sidenav nav a { color: #cfe0f1; text-transform: uppercase; font-size: var(--fs-xs); letter-spacing: .08em; font-weight: 500; border-radius: 0; text-decoration: none; }
+:where(html[data-look="d"]) .sidenav nav a.on { background: transparent; color: var(--gold); box-shadow: inset 0 0 0 1.5px var(--gold); }
+:where(html[data-look="d"]) .sidenav nav a::before { content: "▸ "; opacity: .5; }
+:where(html[data-look="d"]) .side-label { color: var(--muted); font-family: "IBM Plex Mono", monospace; }
+:where(html[data-look="d"]) .tabbar { background: #082a4a; border-top: 2px solid #fff; }
+:where(html[data-look="d"]) .tabbar > a,
+:where(html[data-look="d"]) .tab-more > summary { color: #cfe0f1; font-family: "IBM Plex Mono", monospace; text-decoration: none; font-weight: 500; }
+:where(html[data-look="d"]) .tabbar > a.on,
+:where(html[data-look="d"]) .tab-more.on > summary { background: transparent; color: var(--gold); box-shadow: inset 0 0 0 1.5px var(--gold); }
+:where(html[data-look="d"]) .nav-count { border-radius: 0; }
+:where(html[data-look="d"]) .crumbs,
+:where(html[data-look="d"]) .muted { color: var(--muted); }
+:where(html[data-look="d"]) details summary { color: #fff; }
+:where(html[data-look="d"]) .sidenav nav a { justify-content: flex-start; }
+:where(html[data-look="d"]) .sidenav nav a::before { content: none; }
+:where(html[data-look="d"]) .sidenav nav a .nav-count { margin-left: auto; }
+:where(html[data-look="d"]) .money-bar .billed { background: repeating-linear-gradient(45deg, #eaf2fb 0 7px, #c4d8ec 7px 9px); text-shadow: none; color: #0d3b66; }
 
-/* Figures: a row divided by hairlines, not tiles */
-html[data-look="flat"] .stats { gap: 0; border-top: 2px solid #111; border-bottom: 1px solid var(--border); margin-bottom: 28px; }
-html[data-look="flat"] .stat { background: transparent; border: 0; border-left: 1px solid var(--border); border-top: 0; box-shadow: none; padding: 12px 16px; }
-html[data-look="flat"] .stat:first-child { border-left: 0; padding-left: 0; }
-html[data-look="flat"] .stat .label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 700; color: var(--muted); }
-html[data-look="flat"] .stat .value { font-size: 26px; font-weight: 800; letter-spacing: -0.02em; }
-html[data-look="flat"] .steps { gap: 0; border-top: 2px solid #111; }
-html[data-look="flat"] .steps a.step { border: 0; border-left: 1px solid var(--border); border-bottom: 1px solid var(--border); box-shadow: none; background: transparent; padding: 12px 16px; }
-html[data-look="flat"] .steps a.step:hover { background: #f7f6f2; }
-html[data-look="flat"] .steps .step.hot { background: transparent; box-shadow: inset 0 4px 0 var(--gold) !important; }
-
-/* Tables: dense ledger lines */
-html[data-look="flat"] table { font-size: 14px; }
-html[data-look="flat"] th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 700; color: var(--muted); border-bottom: 1px solid #111; padding: 6px 10px; background: transparent; }
-html[data-look="flat"] td { border-bottom: 1px solid var(--border); padding: 8px 10px; }
-html[data-look="flat"] th:first-child, html[data-look="flat"] td:first-child { padding-left: 0; }
-html[data-look="flat"] tbody tr:hover td { background: #faf9f6; }
-html[data-look="flat"] tr.group-row td { background: #f4f3ee; }
-
-/* Buttons and fields: square, one pixel line */
-html[data-look="flat"] .btn { min-height: 34px; padding: 0 14px; border: 1px solid #111; background: #fff; color: #111; font-weight: 700; font-size: 13px; text-transform: none; letter-spacing: 0; box-shadow: none; }
-html[data-look="flat"] .btn:hover { background: #111; color: #fff; text-decoration: none; }
-html[data-look="flat"] .btn.primary, html[data-look="flat"] .row > .btn.small.primary { background: #111; border-color: #111; color: #fff; text-transform: none; letter-spacing: 0; }
-html[data-look="flat"] .btn.primary:hover { background: var(--gold); border-color: var(--gold); color: #111; }
-html[data-look="flat"] .btn.small { min-height: 28px; padding: 0 10px; font-size: 12px; }
-html[data-look="flat"] .btn.danger { color: var(--bad); border-color: var(--bad); }
-html[data-look="flat"] input, html[data-look="flat"] select, html[data-look="flat"] textarea { border: 1px solid #b9b8b1; background: #fff; min-height: 36px; font-size: 15px; box-shadow: none; }
-html[data-look="flat"] input:focus, html[data-look="flat"] select:focus, html[data-look="flat"] textarea:focus { outline: 2px solid var(--gold); outline-offset: -1px; border-color: #111; }
-html[data-look="flat"] .tick { width: 18px; height: 18px; border: 1.5px solid #111; font-size: 12px; line-height: 1; }
-html[data-look="flat"] .today-item .tick { margin-top: 3px; }
-html[data-look="flat"] .today-item { padding: 10px 0; }
-
-/* Status words: small square tags */
-html[data-look="flat"] .badge, html[data-look="flat"] .stage { padding: 1px 6px; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; background: transparent; color: #111; border: 1px solid #111; }
-html[data-look="flat"] .badge.bidding, html[data-look="flat"] .badge.sent, html[data-look="flat"] .badge.chosen, html[data-look="flat"] .stage.todo, html[data-look="flat"] .badge.open, html[data-look="flat"] .badge.punch_list { background: var(--gold); border-color: var(--gold); color: #111; }
-html[data-look="flat"] .badge.signed, html[data-look="flat"] .badge.active, html[data-look="flat"] .badge.approved, html[data-look="flat"] .stage.done { background: transparent; border-color: var(--good); color: var(--good); }
-html[data-look="flat"] .badge.lost, html[data-look="flat"] .badge.declined { background: transparent; border-color: var(--bad); color: var(--bad); }
-html[data-look="flat"] .badge.viewed, html[data-look="flat"] .stage.go { background: #111; color: #fff; }
-html[data-look="flat"] .nav-count { padding: 0 5px; font-size: 11px; }
-
-/* Messages: a side bar, not a box */
-html[data-look="flat"] .notice, html[data-look="flat"] .banner-warn { background: var(--gold-soft); border: 0; border-left: 4px solid var(--gold); padding: 10px 14px; }
-html[data-look="flat"] .error, html[data-look="flat"] .banner-bad { background: #fdf0ee; border: 0; border-left: 4px solid var(--bad); padding: 10px 14px; }
-html[data-look="flat"] .success { background: #edf6f0; border: 0; border-left: 4px solid var(--good); padding: 10px 14px; }
-html[data-look="flat"] .needs { gap: 0; }
-html[data-look="flat"] .needs li { border-left: 3px solid var(--gold); padding: 7px 0 7px 12px; border-bottom: 1px solid var(--border); }
-html[data-look="flat"] .needs li.bad { border-left-color: var(--bad); }
-html[data-look="flat"] .needs li a { color: #111; }
-
-/* Money bars: thin flat strips */
-html[data-look="flat"] .money-row { padding: 12px 0; }
-html[data-look="flat"] .money-bar { height: 22px; font-size: 11px; }
-html[data-look="flat"] .money-job, html[data-look="flat"] .money-job a { color: #111; font-weight: 700; }
-html[data-look="flat"] .progress { height: 4px; }
-html[data-look="flat"] .gantt-track { background: #efeee9; }
-html[data-look="flat"] .gantt-bar { border-width: 1px; }
-
-/* Left menu: black, square, gold bar marks where you are */
-html[data-look="flat"] .sidenav { background: #111; border-right: 0; padding: 20px 0; }
-html[data-look="flat"] .sidenav .brand { font-size: 15px; letter-spacing: -0.01em; padding: 0 20px 20px; border-bottom: 1px solid #2a2a2a; margin-bottom: 8px; }
-html[data-look="flat"] .sidenav nav { gap: 0; }
-html[data-look="flat"] .sidenav nav a { text-transform: none; letter-spacing: 0; font-weight: 600; font-size: 14px; padding: 9px 20px; opacity: 0.8; color: #fff; background: transparent; box-shadow: none; border-left: 3px solid transparent; }
-html[data-look="flat"] .sidenav nav a:hover { background: #1c1c1c; opacity: 1; text-decoration: none; color: #fff; }
-html[data-look="flat"] .sidenav nav a.on { background: #1c1c1c; color: var(--gold); opacity: 1; border-left-color: var(--gold); box-shadow: none; }
-html[data-look="flat"] .side-label { margin: 20px 20px 6px; font-size: 11px; color: #8a8a85; letter-spacing: 0.1em; }
-html[data-look="flat"] .sidenav .side-more a { padding: 6px 20px; font-size: 13px; color: #fff; }
-html[data-look="flat"] .side-who { padding: 16px 20px 0; border-top: 1px solid #2a2a2a; }
-html[data-look="flat"] .side-who button, html[data-look="flat"] .topbar .who button { border: 1px solid #555; }
-
-/* Portals' top bar */
-html[data-look="flat"] .topbar { border-bottom: 3px solid var(--gold); }
-html[data-look="flat"] .topbar nav a, html[data-look="flat"] .topbar .brand { color: #fff; } html[data-look="flat"] .topbar .brand { color: var(--gold); } html[data-look="flat"] .topbar nav a { text-transform: none; letter-spacing: 0; font-weight: 600; font-size: 14px; }
-
+/* ===== Look E ===== */
+html[data-look="e"] { --bg: #d6d3cc; --surface: #ecebe7; --text: #111; --muted: #4a4843; --border: #111; --line: #111; --link: #111; --gold: #ff5a1f; --radius: 0; }
+:where(html[data-look="e"]) body,
+html[data-look="e"] { font-family: Barlow, system-ui, sans-serif; background: #d6d3cc url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence baseFrequency='.9' numOctaves='2'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .08 0'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)'/%3E%3C/svg%3E"); }
+:where(html[data-look="e"]) h1 { font-family: Anton, Impact, sans-serif; font-weight: 400; font-size: clamp(44px, 6vw, 72px); text-transform: uppercase; letter-spacing: .01em; line-height: .95; }
+:where(html[data-look="e"]) h2 { font-family: Anton, Impact, sans-serif; font-weight: 400; text-transform: uppercase; font-size: 26px; letter-spacing: .02em; }
+:where(html[data-look="e"]) .shell { display: block; }
+:where(html[data-look="e"]) .sidenav { position: sticky; top: 0; z-index: 20; height: auto; flex-direction: row; align-items: center; flex-wrap: wrap; gap: 4px 6px; padding: 0 24px; background: #111; border: 0; border-bottom: 0; }
+:where(html[data-look="e"]) .sidenav::after { content: ""; position: absolute; left: 0; right: 0; bottom: -14px; height: 14px; background: repeating-linear-gradient(-45deg, #ff5a1f 0 18px, #111 18px 36px); }
+:where(html[data-look="e"]) .sidenav .brand { font-family: Anton, Impact, sans-serif; font-weight: 400; text-transform: uppercase; color: #ff5a1f; font-size: 22px; padding: 14px 20px 14px 0; white-space: nowrap; }
+:where(html[data-look="e"]) .sidenav nav { flex-direction: row; flex-wrap: wrap; }
+:where(html[data-look="e"]) .sidenav nav a { font-family: Barlow, sans-serif; font-weight: 700; font-size: var(--fs-sm); color: #fff; padding: 18px 14px; border-radius: 0; letter-spacing: .06em; }
+:where(html[data-look="e"]) .sidenav nav a.on { background: #ff5a1f; color: #111; }
+:where(html[data-look="e"]) .side-label,
+:where(html[data-look="e"]) .side-more,
+:where(html[data-look="e"]) .side-who { display: none; }
+:where(html[data-look="e"]) .shell main.page { max-width: 1240px; margin: 0 auto; padding-top: 48px; }
+:where(html[data-look="e"]) .card,
+:where(html[data-look="e"]) .stat,
+:where(html[data-look="e"]) .steps a.step { background: var(--surface); border: 3px solid #111; border-radius: 0; box-shadow: 8px 8px 0 #111; }
+:where(html[data-look="e"]) .stat .label,
+:where(html[data-look="e"]) th { font-weight: 700; letter-spacing: .08em; color: #111; }
+:where(html[data-look="e"]) .stat .value,
+:where(html[data-look="e"]) .steps .step .v { font-family: Anton, Impact, sans-serif; font-weight: 400; font-size: 34px; }
+:where(html[data-look="e"]) th { border-bottom: 3px solid #111; }
+:where(html[data-look="e"]) td { border-bottom: 1px solid #a9a6a0; }
+:where(html[data-look="e"]) .btn { border: 3px solid #111; border-radius: 0; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; background: #fff; box-shadow: 3px 3px 0 #111; }
+:where(html[data-look="e"]) .btn:hover { transform: translate(1px,1px); box-shadow: 2px 2px 0 #111; background: #fff; }
+:where(html[data-look="e"]) .btn.primary { background: #ff5a1f; color: #111; border-color: #111; }
+:where(html[data-look="e"]) .btn.primary:hover { background: #ff6d38; }
+:where(html[data-look="e"]) input,
+:where(html[data-look="e"]) select,
+:where(html[data-look="e"]) textarea { border: 3px solid #111; border-radius: 0; background: #fff; }
+:where(html[data-look="e"]) .badge,
+:where(html[data-look="e"]) .stage { border-radius: 0; border: 2px solid #111; font-weight: 800; }
+:where(html[data-look="e"]) .badge.bidding,
+:where(html[data-look="e"]) .badge.sent,
+:where(html[data-look="e"]) .badge.chosen,
+:where(html[data-look="e"]) .stage.todo,
+:where(html[data-look="e"]) .badge.open,
+:where(html[data-look="e"]) .badge.punch_list { background: #ff5a1f; color: #111; }
+:where(html[data-look="e"]) .money-bar { background: repeating-linear-gradient(-45deg, #ff5a1f 0 10px, #ff7a45 10px 20px); border: 3px solid #111; border-radius: 0; height: 34px; font-size: var(--fs-sm); }
+:where(html[data-look="e"]) .money-bar .left { color: #111; }
+:where(html[data-look="e"]) .sw.left { background: #ff5a1f; }
+:where(html[data-look="e"]) .money-under .gold-text { color: #c13d0c; }
+:where(html[data-look="e"]) .money-pct { font-family: Anton, Impact, sans-serif; font-size: 28px; font-weight: 400; }
+:where(html[data-look="e"]) .money-job,
+:where(html[data-look="e"]) .money-job a { font-size: var(--fs-lg); }
+:where(html[data-look="e"]) .needs li { border-left: 6px solid #ff5a1f; }
+:where(html[data-look="e"]) .needs li.bad { border-left-color: #d92418; }
+:where(html[data-look="e"]) .needs li a { color: #111; font-weight: 600; }
+:where(html[data-look="e"]) .tick { border: 3px solid #111; border-radius: 0; }
+:where(html[data-look="e"]) .tick.on { background: #ff5a1f; color: #111; border-color: #111; }
+:where(html[data-look="e"]) .steps .step.hot { background: #ff5a1f; }
+:where(html[data-look="e"]) a { text-decoration: none; font-weight: 600; }
+:where(html[data-look="e"]) a:hover { color: #c13d0c; }
 @media (max-width: 760px) {
-  html[data-look="flat"] .shell main.page { padding: 16px 16px calc(84px + env(safe-area-inset-bottom, 0px)); }
-  html[data-look="flat"] h1 { font-size: 24px; }
-  html[data-look="flat"] .card { padding: 12px 0 4px; margin-bottom: 22px; }
-  html[data-look="flat"] .stats { display: grid; grid-template-columns: 1fr 1fr; }
-  html[data-look="flat"] .stat { padding: 10px 12px; border-bottom: 1px solid var(--border); }
-  html[data-look="flat"] .stat:nth-child(odd) { border-left: 0; padding-left: 0; }
-  html[data-look="flat"] .tabbar { border-top: 1px solid #2a2a2a; background: #111; }
-  html[data-look="flat"] .tabbar > a, html[data-look="flat"] .tab-more > summary { text-transform: none; letter-spacing: 0; font-weight: 600; font-size: 11px; color: #bdbdb8; background: transparent; }
-  html[data-look="flat"] .tabbar > a.on, html[data-look="flat"] .tab-more.on > summary, html[data-look="flat"] .tab-more[open] > summary { background: transparent; color: var(--gold); box-shadow: inset 0 3px 0 var(--gold); }
-  html[data-look="flat"] .tab-menu { border: 0; border-top: 3px solid var(--gold); }
-  html[data-look="flat"] .tab-menu a { color: #fff; text-transform: none; letter-spacing: 0; font-weight: 600; }
-  html[data-look="flat"] .card table[data-cards="on"] > tbody > tr, html[data-look="flat"] table[data-cards="on"] > tbody > tr { border: 0; border-bottom: 1px solid var(--border); padding: 10px 0; background: transparent; box-shadow: none; margin: 0; }
-  html[data-look="flat"] .btn { min-height: 40px; }
+:where(html[data-look="e"]) .sidenav { display: flex; padding: 0 16px; }
+:where(html[data-look="e"]) .sidenav nav { display: none; }
+:where(html[data-look="e"]) .sidenav .brand { padding: 12px 0; font-size: 20px; }
+:where(html[data-look="e"]) h1 { font-size: 48px; }
+:where(html[data-look="e"]) .shell main.page { padding-top: 36px; }
+:where(html[data-look="e"]) .card { box-shadow: 5px 5px 0 #111; }
+:where(html[data-look="e"]) .tabbar { background: #111; border-top: 0; box-shadow: 0 -10px 0 0 transparent; }
+:where(html[data-look="e"]) .tabbar::before { content: ""; position: absolute; left: 0; right: 0; top: -10px; height: 10px; background: repeating-linear-gradient(-45deg, #ff5a1f 0 14px, #111 14px 28px); }
+:where(html[data-look="e"]) .tabbar > a,
+:where(html[data-look="e"]) .tab-more > summary { color: #fff; font-weight: 700; }
+:where(html[data-look="e"]) .tabbar > a.on,
+:where(html[data-look="e"]) .tab-more.on > summary { background: #ff5a1f; color: #111; }
+}
+@media (max-width: 760px) {
+:where(html[data-look="e"]) .money-pct { font-size: 22px; }
+:where(html[data-look="e"]) .money-row { grid-template-columns: minmax(0,1fr) 3.5rem; }
 }
 
-/* Job tabs: underlined words, not a row of buttons */
-html[data-look="flat"] .job-tabs { gap: 0; border-bottom: 1px solid var(--border); margin-bottom: 24px; }
-html[data-look="flat"] .job-tabs > .btn { border: 0; background: transparent; color: var(--muted); font-size: 14px; font-weight: 600; padding: 0 14px; min-height: 40px; border-bottom: 3px solid transparent; margin-bottom: -1px; }
-html[data-look="flat"] .job-tabs > .btn:first-child { padding-left: 0; }
-html[data-look="flat"] .job-tabs > .btn:hover { color: #111; background: transparent; }
-html[data-look="flat"] .job-tabs > .btn.primary { color: #111; background: transparent; border-bottom-color: var(--gold); font-weight: 800; }
+/* ===== Look F ===== */
+html[data-look="f"] { --bg: #070b1a; --surface: rgba(255,255,255,.06); --text: #eef3ff; --muted: #9aa6c4; --border: rgba(255,255,255,.12); --line: rgba(255,255,255,.12); --link: #eef3ff; --gold: #5cf2b0; --radius: 18px; --good: #5cf2b0; --bad: #ff7a8a; }
+:where(html[data-look="f"]) body,
+html[data-look="f"] { font-family: Manrope, system-ui, sans-serif; color: var(--text); background: #070b1a; }
+:where(html[data-look="f"]) body { background: radial-gradient(1200px 500px at 70% -10%, rgba(92,242,176,.28), transparent 60%), radial-gradient(900px 500px at 20% 0%, rgba(122,92,255,.30), transparent 60%), radial-gradient(800px 600px at 100% 60%, rgba(30,160,255,.16), transparent 60%), #070b1a; background-attachment: fixed; }
+:where(html[data-look="f"]) h1 { text-transform: none; font-weight: 800; letter-spacing: -.03em; background: linear-gradient(90deg, #fff, #b9ffe0 60%, #b9a8ff); -webkit-background-clip: text; background-clip: text; color: transparent; }
+:where(html[data-look="f"]) h2 { font-weight: 700; letter-spacing: -.01em; }
+:where(html[data-look="f"]) a { color: var(--text); }
+:where(html[data-look="f"]) a:hover { color: #5cf2b0; text-decoration: none; }
+:where(html[data-look="f"]) .card,
+:where(html[data-look="f"]) .stat,
+:where(html[data-look="f"]) .steps a.step { background: rgba(255,255,255,.055); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: 0 10px 40px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.08); backdrop-filter: blur(14px); }
+:where(html[data-look="f"]) .stat .label { text-transform: none; letter-spacing: 0; font-weight: 600; }
+:where(html[data-look="f"]) .stat .value { color: #fff; font-weight: 800; }
+:where(html[data-look="f"]) th { text-transform: none; letter-spacing: 0; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--border); }
+:where(html[data-look="f"]) td { border-bottom: 1px solid rgba(255,255,255,.06); color: var(--text); }
+:where(html[data-look="f"]) .btn { background: rgba(255,255,255,.07); color: var(--text); border: 1px solid rgba(255,255,255,.16); border-radius: 999px; font-weight: 600; }
+:where(html[data-look="f"]) .btn:hover { background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.3); }
+:where(html[data-look="f"]) .btn.primary { background: linear-gradient(90deg, #5cf2b0, #47c8ff); color: #061022; border: 0; text-transform: none; letter-spacing: 0; font-weight: 800; box-shadow: 0 4px 20px rgba(92,242,176,.35); }
+:where(html[data-look="f"]) input,
+:where(html[data-look="f"]) select,
+:where(html[data-look="f"]) textarea { background: rgba(0,0,0,.25); color: var(--text); border: 1px solid rgba(255,255,255,.14); border-radius: 12px; }
+:where(html[data-look="f"]) .badge,
+:where(html[data-look="f"]) .stage { border-radius: 999px; text-transform: none; letter-spacing: 0; background: rgba(255,255,255,.1); color: var(--text); padding: 2px 10px; }
+:where(html[data-look="f"]) .badge.bidding,
+:where(html[data-look="f"]) .badge.sent,
+:where(html[data-look="f"]) .badge.chosen,
+:where(html[data-look="f"]) .stage.todo,
+:where(html[data-look="f"]) .badge.open,
+:where(html[data-look="f"]) .badge.punch_list { background: rgba(185,168,255,.2); color: #cfc4ff; }
+:where(html[data-look="f"]) .badge.signed,
+:where(html[data-look="f"]) .badge.active,
+:where(html[data-look="f"]) .badge.approved,
+:where(html[data-look="f"]) .stage.done { background: rgba(92,242,176,.16); color: #5cf2b0; }
+:where(html[data-look="f"]) .money-bar { background: rgba(255,255,255,.08); height: 14px; border-radius: 999px; font-size: 0; }
+:where(html[data-look="f"]) .money-bar .billed { background: linear-gradient(90deg, #7a5cff, #47c8ff, #5cf2b0); box-shadow: 0 0 18px rgba(92,242,176,.5); border-radius: 999px; }
+:where(html[data-look="f"]) .money-bar .left { background: transparent; }
+:where(html[data-look="f"]) .money-under { display: flex !important; }
+:where(html[data-look="f"]) .money-under .fits { visibility: visible; }
+:where(html[data-look="f"]) .money-under .gold-text { color: #b9a8ff; }
+:where(html[data-look="f"]) .sw.billed { background: linear-gradient(90deg, #7a5cff, #5cf2b0); }
+:where(html[data-look="f"]) .sw.left { background: rgba(255,255,255,.15); }
+:where(html[data-look="f"]) .needs li { border-left: 2px solid #7a5cff; }
+:where(html[data-look="f"]) .needs li.bad { border-left-color: var(--bad); }
+:where(html[data-look="f"]) .needs li a { color: var(--text); }
+:where(html[data-look="f"]) .late { color: var(--bad); }
+:where(html[data-look="f"]) .tick { border-color: rgba(255,255,255,.3); }
+:where(html[data-look="f"]) .tick.on { background: #5cf2b0; border-color: #5cf2b0; color: #061022; }
+:where(html[data-look="f"]) .job-pick select { color: var(--muted); }
+:where(html[data-look="f"]) .steps .step.hot { background: linear-gradient(135deg, rgba(122,92,255,.55), rgba(71,200,255,.35)); border-color: rgba(185,168,255,.5); }
+:where(html[data-look="f"]) .steps .step.hot,
+:where(html[data-look="f"]) .steps .step.hot * { color: #fff !important; }
+:where(html[data-look="f"]) .shell { grid-template-columns: 240px minmax(0,1fr); }
+:where(html[data-look="f"]) .sidenav { background: rgba(255,255,255,.05); backdrop-filter: blur(16px); border: 1px solid var(--border); border-radius: 22px; margin: 16px; height: calc(100vh - 32px); top: 16px; padding: 20px 12px; }
+:where(html[data-look="f"]) .sidenav .brand { color: #fff; font-weight: 800; font-size: var(--fs-md); }
+:where(html[data-look="f"]) .sidenav .brand::before { content: ""; display: inline-block; width: 12px; height: 12px; border-radius: 50%; background: linear-gradient(135deg, #7a5cff, #5cf2b0); margin-right: 8px; box-shadow: 0 0 12px #5cf2b0; }
+:where(html[data-look="f"]) .sidenav nav a { color: #b8c2dc; text-transform: none; letter-spacing: 0; font-weight: 600; font-size: var(--fs-sm); border-radius: 12px; opacity: 1; }
+:where(html[data-look="f"]) .sidenav nav a.on { background: rgba(92,242,176,.14); color: #5cf2b0; box-shadow: inset 0 0 0 1px rgba(92,242,176,.35); }
+:where(html[data-look="f"]) .side-label { color: #6f7a98; }
+:where(html[data-look="f"]) .side-who button { border-color: rgba(255,255,255,.2); border-radius: 999px; }
+:where(html[data-look="f"]) .tabbar { background: rgba(10,14,32,.8); backdrop-filter: blur(16px); border-top: 1px solid var(--border); }
+:where(html[data-look="f"]) .tabbar > a,
+:where(html[data-look="f"]) .tab-more > summary { color: #9aa6c4; text-transform: none; font-weight: 600; }
+:where(html[data-look="f"]) .tabbar > a.on,
+:where(html[data-look="f"]) .tab-more.on > summary { background: transparent; color: #5cf2b0; }
+:where(html[data-look="f"]) details summary { color: var(--text); }
 
-/* Sub portal "Do this next": numbered ledger rows, not boxes */
-html[data-look="flat"] .todo-list { gap: 0; }
-html[data-look="flat"] .todo { border: 0; border-bottom: 1px solid var(--border); background: transparent; padding: 14px 0; grid-template-columns: 28px minmax(0, 1fr) auto; }
-html[data-look="flat"] .todo-n { width: 24px; height: 24px; font-size: 13px; background: #111; color: var(--gold); }
-html[data-look="flat"] .todo.bad { background: transparent; border-left: 4px solid var(--bad); padding-left: 12px; }
-html[data-look="flat"] .todo.bad .todo-n { background: var(--bad); color: #fff; }
-html[data-look="flat"] .stage { display: inline-block; width: auto; }
-html[data-look="flat"] .job-tabs > .btn.primary, html[data-look="flat"] .job-tabs > .btn.primary:hover { background: transparent !important; color: #111 !important; }
-html[data-look="flat"] .steps a.step:first-child { border-left: 0; }
-html[data-look="flat"] .steps a.step { border-top: 0; border-right: 0; }
-@media (max-width: 760px) {
-  html[data-look="flat"] table[data-cards="on"] > tfoot > tr, html[data-look="flat"] .card table[data-cards="on"] > tfoot > tr { border: 0 !important; border-top: 2px solid #111 !important; background: transparent; padding: 8px 0; margin: 0; }
-  html[data-look="flat"] table[data-cards="on"] td { border-bottom: 0; padding: 0; }
-  html[data-look="flat"] table[data-cards="on"] > tbody > tr:hover > td { background: transparent; }
+
+
+/* Printing always comes out as plain black on white, whatever look is picked. */
+@media print {
+html[data-look], html[data-look] body { background: #fff !important; color: #111 !important; }
+html[data-look] * { color: #111 !important; background-image: none !important; box-shadow: none !important; text-shadow: none !important; }
+html[data-look] .card, html[data-look] .stat, html[data-look] input, html[data-look] select, html[data-look] textarea { background: #fff !important; }
+html[data-look] h1 { -webkit-text-fill-color: #111; }
 }
-
-/* Sub paperwork status: still loud (no paperwork = no invoice), but a bar, not a box */
-html[data-look="flat"] .paper-list { gap: 0; }
-html[data-look="flat"] .paper-list li { border: 0; border-left: 4px solid; border-bottom: 1px solid var(--border); padding: 10px 12px; }
-html[data-look="flat"] .paper-list .paper-mark { width: 24px; height: 24px; font-size: 13px; }
-
-/* Jarvis: its status dot stays a dot */
-html[data-look="flat"] .wake-dot { border-radius: 50% !important; }
