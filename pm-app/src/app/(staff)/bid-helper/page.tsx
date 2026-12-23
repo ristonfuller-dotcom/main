@@ -69,6 +69,9 @@ export default async function BidHelperPage({ searchParams }: { searchParams: Pr
             Price per square foot from your past jobs, by budget category, scaled to the next job.
           </p>
         </div>
+        <Link className="btn" href="/ballpark">
+          Ballpark from a questionnaire
+        </Link>
       </div>
       {sp.error && <p className="error">{sp.error}</p>}
 

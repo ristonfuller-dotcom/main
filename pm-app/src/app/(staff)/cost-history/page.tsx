@@ -85,6 +85,9 @@ export default async function CostHistoryPage({ searchParams }: { searchParams: 
           <a className="btn" href={`/exports/cost-history${query.size ? `?${query}` : ""}`}>
             Download for Excel
           </a>
+          <Link className="btn" href="/ballpark">
+            Ballpark a building
+          </Link>
           <Link className="btn" href="/bid-helper">
             Bid helper
           </Link>
