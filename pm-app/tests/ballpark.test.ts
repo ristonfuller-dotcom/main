@@ -143,11 +143,21 @@ describe("ballpark", () => {
 describe("which past jobs to use", () => {
   const plex = job();
   const shop = job({ id: "s", buildingType: "Office Warehouse" });
-  it("prefers the same type, then other homes, then everything", () => {
+  it("prefers the same type, then the same kind, and never the other kind", () => {
     expect(closestJobs([plex, shop], "Multifamily")).toEqual({ jobs: [plex], match: "type" });
-    expect(closestJobs([plex, shop], "Residential (single family)")).toEqual({ jobs: [plex], match: "homes" });
-    expect(closestJobs([plex, shop], "Mixed use").match).toBe("any");
-    expect(closestJobs([plex, shop], undefined).jobs).toHaveLength(2);
+    expect(closestJobs([plex, shop], "Residential (single family)")).toEqual({ jobs: [plex], match: "kind" });
+    expect(closestJobs([plex, shop], "Commercial flex warehouse")).toEqual({ jobs: [shop], match: "type" });
+    expect(closestJobs([plex, shop], "Shop / garage")).toEqual({ jobs: [shop], match: "kind" });
+    expect(closestJobs([shop], "Residential (single family)")).toEqual({ jobs: [], match: "none" });
+    expect(closestJobs([plex, shop], "Land development").jobs).toEqual([]);
+  });
+  it("uses nothing until the type is known, and never a past job with no type", () => {
+    expect(closestJobs([plex, shop], undefined)).toEqual({ jobs: [], match: "none" });
+    expect(closestJobs([job({ buildingType: null })], "Multifamily").jobs).toEqual([]);
+  });
+  it("warns when a different kind is ticked by hand", () => {
+    const r = ballpark(house, [{ job: shop, facts: { square_feet: 16000 } }]);
+    expect(r.cautions[0]).toMatch(/different kind of building/);
   });
   it("skips leads and jobs without square feet", () => {
     expect(canPrice(plex)).toBe(true);

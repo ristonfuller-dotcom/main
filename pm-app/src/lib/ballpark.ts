@@ -6,7 +6,7 @@
 // Where the driver isn't known for both buildings, that share of the trade
 // falls back to square feet, so an unanswered question never blocks a number.
 import { round2 } from "./estimate-math";
-import { BUILDING_TYPES, NO_TYPE, normalizeType, tradeOf, TRADE_SECTIONS, UNDER_WAY, type JobSummary } from "./cost-history";
+import { BUILDING_TYPES, NO_TYPE, normalizeType, pricingGroup, tradeOf, TRADE_SECTIONS, UNDER_WAY, type JobSummary } from "./cost-history";
 
 export type Facts = Record<string, string | number>;
 
@@ -215,19 +215,22 @@ export function leftOut(trade: string, f: Facts): string | null {
   return null;
 }
 
-const HOMES = new Set(["Residential (single family)", "Multifamily"]);
-
 /** Jobs a ballpark can be scaled from: finished or being built, with square feet and construction costs. */
 export const canPrice = (j: JobSummary) => (j.status === "done" || UNDER_WAY.includes(j.status)) && !!j.squareFeet && j.byType.hard > 0;
 
-/** The past jobs to start from: the same type, else other homes for a home, else all of them. */
-export function closestJobs(jobs: JobSummary[], type: string | number | undefined): { jobs: JobSummary[]; match: "type" | "homes" | "any" } {
+/**
+ * The past jobs to start from: the same type, else the same kind (another home
+ * for a home, another commercial building for a shop). Never the other kind,
+ * and none at all while this building's type is blank: the person can still
+ * tick any job by hand.
+ */
+export function closestJobs(jobs: JobSummary[], type: string | number | undefined): { jobs: JobSummary[]; match: "type" | "kind" | "none" } {
   const t = normalizeType(type === undefined ? null : String(type));
-  const same = t === NO_TYPE ? [] : jobs.filter((j) => j.buildingType === t);
+  if (t === NO_TYPE) return { jobs: [], match: "none" };
+  const same = jobs.filter((j) => j.buildingType === t);
   if (same.length) return { jobs: same, match: "type" };
-  const homes = HOMES.has(t) ? jobs.filter((j) => HOMES.has(j.buildingType)) : [];
-  if (homes.length) return { jobs: homes, match: "homes" };
-  return { jobs, match: "any" };
+  const kind = jobs.filter((j) => pricingGroup(j.buildingType) === pricingGroup(t));
+  return kind.length ? { jobs: kind, match: "kind" } : { jobs: [], match: "none" };
 }
 
 export type PastBuilding = { job: JobSummary; facts: Facts };
@@ -338,6 +341,10 @@ function whatToAsk(d: Driver, f: Facts): string {
 /** Differences that change the price but that past costs can't put a number on. */
 function cautions(next: Facts, past: PastBuilding[]): string[] {
   const list: string[] = [];
+  const type = next.building_type;
+  for (const { job } of past) {
+    if (type && pricingGroup(String(type)) !== pricingGroup(job.buildingType)) list.push(`${job.name} is a different kind of building (${job.buildingType}). Untick it below unless you mean to use it.`);
+  }
   const sf = n(next, "square_feet") ?? 0;
   for (const { job, facts } of past) {
     const pastSf = job.squareFeet ?? 0;

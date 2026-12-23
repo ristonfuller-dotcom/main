@@ -32,6 +32,7 @@ const TYPE_ALIASES: Record<string, string> = {
   apartments: "Multifamily",
   "garage / shop": "Shop / garage",
   "flex warehouse": "Commercial flex warehouse",
+  "office warehouse": "Commercial flex warehouse",
   warehouse: "Commercial flex warehouse",
   "office building": "Commercial office",
   "site work": "Land development",
@@ -43,6 +44,21 @@ export function normalizeType(t: string | null | undefined): string {
   if (!k) return NO_TYPE;
   return BUILDING_TYPES.find((b) => b.toLowerCase() === k) ?? TYPE_ALIASES[k] ?? (t ?? "").trim();
 }
+
+/**
+ * Which jobs may price each other. Homes (houses and multifamily) never mix
+ * with commercial buildings (offices, warehouses, shops); anything else, like
+ * land development or a blank type, only goes with its own kind.
+ */
+export function pricingGroup(t: string | null | undefined): string {
+  const type = normalizeType(t);
+  if (/resid|multi.?family|\bhomes?\b|\bhouses?\b|town ?(home|house)|\w-?plex\b|apartment|condo|cabin/i.test(type)) return "Homes";
+  if (/commercial|office|warehouse|shop|garage|retail|industrial/i.test(type)) return "Commercial and shops";
+  return type;
+}
+
+/** True when an average over these building types would mix kinds that shouldn't price each other. */
+export const mixesKinds = (types: (string | null | undefined)[]) => new Set(types.map(pricingGroup)).size > 1;
 
 /**
  * The jobs to show: those of the picked type, and of those the ones ticked.

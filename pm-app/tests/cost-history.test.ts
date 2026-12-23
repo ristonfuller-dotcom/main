@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { defaultType } from "@/lib/cost-groups";
-import { isStandardTrade, normalizeType, pickJobs, rowAmount, summarizeJob, tradeOf, tradeRows, typeAverages, NO_TYPE, type HistoryJob } from "@/lib/cost-history";
+import { isStandardTrade, mixesKinds, pricingGroup, normalizeType, pickJobs, rowAmount, summarizeJob, tradeOf, tradeRows, typeAverages, NO_TYPE, type HistoryJob } from "@/lib/cost-history";
 
 const job = (id: string, sf: number | null, type: string | null, rows: Record<string, number>, status = "done"): HistoryJob => ({
   id,
@@ -187,5 +187,20 @@ describe("building types", () => {
     expect(pickJobs(all, "Commercial office", ["a", "b"]).map((j) => j.id)).toEqual(["c"]);
     expect(pickJobs(all, "Multifamily", ["b"]).map((j) => j.id)).toEqual(["b"]);
     expect(pickJobs(all, "", []).length).toBe(3);
+  });
+});
+
+describe("homes and commercial buildings stay apart", () => {
+  it("sorts types into kinds", () => {
+    for (const t of ["4-plex", "Multifamily", "Residential (single family)", "Townhomes", "Six-plex", "Guest house"]) expect(pricingGroup(t), t).toBe("Homes");
+    for (const t of ["Office Warehouse", "Commercial flex warehouse", "Shop / garage", "Warehouse", "Commercial office"]) expect(pricingGroup(t), t).toBe("Commercial and shops");
+    expect(pricingGroup("Land development")).toBe("Land development");
+    expect(pricingGroup(null)).toBe(NO_TYPE);
+  });
+  it("knows when an average would mix them", () => {
+    expect(mixesKinds(["4-plex", "Residential (single family)"])).toBe(false);
+    expect(mixesKinds(["4-plex", "Office Warehouse"])).toBe(true);
+    expect(mixesKinds(["4-plex", null])).toBe(true);
+    expect(mixesKinds([])).toBe(false);
   });
 });

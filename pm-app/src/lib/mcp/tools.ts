@@ -11,6 +11,7 @@ import { jobProgress, type ProgressTask } from "@/lib/schedule";
 import { myList, needsAttention } from "@/lib/today";
 import { buildBudget } from "@/lib/budget";
 import { benchByTrade, scorecards, tradeGroup, type ScorecardData, type Scorecard } from "@/lib/scorecard";
+import { mixesKinds, pricingGroup } from "@/lib/cost-history";
 import { COST_TYPE_NAMES, TYPE_LABEL, defaultType, parseCostTypes, rowPortions } from "@/lib/cost-groups";
 
 export const MAX_ROWS = 200;
@@ -928,7 +929,7 @@ const compareCosts: Tool = {
   name: "compare_costs",
   title: "Compare costs across jobs",
   description:
-    "Dollars per square foot across jobs: each job's total and hard cost per sf, and, when a category is given (for example drywall, framing, concrete), what that category cost on each job and per sf, with the average. By default only jobs marked for pricing in the bid helper; jobs: all for every job with square feet.",
+    "Dollars per square foot across jobs: each job's total and hard cost per sf, and, when a category is given (for example drywall, framing, concrete), what that category cost on each job and per sf, with the average. Homes and commercial buildings are averaged apart. By default only jobs marked for pricing in the bid helper; jobs: all for every job with square feet.",
   inputSchema: {
     type: "object",
     properties: {
@@ -985,13 +986,28 @@ const compareCosts: Tool = {
           link: link(ctx, `/projects/${j.id}/budget`),
         });
       }
-      const withCat = out.filter((o) => typeof o.category_per_sf === "number") as { category_per_sf: number }[];
-      const withTotal = out.filter((o) => typeof o.total_per_sf === "number" && (o.total as number) > 0) as { total_per_sf: number }[];
+      const withCat = out.filter((o) => typeof o.category_per_sf === "number") as (R & { category_per_sf: number })[];
+      const withTotal = out.filter((o) => typeof o.total_per_sf === "number" && (o.total as number) > 0) as (R & { total_per_sf: number })[];
       const avg = (xs: number[]) => (xs.length ? r2(xs.reduce((s, x) => s + x, 0) / xs.length) : null);
+      // Homes and commercial buildings are never averaged together.
+      const typeOf = (o: R) => o.type as string | null;
+      const mixed = mixesKinds(out.map(typeOf));
+      const kinds = [...new Set(out.map((o) => pricingGroup(typeOf(o))))];
+      const ofKind = <T extends R>(xs: T[], k: string) => xs.filter((o) => pricingGroup(typeOf(o)) === k);
       return {
         jobs: out,
-        average_total_per_sf: avg(withTotal.map((o) => o.total_per_sf)),
-        ...(category ? { category, average_category_per_sf: avg(withCat.map((o) => o.category_per_sf)), jobs_with_category: withCat.length } : {}),
+        average_total_per_sf: mixed ? null : avg(withTotal.map((o) => o.total_per_sf)),
+        ...(category ? { category, average_category_per_sf: mixed ? null : avg(withCat.map((o) => o.category_per_sf)), jobs_with_category: withCat.length } : {}),
+        ...(mixed
+          ? {
+              averages_by_kind: kinds.map((k) => ({
+                kind: k,
+                average_total_per_sf: avg(ofKind(withTotal, k).map((o) => o.total_per_sf)),
+                ...(category ? { average_category_per_sf: avg(ofKind(withCat, k).map((o) => o.category_per_sf)) } : {}),
+              })),
+              note: "These jobs are different kinds of building, so there is no overall average. Use the average for the kind being asked about.",
+            }
+          : {}),
         jobs_missing_square_feet: missingSf,
       };
     }),
