@@ -46,8 +46,8 @@ export async function attachToSubInvoice(supabase: DB, file: File, invoice: { id
   return attachDocument(supabase, file, { project_id: invoice.project_id, sub_invoice_id: invoice.id, doc_kind: kind });
 }
 
-/** A sub's insurance certificate or W-9 (not tied to a job). */
-export async function attachToSub(supabase: DB, file: File, subId: string, kind: "insurance" | "w9") {
+/** A sub's insurance certificate, separate workers comp certificate, or W-9 (not tied to a job). */
+export async function attachToSub(supabase: DB, file: File, subId: string, kind: "insurance" | "workers_comp" | "w9") {
   return attachDocument(supabase, file, { project_id: null, sub_id: subId, doc_kind: kind });
 }
 

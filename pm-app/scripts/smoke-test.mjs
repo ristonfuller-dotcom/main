@@ -138,9 +138,15 @@ try {
   for (const [email, amount] of [["acme@smoke.test", "42,000"], ["north@smoke.test", "39500"]]) {
     const s = await as(email);
     await s.go("/sub/paperwork");
-    for (const d of await s.page.$$("form#paperwork input[type=date]")) await d.fill("2030-12-31");
-    for (const f of await s.page.$$("form#paperwork input[type=file]")) await f.setInputFiles(pdf);
+    // North has no employees: one certificate and no workers comp must be enough to bill (step 4).
+    const solo = email.startsWith("north");
+    await s.page.check(`input[name=workers_comp][value=${solo ? "none" : "same"}]`);
+    await s.page.fill("input[name=insurance_expires]", "2030-12-31");
+    if (!solo) await s.page.fill("input[name=workers_comp_expires]", "2030-12-31");
+    await s.page.setInputFiles("input[name=insurance_file]", pdf);
+    await s.page.setInputFiles("input[name=w9_file]", pdf);
     await s.submit('button:has-text("Save paperwork")');
+    check(/You can send invoices/.test(await s.page.innerText("main")), `${email} should be clear to bill after paperwork`);
     await s.go("/sub/bids");
     await s.go((await s.page.getAttribute('a[href^="/sub/scopes/"]', "href")).split("#")[0]);
     for (const n of await s.page.$$eval("input[type=radio][name^=ans_]", (rs) => [...new Set(rs.map((r) => r.name))])) {
