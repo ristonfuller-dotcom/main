@@ -267,6 +267,25 @@ export function tradeRows(jobs: JobSummary[]): TradeRow[] {
 }
 
 /**
+ * Trade averages with homes and commercial buildings kept apart: one entry per
+ * kind that has square feet to average over, homes first.
+ */
+export function tradeAveragesByKind(jobs: JobSummary[]): { kind: string; label: string; jobs: number; byTrade: Map<string, TradeRow> }[] {
+  const all = [...new Set(jobs.map((j) => pricingGroup(j.buildingType)))];
+  const order = (k: string) => (k === "Homes" ? 0 : k === NO_TYPE ? 2 : 1);
+  return all
+    .map((kind) => ({ kind, of: jobs.filter((j) => pricingGroup(j.buildingType) === kind) }))
+    .filter((k) => k.of.some((j) => j.squareFeet))
+    .sort((a, b) => order(a.kind) - order(b.kind) || a.kind.localeCompare(b.kind))
+    .map(({ kind, of }) => ({
+      kind,
+      label: all.length === 1 ? "Average" : `${kind} average`,
+      jobs: of.length,
+      byTrade: new Map(tradeRows(of).map((r) => [r.trade, r])),
+    }));
+}
+
+/**
  * Average $/sf by building type, weighted by size (all dollars ÷ all square
  * feet), so one small job doesn't count as much as a big one. Jobs without
  * square feet are counted in "jobs" but left out of the $/sf numbers.

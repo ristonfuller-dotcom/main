@@ -5,8 +5,8 @@ import {
   BUILDING_TYPES,
   NO_TYPE,
   UNDER_WAY,
-  mixesKinds,
   pickJobs,
+  tradeAveragesByKind,
   TRADE_SECTIONS,
   dollarsPerSf,
   tradeRows,
@@ -59,8 +59,8 @@ export default async function CostHistoryPage({ searchParams }: { searchParams: 
   const narrowed = jobs.length < ofType.length;
   const averages = typeAverages(jobs);
   const trades = tradeRows(jobs);
-  // One trade average over homes and shops together would fit neither.
-  const mixed = mixesKinds(jobs.map((j) => j.buildingType));
+  // Homes and commercial buildings each get their own average.
+  const kinds = tradeAveragesByKind(jobs);
   const usedTypes = [...new Set(all.map((j) => j.buildingType))].filter((t) => t !== NO_TYPE);
   const typeChoices = [...new Set([...BUILDING_TYPES, ...usedTypes])];
   const noSf = jobs.filter((j) => !j.squareFeet);
@@ -297,7 +297,7 @@ export default async function CostHistoryPage({ searchParams }: { searchParams: 
           <p className="muted small" style={{ marginTop: 0 }}>
             Hard and soft costs only, grouped by trade. The average leaves out jobs that didn&apos;t have that trade, so one job
             without a well doesn&apos;t pull the well price down.
-            {mixed ? " These jobs are different kinds of building, so there is no average. Pick one building type above to see it." : ""}
+            {kinds.length > 1 ? " Homes and commercial buildings are averaged apart." : ""}
           </p>
           <div className="card table-wrap sticky-first">
             <table>
@@ -309,12 +309,11 @@ export default async function CostHistoryPage({ searchParams }: { searchParams: 
                       <Link href={`/projects/${j.id}/budget`}>{j.name}</Link>
                     </th>
                   ))}
-                  {mixed ? null : (
-                    <>
-                      <th className="right">Average</th>
-                      <th className="right">Low to high</th>
-                    </>
-                  )}
+                  {kinds.map((k) => (
+                    <th key={k.kind} className="right">
+                      {k.label}
+                    </th>
+                  ))}
                 </tr>
               </thead>
               {TRADE_SECTIONS.map((section) => {
@@ -324,7 +323,7 @@ export default async function CostHistoryPage({ searchParams }: { searchParams: 
                 return (
                   <tbody key={section}>
                     <tr>
-                      <th colSpan={jobs.length + (mixed ? 1 : 3)} style={{ textAlign: "left" }}>
+                      <th colSpan={jobs.length + 1 + kinds.length} style={{ textAlign: "left" }}>
                         {section}
                         {section === "Not sorted yet" ? (
                           <span className="small muted" style={{ fontWeight: 400, textTransform: "none", marginLeft: 8 }}>
@@ -341,25 +340,26 @@ export default async function CostHistoryPage({ searchParams }: { searchParams: 
                             <Cell amount={t.perJob.get(j.id) ?? 0} sf={j.squareFeet} />
                           </td>
                         ))}
-                        {mixed ? null : (
-                          <>
-                            <td className="right">
-                              {t.perSf === null ? (
+                        {kinds.map((k) => {
+                          const a = k.byTrade.get(t.trade);
+                          return (
+                            <td key={k.kind} className="right">
+                              {!a ? (
+                                <span className="muted">—</span>
+                              ) : a.perSf === null ? (
                                 <span className="small muted">needs sq ft</span>
                               ) : (
-                                <strong>{sfText(t.perSf)}</strong>
+                                <strong>{sfText(a.perSf)}</strong>
                               )}
-                              {jobs.length > 1 ? (
+                              {a && k.jobs > 1 ? (
                                 <div className="small muted">
-                                  {t.jobsWithIt} of {jobs.length} jobs
+                                  {a.jobsWithIt} of {k.jobs} jobs
+                                  {a.low !== null && a.high !== null && a.low !== a.high ? `, ${money(a.low)} to ${money(a.high)}` : ""}
                                 </div>
                               ) : null}
                             </td>
-                            <td className="right small muted">
-                              {t.low !== null && t.high !== null && t.low !== t.high ? `${money(t.low)} to ${money(t.high)}` : ""}
-                            </td>
-                          </>
-                        )}
+                          );
+                        })}
                       </tr>
                     ))}
                     {rows.length > 1 ? (
@@ -370,7 +370,7 @@ export default async function CostHistoryPage({ searchParams }: { searchParams: 
                             <Cell amount={sectionTotal(j)} sf={j.squareFeet} />
                           </td>
                         ))}
-                        {mixed ? null : <td colSpan={2} />}
+                        {kinds.length ? <td colSpan={kinds.length} /> : null}
                       </tr>
                     ) : null}
                   </tbody>

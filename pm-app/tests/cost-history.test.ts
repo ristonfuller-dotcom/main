@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { defaultType } from "@/lib/cost-groups";
-import { isStandardTrade, mixesKinds, pricingGroup, normalizeType, pickJobs, rowAmount, summarizeJob, tradeOf, tradeRows, typeAverages, NO_TYPE, type HistoryJob } from "@/lib/cost-history";
+import { tradeAveragesByKind, isStandardTrade, mixesKinds, pricingGroup, normalizeType, pickJobs, rowAmount, summarizeJob, tradeOf, tradeRows, typeAverages, NO_TYPE, type HistoryJob } from "@/lib/cost-history";
 
 const job = (id: string, sf: number | null, type: string | null, rows: Record<string, number>, status = "done"): HistoryJob => ({
   id,
@@ -202,5 +202,19 @@ describe("homes and commercial buildings stay apart", () => {
     expect(mixesKinds(["4-plex", "Office Warehouse"])).toBe(true);
     expect(mixesKinds(["4-plex", null])).toBe(true);
     expect(mixesKinds([])).toBe(false);
+  });
+  it("averages each trade by kind, and skips a kind with no square feet", () => {
+    const mk = (id: string, buildingType: string | null, squareFeet: number | null, amount: number) =>
+      summarizeJob({ id, name: id, status: "done", buildingType, squareFeet, units: null, rows: [{ label: "Plumbing", amount }] });
+    const plex = mk("plex", "4-plex", 1000, 20000);
+    const house = mk("house", "Residential (single family)", 1000, 30000);
+    const shop = mk("shop", "Office Warehouse", 1000, 5000);
+    const site = mk("site", null, null, 9000);
+    const k = tradeAveragesByKind([shop, plex, house, site]);
+    expect(k.map((x) => [x.label, x.byTrade.get("Plumbing")!.perSf])).toEqual([
+      ["Homes average", 25],
+      ["Commercial and shops average", 5],
+    ]);
+    expect(tradeAveragesByKind([plex, house]).map((x) => x.label)).toEqual(["Average"]);
   });
 });
