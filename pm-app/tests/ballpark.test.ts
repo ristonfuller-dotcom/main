@@ -30,6 +30,9 @@ describe("questionnaire answers", () => {
   it("reads numbers with commas and drops choices that aren't on the list", () => {
     expect(read({ square_feet: "2,400", island: "Maybe", baths_half: "0" })).toEqual({ facts: { square_feet: 2400, baths_half: 0 }, problems: [] });
   });
+  it("takes a foundation that is part crawlspace, part slab", () => {
+    expect(read({ square_feet: "1000", foundation: "Crawlspace and slab" }).facts.foundation).toBe("Crawlspace and slab");
+  });
   it("needs only square feet", () => {
     expect(read({}).problems).toEqual(["Total square feet is needed."]);
     expect(read({ square_feet: "0" }).problems).toHaveLength(1);
