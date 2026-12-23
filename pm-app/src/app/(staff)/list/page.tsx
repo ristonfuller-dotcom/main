@@ -151,7 +151,8 @@ export default async function ListPage({ searchParams }: { searchParams: Promise
       {sp.error && <p className="error">{sp.error}</p>}
       {failed && <p className="error">Couldn&apos;t load the list: {failed.message}</p>}
 
-      <AddSwitch
+      {/* Emails get here on their own, so the list comes first. */}
+      {show !== "email" && <AddSwitch
         key={`${job} ${show}`}
         start={show ? "waiting" : "todo"}
         todo={<AddTodos jobs={pickJobs} mains={mains} job={job === "none" ? "" : job} />}
@@ -163,7 +164,7 @@ export default async function ListPage({ searchParams }: { searchParams: Promise
             <div><button className="btn primary">Add</button></div>
           </form>
         }
-      />
+      />}
 
       <nav className="todo-jobs todo-show" aria-label="Show">
         <Link href={href({ show: "" })} scroll={false} aria-current={!show ? "true" : undefined}>Everything</Link>

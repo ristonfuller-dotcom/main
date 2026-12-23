@@ -61,7 +61,7 @@ export default async function WaitingItemPage({ params, searchParams }: { params
           {item.email_state && (
             <div>
               <span className="wait-tag">{waitTag(item.email_state)}</span>
-              <span className="small">{item.email_from}{item.email_at ? `, last wrote ${date(item.email_at)}` : ""}</span>
+              <span className="small">{item.email_from}{item.email_at ? `, newest email ${date(item.email_at)}` : ""}</span>
               {item.email_subject && <div className="small muted">{item.email_subject}</div>}
               {item.link && <a className="btn primary" style={{ marginTop: "0.5rem" }} href={item.link} target="_blank" rel="noreferrer noopener">Open the email ↗</a>}
             </div>
