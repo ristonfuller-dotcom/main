@@ -129,6 +129,8 @@ export function JarvisTalk({
   const request = useRef<AbortController | null>(null);
   /** He's already talking and only the screen part is still coming: a new question may cut in. */
   const spoke = useRef(false);
+  /** The full screen was closed while he was still working: the answer stays on the deck. */
+  const waved = useRef(false);
   /** Set when a recording is thrown away (page left), so it is never sent. */
   const discard = useRef(false);
   /** The answer audio that is playing now; Hey Jarvis waits until it's done. */
@@ -461,6 +463,7 @@ export function JarvisTalk({
   /** A click must never look ignored: the last answer goes away, and a status report opens its screen at once. */
   function clearFor(body: FormData) {
     const text = body.get("text");
+    waved.current = false;
     setAnswer(null);
     setVoice(null);
     setSheet(false);
@@ -587,7 +590,7 @@ export function JarvisTalk({
     setAnswer(a);
     setSheet(true);
     // Long reports go full screen; a short answer stays on the deck.
-    if (a.mood || /catch me up|weekly update/i.test(a.question)) setStage(true);
+    if (!waved.current && (a.mood || /catch me up|weekly update/i.test(a.question))) setStage(true);
     if (!a.audio || mutedNow.current) cue("answer");
     // Already talking: leave it playing.
     if (e.audio || !early) play(a);
@@ -706,7 +709,10 @@ export function JarvisTalk({
     void send(fd);
   }
 
-  const closeStage = useCallback(() => setStage(false), []);
+  const closeStage = useCallback(() => {
+    waved.current = busy.current;
+    setStage(false);
+  }, []);
 
   function toggleMute() {
     const next = !mutedNow.current;
