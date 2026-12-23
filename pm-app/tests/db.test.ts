@@ -1239,6 +1239,20 @@ d("database rules", () => {
     await admin("delete from projects where id = $1", [j.id]);
   });
 
+  it("keeps the building questionnaire for staff only, one per job", async () => {
+    const [j] = await as<{ id: string }>(crew, "insert into projects (name) values ('Ballpark job') returning id");
+    const add = "insert into building_facts (name, project_id, facts) values ('B', $1, $2)";
+    await as(crew, add, [j.id, JSON.stringify({ bedrooms: 3 })]);
+    expect(await as(owner, "select facts from building_facts where project_id = $1", [j.id])).toEqual([{ facts: { bedrooms: 3 } }]);
+    await expect(as(crew, add, [j.id, "{}"])).rejects.toThrow(/unique/);
+    for (const uid of [stranger, clientUser]) {
+      expect(await as(uid, "select * from building_facts")).toEqual([]);
+      await expect(as(uid, add, [null, "{}"])).rejects.toThrow();
+    }
+    await admin("delete from projects where id = $1", [j.id]);
+    expect(await admin("select 1 from building_facts")).toEqual([]);
+  });
+
   it("records a QuickBooks payment once, only the new money, and only for staff", async () => {
     const [p] = await as<{ id: string }>(crew, "insert into projects (name) values ('QBO pay job') returning id");
     const [inv] = await as<{ id: string }>(crew, "insert into client_invoices (project_id) values ($1) returning id", [p.id]);
