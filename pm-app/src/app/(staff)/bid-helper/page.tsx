@@ -2,6 +2,7 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { loadBudget } from "@/lib/budget";
 import { suggestBid, type PastJob } from "@/lib/bid-helper";
+import { BUILDING_TYPES, mixesKinds, normalizeType, NO_TYPE, pricingGroup } from "@/lib/cost-history";
 import { money } from "@/lib/format";
 import { createProjectFromBid } from "./actions";
 import { AiWriteUp } from "./AiWriteUp";
@@ -9,7 +10,7 @@ import { aiEnabled } from "@/lib/ai-writeup";
 
 export const metadata = { title: "Bid helper" };
 
-type SP = { sf?: string; units?: string; esc?: string; type?: string; jobs?: string | string[]; error?: string };
+type SP = { sf?: string; units?: string; esc?: string; type?: string; was?: string; jobs?: string | string[]; error?: string };
 
 const n = (v: string | undefined) => {
   const x = Number(String(v ?? "").replace(/[$,\s]/g, ""));
@@ -27,8 +28,20 @@ export default async function BidHelperPage({ searchParams }: { searchParams: Pr
 
   const candidates = (projects ?? []).filter((p) => p.use_for_pricing && Number(p.square_feet) > 0);
   const missingSf = (projects ?? []).filter((p) => p.use_for_pricing && !(Number(p.square_feet) > 0));
-  const chosen = sp.jobs ? new Set([sp.jobs].flat()) : null;
-  const picked = candidates.filter((p) => (chosen ? chosen.has(p.id as string) : true));
+  const typeOf = (p: { project_type: unknown }) => normalizeType(p.project_type as string | null);
+  const type = sp.type?.trim() ? normalizeType(sp.type) : "";
+  // Ticks made for another job type don't carry over when the type changes.
+  const chosen = sp.jobs && (sp.was === undefined || sp.was === (sp.type ?? "")) ? new Set([sp.jobs].flat()) : null;
+  // Homes and commercial buildings don't price each other unless ticked by hand:
+  // with a type, its own kind; without one, everything only when it is all one kind.
+  const byDefault = type
+    ? candidates.filter((p) => pricingGroup(typeOf(p)) === pricingGroup(type))
+    : mixesKinds(candidates.map(typeOf))
+      ? []
+      : candidates;
+  const picked = chosen ? candidates.filter((p) => chosen.has(p.id as string)) : byDefault;
+  const pickedMix = mixesKinds([...picked.map(typeOf), ...(type && picked.length ? [type] : [])]);
+  const typeChoices = [...new Set([...BUILDING_TYPES, ...candidates.map(typeOf), ...(type ? [type] : [])])].filter((t) => t !== NO_TYPE);
 
   const pastJobs: PastJob[] = await Promise.all(
     picked.map(async (p) => {
@@ -105,9 +118,17 @@ export default async function BidHelperPage({ searchParams }: { searchParams: Pr
                 <input name="esc" inputMode="decimal" defaultValue={sp.esc ?? ""} placeholder="e.g. 6" />
               </label>
               <label>
-                Job type (optional)
-                <input name="type" defaultValue={sp.type ?? ""} placeholder="e.g. Four-plex" />
+                Job type
+                <select name="type" defaultValue={type}>
+                  <option value="">Not picked</option>
+                  {typeChoices.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
               </label>
+              <input type="hidden" name="was" value={type} />
             </div>
             <fieldset style={{ border: "none", padding: 0, margin: 0 }}>
               <legend className="small muted">Compare against</legend>
@@ -118,7 +139,7 @@ export default async function BidHelperPage({ searchParams }: { searchParams: Pr
                       type="checkbox"
                       name="jobs"
                       value={p.id as string}
-                      defaultChecked={chosen ? chosen.has(p.id as string) : true}
+                      defaultChecked={picked.includes(p)}
                     />
                     {p.name as string}
                   </label>
@@ -135,6 +156,17 @@ export default async function BidHelperPage({ searchParams }: { searchParams: Pr
             )}
           </form>
 
+          {pickedMix ? (
+            <p className="notice">These jobs are different kinds of building, so the averages below mix them. Untick the ones that don&apos;t match.</p>
+          ) : null}
+          {!picked.length ? (
+            <p className="notice">
+              {type
+                ? "No past job of this kind is set up for pricing. Homes and commercial buildings aren't mixed for you; tick a job above to use it anyway."
+                : "Pick a job type above. Your past jobs include different kinds of building, and they aren't mixed for you."}
+            </p>
+          ) : (
+            <>
           <h2>Past jobs</h2>
           <div className="card table-wrap">
             <table>
@@ -276,6 +308,8 @@ export default async function BidHelperPage({ searchParams }: { searchParams: Pr
                 <button className="btn primary">Create job</button>
               </div>
             </form>
+          )}
+            </>
           )}
         </>
       )}
