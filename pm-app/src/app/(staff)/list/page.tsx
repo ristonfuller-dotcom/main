@@ -28,8 +28,8 @@ export default async function ListPage({ searchParams }: { searchParams: Promise
   const view = sp.view === "day" ? "day" : "job";
   const job = sp.job ?? "";
   const q = sp.q ?? "";
-  // waiting = only the Waiting on items, mine = the ones I have.
-  const show = sp.show === "waiting" || sp.show === "mine" ? sp.show : "";
+  // waiting = only the Waiting on items, mine = the ones I have, email = the ones that are emails.
+  const show = sp.show === "waiting" || sp.show === "mine" || sp.show === "email" ? sp.show : "";
   const supabase = await createClient();
   const today = todayLocal();
   const since = new Date(Date.now() - 2 * 86400000).toISOString();
@@ -74,13 +74,14 @@ export default async function ListPage({ searchParams }: { searchParams: Promise
   const onJob = (t: { project_id: string | null }) => !job || (job === "none" ? !t.project_id : t.project_id === job);
   const nodes = show ? [] : searchTree(todoTree([...open, ...doneKids].filter(onJob)), q);
   const isMine = (w: Waiting) => w.owner_id === me.id;
+  const inShow = (w: Waiting) => (show !== "mine" || isMine(w)) && (show !== "email" || !!w.email_state);
   const waitShown = (w: Waiting) =>
-    onJob(w) && (show !== "mine" || isMine(w)) && (!q.trim() || matches(q, w.title, w.details, w.waiting_for, w.contact, ownerOf(w)));
+    onJob(w) && inShow(w) && (!q.trim() || matches(q, w.title, w.details, w.waiting_for, w.contact, w.email_from, w.email_subject, ownerOf(w)));
   const waits = waitOpen.filter(waitShown);
   const waitDone = ((waitDoneQ.data ?? []) as Waiting[]).filter((w) => waitShown(w) && (show || localDate(w.done_at!) === today));
 
   // What the job links count: everything the Show filter lets through.
-  const counted = show ? waitOpen.filter((w) => show !== "mine" || isMine(w)) : [...open, ...waitOpen];
+  const counted = show ? waitOpen.filter(inShow) : [...open, ...waitOpen];
   const jobKeys = [...pickJobs.map((j) => j.id), null].filter((id) => counted.some((t) => t.project_id === id) || job === (id ?? "none"));
   const label = (id: string | null) => (id ? jobName.get(id) ?? "Job" : "General");
   const href = (o: { view?: string; job?: string; show?: string }) => {
@@ -101,7 +102,7 @@ export default async function ListPage({ searchParams }: { searchParams: Promise
     loose: mains.filter((m) => m.id !== t.id && !m.hasKids && m.project_id === t.project_id).map(({ id, title }) => ({ id, title })),
   });
   const waitRow = (w: Waiting, jobLabel?: string) => (
-    <WaitingRow key={w.id} id={w.id} title={w.title} owner={ownerOf(w)} waitingFor={w.waiting_for} due={w.due_date ? shortDue(w.due_date, today) : "No due date"} late={!!w.due_date && w.due_date <= today} done={!!w.done_at} job={jobLabel} />
+    <WaitingRow key={w.id} id={w.id} title={w.title} owner={ownerOf(w)} waitingFor={w.waiting_for} due={w.due_date ? shortDue(w.due_date, today) : "No due date"} late={!!w.due_date && w.due_date <= today} done={!!w.done_at} job={jobLabel} emailState={w.email_state} />
   );
   const groups: { key: string; name: React.ReactNode; count: number; body: React.ReactNode }[] =
     view === "job"
@@ -168,6 +169,7 @@ export default async function ListPage({ searchParams }: { searchParams: Promise
         <Link href={href({ show: "" })} scroll={false} aria-current={!show ? "true" : undefined}>Everything</Link>
         <Link href={href({ show: "waiting" })} scroll={false} aria-current={show === "waiting" ? "true" : undefined}>Waiting on <span>{waitOpen.length}</span></Link>
         <Link href={href({ show: "mine" })} scroll={false} aria-current={show === "mine" ? "true" : undefined}>Waiting on, mine <span>{waitOpen.filter(isMine).length}</span></Link>
+        <Link href={href({ show: "email" })} scroll={false} aria-current={show === "email" ? "true" : undefined}>Emails <span>{waitOpen.filter((w) => w.email_state).length}</span></Link>
       </nav>
 
       <div className="todo-filters">
@@ -188,7 +190,7 @@ export default async function ListPage({ searchParams }: { searchParams: Promise
         </form>
       </div>
 
-      {groups.length === 0 && <p className="muted">{q ? `Nothing open matches "${q}".` : "Nothing open here."}</p>}
+      {groups.length === 0 && <p className="muted">{q ? `Nothing open matches "${q}".` : show === "email" ? "No emails waiting on an answer." : "Nothing open here."}</p>}
       {groups.map((g) => (
         <section key={g.key} className="card">
           <h2 className={g.key === "Late" ? "late" : undefined} style={{ margin: 0 }}>{g.name} <span className="small muted">{g.count}</span></h2>

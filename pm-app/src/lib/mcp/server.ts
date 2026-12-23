@@ -8,9 +8,9 @@ import { TOOLS, ToolInputError, type Tool } from "./tools";
 import { canWriteList, type Caller } from "./oauth";
 
 export const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
-const SERVER_INFO = { name: "job-manager", title: "Job Manager", version: "1.1.0" };
+const SERVER_INFO = { name: "job-manager", title: "Job Manager", version: "1.2.0" };
 const INSTRUCTIONS =
-  "Job Manager is MARS's construction job software. These tools read the Today list, what needs attention, jobs, schedules, schedule changes and daily logs, and (read-only) each job's costs by category and cost type, $/sf across jobs, bids, subs with their paperwork, and sub bills. Dates are in Alaska time (YYYY-MM-DD). The list tools (add_to_my_list, set_item_done, move_list_item) can add items to the shared Today list, mark them done or not done, and move their day, due date or job; they need the connection to have been allowed to change the list. Nothing can delete anything or change schedules, money, bills or subs.";
+  "Job Manager is MARS's construction job software. These tools read the Today list, what needs attention, jobs, schedules, schedule changes and daily logs, and (read-only) each job's costs by category and cost type, $/sf across jobs, bids, subs with their paperwork, and sub bills. Dates are in Alaska time (YYYY-MM-DD). The list tools (add_to_my_list, set_item_done, move_list_item) can add items to the shared Today list, mark them done or not done, and move their day, due date or job; they need the connection to have been allowed to change the list. The email tools (get_tracked_emails, track_email, finish_email) keep email conversations that need an answer on the same list; Job Manager never reads the mailbox itself. Nothing can delete anything or change schedules, money, bills or subs.";
 const WRITE_REFUSED =
   "This connection can only read. To let Claude change list items, disconnect Job Manager in Claude, connect it again and tap Allow.";
 
