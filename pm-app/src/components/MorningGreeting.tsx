@@ -63,18 +63,26 @@ function newContext(): Ctx | null {
 /** What the live greeting says, once it has arrived (the caption), and whether it came without a voice. */
 let liveLine: string | null = null;
 let voiceless = false;
+/** Why there was no voice, in words for the owner. */
+let voiceProblem: string | null = null;
+
+/** The live greeting as text, with the reason when it has no voice. Null until it has arrived. */
+export function liveCaption(): string | null {
+  return liveLine && voiceless && voiceProblem ? `${liveLine} (No voice: ${voiceProblem})` : liveLine;
+}
 
 /** Greeting audio, fetched ahead of time so it starts instantly. A failed fetch is forgotten so the next try fetches again. */
 const audioCache = new Map<string, Promise<ArrayBuffer>>();
 export function preloadAudio(url: string) {
   let p = audioCache.get(url);
   if (!p) {
-    p = fetch(url, { credentials: "same-origin", signal: url.startsWith(LIVE_GREETING) ? AbortSignal.timeout(LIVE_WAIT_MS) : undefined }).then((r) => {
+    p = fetch(url, { credentials: "same-origin", signal: url.startsWith(LIVE_GREETING) ? AbortSignal.timeout(LIVE_WAIT_MS) : undefined }).then(async (r) => {
       // The words come even when the voice doesn't.
       const line = r.headers.get("x-jarvis-line");
       if (line) {
         liveLine = decodeURIComponent(line);
         voiceless = !r.ok;
+        voiceProblem = r.ok ? null : (((await r.clone().json().catch(() => null)) as { error?: string } | null)?.error ?? null);
       }
       if (!r.ok) throw new Error("missing");
       return r.arrayBuffer();
@@ -321,7 +329,7 @@ export function MorningGreeting({ fullName, audioUrl }: { fullName: string | nul
       setShown(line);
       // The caption becomes today's line as soon as it's here (usually before the first click).
       const caption = () => {
-        if (attempt === mine && !ended && liveLine) setShown(liveLine);
+        if (attempt === mine && !ended && liveLine) setShown(liveCaption());
       };
       void preloadAudio(liveUrl()).then(caption, caption);
       let ended = false;
