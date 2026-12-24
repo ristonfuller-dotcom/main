@@ -585,11 +585,13 @@ d("database rules", () => {
       const k = await signUp("k@dry.com");
       const doc = "insert into documents (sub_id, doc_kind, file_name, content_type, size_bytes, storage_path) values ($1, $2, 'c.pdf', 'application/pdf', 10, $3)";
       await as(k, doc, [s.id, "insurance", "subs/k/coi.pdf"]);
+      await as(k, doc, [s.id, "workers_comp", "subs/k/wc.pdf"]);
+      await expect(as(k, doc, [other.id, "workers_comp", "subs/o/wc.pdf"])).rejects.toThrow(/row-level security/);
       await expect(as(k, doc, [other.id, "insurance", "subs/o/coi.pdf"])).rejects.toThrow(/row-level security/);
       await expect(as(k, doc, [s.id, "waiver", "subs/k/w.pdf"])).rejects.toThrow(/row-level security/);
-      expect(await as(k, "select doc_kind from documents")).toEqual([{ doc_kind: "insurance" }]);
+      expect(await as(k, "select doc_kind from documents order by doc_kind")).toEqual([{ doc_kind: "insurance" }, { doc_kind: "workers_comp" }]);
       expect(await as(clientUser, "select id from documents where sub_id is not null")).toHaveLength(0);
-      expect(await as(crew, "select id from documents where sub_id = $1", [s.id])).toHaveLength(1);
+      expect(await as(crew, "select id from documents where sub_id = $1", [s.id])).toHaveLength(2);
     });
 
     it("blocks approval without a lien waiver only when the rule is on", async () => {

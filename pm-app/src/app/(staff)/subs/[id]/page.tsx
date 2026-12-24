@@ -41,6 +41,7 @@ export default async function SubPage({ params, searchParams }: { params: Promis
   const wc = (sub.workers_comp_expires as string | null) ?? null;
   const flag = (d: string | null) => (!d ? "punch_list" : d < today ? "declined" : d <= todayLocal(30) ? "punch_list" : "signed");
   const coiFiles = ((subDocs ?? []) as { id: string; file_name: string; sub_invoice_id: string | null; doc_kind: string }[]).filter((d) => d.doc_kind === "insurance");
+  const wcFiles = ((subDocs ?? []) as { id: string; file_name: string; doc_kind: string }[]).filter((d) => d.doc_kind === "workers_comp");
   const w9Files = ((subDocs ?? []) as { id: string; file_name: string; sub_invoice_id: string | null; doc_kind: string }[]).filter((d) => d.doc_kind === "w9");
   const cs = (contracts ?? []) as Subcontract[];
   const inv = (invoices ?? []) as SubInvoice[];
@@ -110,9 +111,10 @@ export default async function SubPage({ params, searchParams }: { params: Promis
           {sub.workers_comp_exempt ? <span className="badge signed">Workers comp: no employees</span> : <span className={`badge ${flag(wc)}`}>Workers comp {wc ? `${wc < today ? "expired" : "good until"} ${date(wc)}` : "not on file"}</span>}
           <span className={`badge ${sub.w9_received ? "signed" : "punch_list"}`}>{sub.w9_received ? "W-9 on file" : "No W-9"}</span>
         </div>
-        {(coiFiles.length > 0 || w9Files.length > 0) && (
+        {(coiFiles.length > 0 || wcFiles.length > 0 || w9Files.length > 0) && (
           <div className="small">
             {coiFiles.map((d) => <a key={d.id} href={`/files/${d.id}`} target="_blank" rel="noopener noreferrer" style={{ marginRight: 8 }}>📄 Insurance: {d.file_name}</a>)}
+            {wcFiles.map((d) => <a key={d.id} href={`/files/${d.id}`} target="_blank" rel="noopener noreferrer" style={{ marginRight: 8 }}>📄 Workers comp: {d.file_name}</a>)}
             {w9Files.map((d) => <a key={d.id} href={`/files/${d.id}`} target="_blank" rel="noopener noreferrer" style={{ marginRight: 8 }}>📄 W-9: {d.file_name}</a>)}
           </div>
         )}
@@ -120,10 +122,15 @@ export default async function SubPage({ params, searchParams }: { params: Promis
           <summary className="small">Update paperwork</summary>
           <form action={savePaperwork} className="stack" style={{ marginTop: 6 }}>
             <input type="hidden" name="id" value={id} />
+            <p className="small muted" style={{ margin: 0 }}>
+              One certificate can cover both. Every certificate has a Workers Compensation section printed on it, so only enter a workers comp date if
+              that section has a policy number and dates. If it&apos;s blank, tick &quot;No employees&quot; or ask for their separate certificate.
+            </p>
             <div className="form-grid">
               <label>Liability insurance good until<input type="date" name="insurance_expires" defaultValue={ins ?? ""} /></label>
               <label>Insurance certificate (PDF)<input type="file" name="insurance_file" accept="application/pdf,image/jpeg,image/png" /></label>
               <label>Workers comp good until<input type="date" name="workers_comp_expires" defaultValue={wc ?? ""} /></label>
+              <label>Separate workers comp certificate, if there is one<input type="file" name="workers_comp_file" accept="application/pdf,image/jpeg,image/png" /></label>
               <label className="row" style={{ flexDirection: "row", fontWeight: 400 }}><input type="checkbox" name="workers_comp_exempt" defaultChecked={!!sub.workers_comp_exempt} /> No employees (doesn&apos;t need workers comp)</label>
               <label>Contractor license #<input name="license_no" defaultValue={(sub.license_no as string) ?? ""} /></label>
               <label>W-9 (PDF)<input type="file" name="w9_file" accept="application/pdf,image/jpeg,image/png" /></label>

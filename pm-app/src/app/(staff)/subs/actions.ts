@@ -289,9 +289,11 @@ export async function savePaperwork(fd: FormData) {
   const id = text(fd, "id")!;
   const back = `/subs/${id}`;
   let coi: File | null = null;
+  let wc: File | null = null;
   let w9: File | null = null;
   try {
     coi = pickedFile(fd, "insurance_file");
+    wc = pickedFile(fd, "workers_comp_file");
     w9 = pickedFile(fd, "w9_file");
   } catch (e) {
     go(back, (e as Error).message);
@@ -310,6 +312,7 @@ export async function savePaperwork(fd: FormData) {
   if (error) go(back, error.message);
   try {
     if (coi) await attachToSub(supabase, coi, id, "insurance");
+    if (wc) await attachToSub(supabase, wc, id, "workers_comp");
     if (w9) await attachToSub(supabase, w9, id, "w9");
   } catch (e) {
     go(back, `Saved, but a file didn't upload: ${(e as Error).message}`);
