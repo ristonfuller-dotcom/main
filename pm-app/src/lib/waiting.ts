@@ -3,6 +3,7 @@
 // email it came from. Owners are emailed when handed an item, the day before
 // it's due and every morning it's late, so nothing slips between people.
 import { date, todayLocal, APP_TIME_ZONE } from "./format";
+import type { EmailState } from "./email-track";
 
 export type WaitingItem = {
   id: string;
@@ -15,6 +16,11 @@ export type WaitingItem = {
   link: string | null;
   due_date: string | null;
   done_at: string | null;
+  /** Set when the item is an email thread (see EMAIL_TAG). */
+  email_state?: EmailState | null;
+  email_from?: string | null;
+  email_subject?: string | null;
+  email_at?: string | null;
 };
 
 export type WaitingState = "late" | "today" | "soon" | "later" | "no_date";

@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { requireStaff } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { date, todayLocal } from "@/lib/format";
+import { waitTag } from "@/lib/email-track";
 import { dueText, waitingState, type WaitingItem } from "@/lib/waiting";
 import { WaitingFields } from "../WaitingFields";
 import { addNote, deleteWaiting, handOff, setWaitingDone, updateWaiting } from "../actions";
@@ -57,10 +58,18 @@ export default async function WaitingItemPage({ params, searchParams }: { params
       <div className="grid-2">
         <section className="card stack">
           {item.details && <p style={{ whiteSpace: "pre-wrap", margin: 0 }}>{item.details}</p>}
+          {item.email_state && (
+            <div>
+              <span className="wait-tag">{waitTag(item.email_state)}</span>
+              <span className="small">{item.email_from}{item.email_at ? `, newest email ${date(item.email_at)}` : ""}</span>
+              {item.email_subject && <div className="small muted">{item.email_subject}</div>}
+              {item.link && <a className="btn primary" style={{ marginTop: "0.5rem" }} href={item.link} target="_blank" rel="noreferrer noopener">Open the email ↗</a>}
+            </div>
+          )}
           <div className="small">
             {item.waiting_for && <div><strong>Who needs it:</strong> {item.waiting_for}</div>}
             {item.contact && <div><strong>Contact:</strong> {item.contact}</div>}
-            {item.link && <div><strong>Original:</strong> <a href={item.link} target="_blank" rel="noreferrer noopener">open the email or page ↗</a></div>}
+            {item.link && !item.email_state && <div><strong>Original:</strong> <a href={item.link} target="_blank" rel="noreferrer noopener">open the email or page ↗</a></div>}
           </div>
           {!item.done_at && (
             <form action={handOff} className="stack">
