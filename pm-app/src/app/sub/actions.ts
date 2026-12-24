@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireSub } from "@/lib/auth";
-import { safePath, text } from "@/lib/form";
+import { safePath, text, workDays } from "@/lib/form";
 import { createClient } from "@/lib/supabase/server";
 import { submitInvoiceFromForm } from "@/lib/sub-invoice";
 import { attachToBid, attachToSub, attachToSubInvoice, pickedFile } from "@/lib/files";
@@ -26,7 +26,9 @@ export async function sendBid(fd: FormData) {
   const amount = Number(String(fd.get("amount") ?? "").replace(/[$,\s]/g, ""));
   if (!String(fd.get("amount") ?? "").trim() || !Number.isFinite(amount) || amount < 0) go(path, `error=${encodeURIComponent("Enter your total price.")}`);
   let file: File | null = null;
+  let days: number | null = null;
   try {
+    days = workDays(fd);
     file = pickedFile(fd, "file");
   } catch (e) {
     go(path, `error=${encodeURIComponent((e as Error).message)}`);
@@ -52,6 +54,8 @@ export async function sendBid(fd: FormData) {
     p_exclusions: text(fd, "exclusions"),
   });
   if (error) go(path, `error=${encodeURIComponent(error.message)}`);
+  const { error: dErr } = await supabase.rpc("set_bid_work_days", { p_bid_id: bidId, p_days: days });
+  if (dErr) go(path, `error=${encodeURIComponent(`Your price was saved, but not how long: ${dErr.message}`)}`);
   if (answers.length) {
     const { error: aErr } = await supabase.rpc("submit_bid_answers", { p_bid_id: bidId, p_answers: answers });
     if (aErr) go(path, `error=${encodeURIComponent(`Your price was saved, but not your checklist: ${aErr.message}`)}`);
