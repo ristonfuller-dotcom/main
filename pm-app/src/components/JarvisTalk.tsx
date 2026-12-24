@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
-import { readEvents, type JarvisDone, type JarvisEvent } from "@/lib/jarvis/events";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { isStatusReport, readEvents, type JarvisDone, type JarvisEvent } from "@/lib/jarvis/events";
 import type { Mood } from "@/lib/jarvis/report";
 import { JarvisOrb, type OrbState } from "./JarvisOrb";
 import { JarvisStage, type StagePanel } from "./JarvisStage";
@@ -66,6 +66,8 @@ type Answer = {
   voiceError: string | null;
   did: string[];
   mood: Mood | null;
+  /** When it was answered (Alaska), so a fresh report is never mistaken for the last one. */
+  at: string;
 };
 type State = "idle" | "asking" | "listening" | "thinking";
 
@@ -127,6 +129,8 @@ export function JarvisTalk({
   const request = useRef<AbortController | null>(null);
   /** He's already talking and only the screen part is still coming: a new question may cut in. */
   const spoke = useRef(false);
+  /** The full screen was closed while he was still working: the answer stays on the deck. */
+  const waved = useRef(false);
   /** Set when a recording is thrown away (page left), so it is never sent. */
   const discard = useRef(false);
   /** The answer audio that is playing now; Hey Jarvis waits until it's done. */
@@ -456,6 +460,16 @@ export function JarvisTalk({
     old?.abort();
   }
 
+  /** A click must never look ignored: the last answer goes away, and a status report opens its screen at once. */
+  function clearFor(body: FormData) {
+    const text = body.get("text");
+    waved.current = false;
+    setAnswer(null);
+    setVoice(null);
+    setSheet(false);
+    setStage(typeof text === "string" && isStatusReport(text));
+  }
+
   async function send(body: FormData) {
     cutIn();
     // One thing at a time: not while the mic is being set up or recording.
@@ -470,6 +484,8 @@ export function JarvisTalk({
     holdWake();
     const ctrl = new AbortController();
     request.current = ctrl;
+    clearFor(body);
+    let answered = false;
     setState("thinking");
     setError(null);
     setHeard("");
@@ -514,7 +530,9 @@ export function JarvisTalk({
             voiceError: null,
             did: [],
             mood: null,
+            at: clockNow(),
           };
+          answered = true;
           setAnswer(early);
           spoke.current = true;
           setState("idle");
@@ -525,6 +543,7 @@ export function JarvisTalk({
           setError(e.error);
         } else {
           ended = true;
+          answered = true;
           finished(e, early);
         }
       });
@@ -543,7 +562,10 @@ export function JarvisTalk({
         request.current = null;
         busy.current = false;
         spoke.current = false;
-        if (mounted.current) setState("idle");
+        if (mounted.current) {
+          setState("idle");
+          if (!answered) setStage(false); // the reason shows on the deck
+        }
         holdWake();
       }
     }
@@ -563,11 +585,12 @@ export function JarvisTalk({
       voiceError: e.voiceError,
       did: e.did,
       mood: e.mood,
+      at: early?.at ?? clockNow(),
     };
     setAnswer(a);
     setSheet(true);
     // Long reports go full screen; a short answer stays on the deck.
-    if (a.mood || /catch me up|weekly update/i.test(a.question)) setStage(true);
+    if (!waved.current && (a.mood || /catch me up|weekly update/i.test(a.question))) setStage(true);
     if (!a.audio || mutedNow.current) cue("answer");
     // Already talking: leave it playing.
     if (e.audio || !early) play(a);
@@ -686,6 +709,11 @@ export function JarvisTalk({
     void send(fd);
   }
 
+  const closeStage = useCallback(() => {
+    waved.current = busy.current;
+    setStage(false);
+  }, []);
+
   function toggleMute() {
     const next = !mutedNow.current;
     mutedNow.current = next;
@@ -736,7 +764,7 @@ export function JarvisTalk({
           ? heard
             ? `\u201c${heard}\u201d`
             : "One moment, sir."
-          : answer?.spoken || answer?.screen.split("\n")[0] || greeting();
+          : answer?.spoken || answer?.screen.split("\n")[0] || error || greeting();
   const micText =
     state === "listening"
       ? "Send"
@@ -939,7 +967,7 @@ export function JarvisTalk({
             <p className="jv-note">{ONLINE_NOTE}</p>
           ) : null}
           {wakeNote ? <p className="jv-note">{wakeNote}</p> : null}
-          {error ? <p className="jv-note jv-err">{error}</p> : null}
+          {error && answer ? <p className="jv-note jv-err">{error}</p> : null}
         </div>
       </section>
 
@@ -948,7 +976,7 @@ export function JarvisTalk({
           <div className="jv-readout-top jv-mono">
             <span>
               {answer.question
-                ? `YOU ASKED · \u201c${answer.question.toUpperCase()}\u201d`
+                ? `YOU ASKED · \u201c${answer.question.toUpperCase()}\u201d · ${answer.at}`
                 : "JARVIS"}
             </span>
             <span className="jv-readout-actions">
@@ -1049,15 +1077,20 @@ export function JarvisTalk({
         </button>
       </div>
 
+      {stage && !answer && state === "thinking" ? (
+        <JarvisStage key="working" title="Status report" script="One moment, sir." panels={[]} audio={null} orb="thinking" onClose={closeStage} />
+      ) : null}
       {stage && answer ? (
         <JarvisStage
-          title={answer.question || "Answer"}
+          key="answer"
+          title={`${answer.question || "Answer"} · ${answer.at}`}
           script={answer.spoken || answer.screen}
+          note={answer.voiceError}
           panels={stagePanels}
           audio={voice}
           orb={orb}
           mood={answer.mood}
-          onClose={() => setStage(false)}
+          onClose={closeStage}
           controls={
             answer.audio && !muted ? (
               <button
@@ -1096,6 +1129,9 @@ function wordMatch(head: string): RegExp | undefined {
     ? new RegExp(`\\b${w.replace(/[^A-Za-z0-9]/g, "")}`, "i")
     : undefined;
 }
+
+/** "2:31 PM", by the clock in Alaska. */
+const clockNow = () => new Date().toLocaleTimeString("en-US", { timeZone: "America/Anchorage", hour: "numeric", minute: "2-digit" });
 
 /** Good morning / afternoon / evening, by the clock in Alaska. */
 function greeting(): string {
