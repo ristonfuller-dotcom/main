@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { aiEnabled } from "@/lib/ai-writeup";
 import { factsForJob } from "@/lib/ballpark";
 import { loadBallpark } from "@/lib/ballpark-load";
 import { createClient } from "@/lib/supabase/server";
@@ -23,7 +24,7 @@ export default async function NewBuildingPage({ searchParams }: { searchParams: 
         <div>
           <h1>{job ? `Questions for ${job.name}` : "Add a building"}</h1>
           <p className="muted small" style={{ margin: "0.25rem 0 0" }}>
-            Only square feet is needed. Answer what you know and skip the rest.
+            Scan the plans or look up the lot to fill in what they can, then answer the rest. Only square feet is needed.
           </p>
         </div>
       </div>
@@ -31,7 +32,8 @@ export default async function NewBuildingPage({ searchParams }: { searchParams: 
         name=""
         projectId={job?.id ?? null}
         facts={job ? factsForJob({}, job) : {}}
-        jobs={jobs.filter((j) => !taken.has(j.id)).map((j) => ({ id: j.id, name: j.name }))}
+        jobs={jobs.filter((j) => !taken.has(j.id)).map((j) => ({ id: j.id, name: j.name, address: j.address }))}
+        canScan={aiEnabled()}
       />
     </>
   );
