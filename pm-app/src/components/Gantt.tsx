@@ -1,4 +1,5 @@
 import { date, todayLocal } from "@/lib/format";
+import { TaskJump } from "@/components/TaskJump";
 
 export type GanttTask = { id: string; name: string; start_date: string; end_date: string; status: string; percent_complete?: number | null; who?: string | null; mine?: boolean; critical?: boolean; slack?: number | null };
 
@@ -33,8 +34,8 @@ function ticks(start: number, end: number): number[] {
   return out;
 }
 
-/** A bar chart of tasks over time, with date marks across the top, each task's start and finish on its bar, and a labeled line for today. */
-export function Gantt({ tasks: all }: { tasks: (Omit<GanttTask, "start_date" | "end_date"> & { start_date: string | null; end_date: string | null })[] }) {
+/** A bar chart of tasks over time, with date marks across the top, each task's start and finish on its bar, and a labeled line for today. With `jump`, clicking a task goes to its row (id "task-…") in the list on the same page. */
+export function Gantt({ tasks: all, jump = false }: { jump?: boolean; tasks: (Omit<GanttTask, "start_date" | "end_date"> & { start_date: string | null; end_date: string | null })[] }) {
   // Tasks with no dates yet ("Not scheduled yet") stay off the chart.
   const tasks = all.filter((x): x is typeof x & GanttTask => Boolean(x.start_date && x.end_date));
   if (!tasks.length) return null;
@@ -49,7 +50,7 @@ export function Gantt({ tasks: all }: { tasks: (Omit<GanttTask, "start_date" | "
   const marks = ticks(start, end);
   const color = (s: string) => (s === "done" ? "var(--good)" : s === "in_progress" ? "var(--accent)" : "#9aa7b6");
   return (
-    <div className="gantt" role="img" aria-label="Schedule chart">
+    <div className="gantt" role={jump ? "group" : "img"} aria-label="Schedule chart">
       <div className="gantt-range small muted">
         {date(iso(start))} to {date(iso(end - DAY))} · {totalDays} day{totalDays === 1 ? "" : "s"}
       </div>
@@ -78,8 +79,9 @@ export function Gantt({ tasks: all }: { tasks: (Omit<GanttTask, "start_date" | "
           const text = x.start_date === x.end_date ? short(s) : `${short(s)} – ${short(e - DAY)}`;
           // Dates go inside the bar when it is wide enough, otherwise beside it.
           const place = width >= 0.22 ? "in" : left + width <= 0.72 ? "after" : "before";
-          return (
-            <div key={x.id} className={`gantt-row${x.mine ? " mine" : ""}${x.critical ? " critical" : ""}`}>
+          const className = `gantt-row${x.mine ? " mine" : ""}${x.critical ? " critical" : ""}`;
+          const row = (
+            <>
               <div className="gantt-label small" title={x.name}>
                 {x.mine ? <span className="badge mine-tag">You</span> : null}
                 {x.critical ? <span className="badge crit-tag" title="On the critical path: a delay here pushes back the finish date">!</span> : null}
@@ -99,8 +101,11 @@ export function Gantt({ tasks: all }: { tasks: (Omit<GanttTask, "start_date" | "
                 {place === "after" && <span className="gantt-dates beside" style={{ left: `calc(${(left + width) * 100}% + 4px)` }}>{text}</span>}
                 {place === "before" && <span className="gantt-dates beside" style={{ right: `calc(${(1 - left) * 100}% + 4px)` }}>{text}</span>}
               </div>
-            </div>
+            </>
           );
+          return jump
+            ? <TaskJump key={x.id} taskId={x.id} className={className}>{row}</TaskJump>
+            : <div key={x.id} className={className}>{row}</div>;
         })}
       </div>
     </div>
