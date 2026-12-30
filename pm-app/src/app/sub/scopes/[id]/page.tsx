@@ -39,7 +39,7 @@ export default async function SubScopePage({
   // Let the office know this sub opened the package.
   await supabase.rpc("sub_open_scope", { p_scope_id: id });
   const [{ data: bid }, { data: jobs }, { data: docs }, { data: items }, { data: invite }] = await Promise.all([
-    supabase.from("sub_bids").select("id, amount, notes, exclusions, status, submitted_at").eq("scope_id", id).maybeSingle(),
+    supabase.from("sub_bids").select("id, amount, notes, exclusions, work_days, status, submitted_at").eq("scope_id", id).maybeSingle(),
     supabase.rpc("sub_projects"),
     supabase.from("documents").select("id, file_name, scope_id, created_at").eq("project_id", scope.project_id as string).eq("doc_kind", "bid_doc").order("created_at"),
     supabase.from("scope_items").select("id, label, is_alternate").eq("scope_id", id).order("sort"),
@@ -138,7 +138,7 @@ export default async function SubScopePage({
         <section className="card">
           <h2 style={{ marginTop: 0 }}>Your bid</h2>
           <p style={{ margin: 0 }}>
-            <strong>{money(bid.amount as number)}</strong> · {BID_STATUS_LABEL[bid.status as string]} on {date(bid.submitted_at as string)}
+            <strong>{money(bid.amount as number)}</strong>{bid.work_days ? ` · ${bid.work_days} days of work` : ""} · {BID_STATUS_LABEL[bid.status as string]} on {date(bid.submitted_at as string)}
           </p>
           {myFiles && myFiles.length > 0 && <FileList docs={myFiles as Doc[]} />}
         </section>
@@ -187,6 +187,10 @@ export default async function SubScopePage({
             <label>
               {checklist.length ? "Total price (everything marked \u201cin my price\u201d)" : "Total price"}
               <input name="amount" inputMode="decimal" placeholder="$" required defaultValue={bid ? Number(bid.amount) : ""} />
+            </label>
+            <label>
+              How long will your work take? (days, optional)
+              <input name="work_days" inputMode="numeric" placeholder="Days" defaultValue={(bid?.work_days as number | null) ?? ""} />
             </label>
             <label>
               Your bid as a PDF (optional)
