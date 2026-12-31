@@ -6,14 +6,17 @@ import { BID_STATUS_LABEL, SCOPE_BADGE, SCOPE_STATUS_LABEL } from "@/lib/subs";
 import { tradeMatches } from "@/lib/trades";
 import { growthOf, inviteHint, loadScorecardData, scorecards } from "@/lib/scorecard";
 import { awardBid, deleteScope, saveInvites, saveScope, setScopeStatus } from "../../../../subs/actions";
-import { deleteBidDoc, enterBidWithFile, inviteTrade, uploadBidDocs } from "../../../bid-actions";
+import { bidStillStands, deleteBidDoc, enterBidWithFile, inviteTrade, uploadBidDocs } from "../../../bid-actions";
+import { ChangesSent, UntoldBar, type Receipt } from "@/components/BidChanges";
+import { comparable, onOldPlans, type BidChange } from "@/lib/bid-changes";
+import { pendingBidChanges } from "@/lib/bid-changes-load";
 import { BidLeveling, ChecklistEditor, InviteTracker, type InviteRow } from "@/components/BidFollowUp";
 import { ContractStatus } from "@/components/ContractDoc";
 import type { ChecklistAnswer, ChecklistItem } from "@/lib/trades";
 
 export const metadata = { title: "Bid package" };
 
-type Bid = { id: string; sub_id: string; amount: number; notes: string | null; exclusions: string | null; status: string; submitted_at: string };
+type Bid = { id: string; sub_id: string; amount: number; notes: string | null; exclusions: string | null; status: string; submitted_at: string; change_no: number; confirmed_at: string | null };
 type Doc = { id: string; file_name: string; sub_bid_id: string | null };
 
 export default async function ScopePage({
@@ -35,12 +38,12 @@ export default async function ScopePage({
     supabase.from("budget_lines").select("id, name, category, budgeted_cost").eq("project_id", id).order("sort"),
     supabase.from("subs").select("id, name, trade, email").order("name"),
     supabase.from("scope_invites").select("sub_id, sent_at, viewed_at, response, responded_at, response_note").eq("scope_id", scopeId),
-    supabase.from("sub_bids").select("id, sub_id, amount, notes, exclusions, status, submitted_at").eq("scope_id", scopeId).order("amount"),
+    supabase.from("sub_bids").select("id, sub_id, amount, notes, exclusions, status, submitted_at, change_no, confirmed_at").eq("scope_id", scopeId).order("amount"),
     supabase.from("documents").select("id, file_name, sub_bid_id").eq("scope_id", scopeId).eq("doc_kind", "bid_doc").order("created_at"),
     supabase.from("documents").select("id, file_name, sub_bid_id").eq("project_id", id).eq("doc_kind", "bid_doc").is("scope_id", null).order("created_at"),
   ]);
   const bids = (bidRows ?? []) as Bid[];
-  const [{ data: bidDocs }, { data: itemRows }, { data: answerRows }, { data: mailRows }, { data: contractRows }, scData] = await Promise.all([
+  const [{ data: bidDocs }, { data: itemRows }, { data: answerRows }, { data: mailRows }, { data: contractRows }, scData, { data: changeRows }, pending] = await Promise.all([
     bids.length
       ? supabase.from("documents").select("id, file_name, sub_bid_id").in("sub_bid_id", bids.map((b) => b.id))
       : Promise.resolve({ data: [] as Doc[] }),
@@ -51,7 +54,13 @@ export default async function ScopePage({
     supabase.from("email_log").select("sub_id, created_at, status, dedupe_key").eq("project_id", id).order("created_at"),
     supabase.from("subcontracts").select("id, sub_id, title, amount, sign_required, signed_at, signed_name, signed_how, sent_at").eq("scope_id", scopeId),
     loadScorecardData(supabase),
+    supabase.from("scope_changes").select("id, scope_id, change_no, items, note, reprice, sent_at").eq("scope_id", scopeId).order("change_no", { ascending: false }),
+    scope.status === "bidding" ? pendingBidChanges(supabase, id) : Promise.resolve([]),
   ]);
+  const changes = (changeRows ?? []) as BidChange[];
+  const { data: receiptRows } = changes.length
+    ? await supabase.from("scope_change_receipts").select("change_id, sub_id, seen_at").in("change_id", changes.map((c) => c.id))
+    : { data: [] };
   const cards = new Map(scorecards(scData, todayLocal(), todayLocal(30)).map((c) => [c.sub.id, c]));
   const items = (itemRows ?? []) as ChecklistItem[];
   const answers = (answerRows ?? []) as ChecklistAnswer[];
@@ -73,7 +82,11 @@ export default async function ScopePage({
     (cards.get(b.id as string)?.score ?? -1) - (cards.get(a.id as string)?.score ?? -1) || String(a.name).localeCompare(String(b.name));
   const tradeSubs = (subs ?? []).filter((s) => tradeMatches(s.trade as string | null, trade ?? (scope.title as string))).sort(byScore);
   const otherSubs = (subs ?? []).filter((s) => !tradeSubs.includes(s));
-  const live = bids.filter((b) => b.status !== "withdrawn");
+  const repriceNo = Number(scope.reprice_no);
+  const old = new Set(open ? bids.filter((b) => onOldPlans(b, repriceNo)).map((b) => b.id) : []);
+  const lastReprice = changes.find((c) => c.reprice);
+  // Prices from before a plan change don't count for the low bid once there's a newer one.
+  const live = open ? comparable(bids, repriceNo) : bids.filter((b) => b.status !== "withdrawn");
   const low = live.length ? Math.min(...live.map((b) => Number(b.amount))) : null;
   const sf = Number(project.square_feet) || 0;
   const noBid = [...invited].filter((sid) => !bids.some((b) => b.sub_id === sid));
@@ -144,6 +157,7 @@ export default async function ScopePage({
       </div>
       {error && <p className="error">{error}</p>}
       {ok && <p className="success">{ok}</p>}
+      <UntoldBar projectId={id} pending={pending} scopeId={scopeId} />
       {status === "draft" && (
         <p className="notice">
           <strong>Draft: only you can see this.</strong> Fill it out in the steps below and press Save on each part. Nothing goes to subs until you
@@ -243,6 +257,13 @@ export default async function ScopePage({
           {bids.length === 0 ? (
             <p className="muted">No bids yet.{invited.size ? ` ${invited.size} sub${invited.size === 1 ? "" : "s"} invited.` : " Invite subs below."}</p>
           ) : (
+            <>
+            {old.size > 0 && (
+              <p className="notice small" style={{ marginTop: 0 }}>
+                <strong>{old.size} of {bids.length} price{bids.length === 1 ? " is" : "s are"} from before the {lastReprice ? date(lastReprice.sent_at).split(",")[0] : "last"} change.</strong>{" "}
+                {live.every((b) => old.has(b.id)) ? "Wait for new prices before you compare." : "They're left out of the low bid until the sub keeps or changes their price."}
+              </p>
+            )}
             <table>
               <thead>
                 <tr>
@@ -266,6 +287,8 @@ export default async function ScopePage({
                       <td>
                         <Link href={`/subs/${b.sub_id}`}>{subName.get(b.sub_id)}</Link>
                         <div className="small muted">{date(b.submitted_at)}</div>
+                        {old.has(b.id) && <span className="badge declined">Old plans</span>}
+                        {!old.has(b.id) && b.confirmed_at && <div className="small muted">Kept this price after the change, {date(b.confirmed_at)}</div>}
                         {(() => {
                           const c = cards.get(b.sub_id);
                           // Their other contracts only, so this package's own contract doesn't grade itself.
@@ -280,7 +303,7 @@ export default async function ScopePage({
                         })()}
                       </td>
                       <td className="right"><strong>{money(b.amount)}</strong></td>
-                      <td className="right small">{diff === 0 ? <span className="badge signed">Low</span> : `+${money(diff)}`}</td>
+                      <td className="right small">{old.has(b.id) ? <span className="muted">—</span> : diff === 0 ? <span className="badge signed">Low</span> : `+${money(diff)}`}</td>
                       {sf ? <td className="right small">{money(Number(b.amount) / sf)}</td> : null}
                       {budget != null && (
                         <td className="right small" style={{ color: Number(b.amount) > budget ? "var(--bad)" : "var(--good)" }}>
@@ -294,7 +317,24 @@ export default async function ScopePage({
                       <td className="small">{files.map((d) => <div key={d.id}><a href={`/files/${d.id}`} target="_blank" rel="noopener noreferrer">📄 {d.file_name}</a></div>)}</td>
                       <td>{BID_STATUS_LABEL[b.status]}</td>
                       <td>
-                        {open && b.status === "submitted" && (
+                        {old.has(b.id) && (
+                          <details>
+                            <summary className="small nowrap">Old price…</summary>
+                            <form action={bidStillStands} style={{ margin: "0.4rem 0" }}>
+                              {hidden}
+                              <input type="hidden" name="bid_id" value={b.id} />
+                              <input type="hidden" name="change_no" value={Number(scope.change_no)} />
+                              <button className="btn small">They said it still stands</button>
+                            </form>
+                            <form action={awardBid}>
+                              {hidden}
+                              <input type="hidden" name="bid_id" value={b.id} />
+                              <input type="hidden" name="old_plans_ok" value="on" />
+                              <button className="btn small">Award anyway</button>
+                            </form>
+                          </details>
+                        )}
+                        {open && b.status === "submitted" && !old.has(b.id) && (
                           <form action={awardBid}>
                             {hidden}
                             <input type="hidden" name="bid_id" value={b.id} />
@@ -307,6 +347,7 @@ export default async function ScopePage({
                 })}
               </tbody>
             </table>
+            </>
           )}
           {noBid.length > 0 && open && (
             <p className="small muted" style={{ marginBottom: 0 }}>No bid yet from: {noBid.map((sid) => subName.get(sid)).join(", ")}. See where each one stands below.</p>
@@ -331,6 +372,12 @@ export default async function ScopePage({
                 <input name="notes" placeholder="What's included" />
                 <input name="exclusions" placeholder="Exclusions" />
                 <input name="file" type="file" accept="application/pdf,image/jpeg,image/png" aria-label="Their bid PDF" />
+                <input type="hidden" name="change_no" value={Number(scope.change_no)} />
+                {repriceNo > 0 ? (
+                  <label className="check small"><input type="checkbox" name="new_plans" /> This price is on the new plans</label>
+                ) : (
+                  <input type="hidden" name="new_plans" value="on" />
+                )}
                 <button className="btn">Add bid</button>
               </form>
             </details>
@@ -340,7 +387,8 @@ export default async function ScopePage({
         {(contractRows ?? []).map((c) => (
           <ContractStatus key={c.id as string} contract={c as never} subName={subName.get(c.sub_id as string) ?? ""} projectId={id} back={`/projects/${id}/scopes/${scopeId}`} />
         ))}
-        <BidLeveling items={items} bids={bids.filter((b) => b.status !== "withdrawn")} answers={answers} subName={subName} />
+        <BidLeveling items={items} bids={bids.filter((b) => b.status !== "withdrawn")} answers={answers} subName={subName} old={old} />
+        <ChangesSent changes={changes} receipts={(receiptRows ?? []) as Receipt[]} subName={subName} />
         <InviteTracker
           projectId={id}
           scopeId={scopeId}

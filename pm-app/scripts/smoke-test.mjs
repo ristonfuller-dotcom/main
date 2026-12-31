@@ -159,6 +159,25 @@ try {
   }
   step("both subs did paperwork and bid");
 
+  // 2b. A plan changes after the bids are in: one notice, old prices marked, North keeps theirs.
+  const rev = path.join(dataDir, "plan-rev-2.pdf");
+  fs.copyFileSync(pdf, rev);
+  await o.go(`/projects/${job}/scopes`);
+  await o.page.setInputFiles("input[name=files]", rev);
+  await o.submit('button:has-text("Upload")');
+  check(/2 bidders haven't been told/.test(await o.page.innerText("main")), "a new plan should show as not told yet");
+  await o.go(`/projects/${job}/scopes/changes`);
+  await o.submit('button:has-text("Send to bidders")');
+  check(/Emailed all 2/.test(o.url()), "telling the bidders: " + o.url());
+  check((await o.page.locator('.badge:text-is("Old plans")').count()) >= 2, "both prices should be marked as from the old plans");
+  const keep = await as("north@smoke.test");
+  await keep.go("/sub");
+  await keep.go(await keep.page.getAttribute('a:has-text("See what changed")', "href"));
+  await keep.submit('button:has-text("My price stays the same")');
+  check(/kept=1/.test(keep.url()), "keeping the price: " + keep.url());
+  await keep.ctx.close();
+  step("plan change sent to both bidders, one kept their price");
+
   // 3. Owner awards the low bid and sends the contract.
   await o.go(`/projects/${job}/scopes`);
   check(/\$39,500\.00/.test(await o.page.innerText("main")), "low bid should show on the package list");

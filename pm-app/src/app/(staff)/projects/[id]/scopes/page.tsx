@@ -6,13 +6,16 @@ import { SCOPE_BADGE, SCOPE_STATUS_LABEL, ledger, type SubInvoice, type Subcontr
 import { SubInvoiceTable } from "@/components/SubInvoiceTable";
 import { docsForInvoices } from "@/lib/files";
 import { addPackages, copyPackages, deleteBidDoc, uploadBidDocs } from "../../bid-actions";
+import { UntoldBar } from "@/components/BidChanges";
+import { comparable, onOldPlans } from "@/lib/bid-changes";
+import { pendingBidChanges } from "@/lib/bid-changes-load";
 import { TRADES } from "@/lib/trades";
 import { ProjectTabs } from "../ProjectTabs";
 import { loadScopeMap } from "@/lib/scope-map-load";
 
 export const metadata = { title: "Bids" };
 
-type Scope = { id: string; title: string; trade: string | null; status: string; bid_due: string | null; budget_line_id: string | null };
+type Scope = { id: string; title: string; trade: string | null; status: string; bid_due: string | null; budget_line_id: string | null; reprice_no: number };
 
 export default async function ScopesPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string; ok?: string }> }) {
   const { id } = await params;
@@ -21,7 +24,7 @@ export default async function ScopesPage({ params, searchParams }: { params: Pro
   const { data: project } = await supabase.from("projects").select("id, name, number, square_feet").eq("id", id).maybeSingle();
   if (!project) notFound();
   const [{ data: scopes }, { data: lines }, { data: subs }, { data: contracts }, { data: invoices }, { data: jobDocs }, { data: otherJobs }] = await Promise.all([
-    supabase.from("scopes").select("id, title, trade, status, bid_due, budget_line_id").eq("project_id", id).order("created_at"),
+    supabase.from("scopes").select("id, title, trade, status, bid_due, budget_line_id, reprice_no").eq("project_id", id).order("created_at"),
     supabase.from("budget_lines").select("id, name, category, budgeted_cost").eq("project_id", id).order("sort"),
     supabase.from("subs").select("id, name, trade").order("name"),
     supabase.from("subcontracts").select("*").eq("project_id", id).order("created_at"),
@@ -31,14 +34,15 @@ export default async function ScopesPage({ params, searchParams }: { params: Pro
   ]);
   const scopeList = (scopes ?? []) as Scope[];
   const scopeIds = scopeList.map((s) => s.id);
-  const [{ data: bids }, { data: invites }, { data: withScopes }] = await Promise.all([
+  const [{ data: bids }, { data: invites }, { data: withScopes }, pending] = await Promise.all([
     scopeIds.length
-      ? supabase.from("sub_bids").select("scope_id, amount, status").in("scope_id", scopeIds)
-      : Promise.resolve({ data: [] as { scope_id: string; amount: number; status: string }[] }),
+      ? supabase.from("sub_bids").select("scope_id, amount, status, change_no").in("scope_id", scopeIds)
+      : Promise.resolve({ data: [] as { scope_id: string; amount: number; status: string; change_no: number }[] }),
     scopeIds.length
       ? supabase.from("scope_invites").select("scope_id").in("scope_id", scopeIds)
       : Promise.resolve({ data: [] as { scope_id: string }[] }),
     supabase.from("scopes").select("project_id").neq("project_id", id),
+    pendingBidChanges(supabase, id),
   ]);
   const jobsWithPackages = new Set((withScopes ?? []).map((s) => s.project_id as string));
   const copyFrom = (otherJobs ?? []).filter((j) => jobsWithPackages.has(j.id as string));
@@ -56,11 +60,13 @@ export default async function ScopesPage({ params, searchParams }: { params: Pro
 
   const rows = scopeList.map((s) => {
     const b = (bids ?? []).filter((x) => x.scope_id === s.id && x.status !== "withdrawn");
-    const low = b.length ? Math.min(...b.map((x) => Number(x.amount))) : null;
+    const taking = s.status === "bidding" || s.status === "draft";
+    const old = taking ? b.filter((x) => onOldPlans(x, s.reprice_no)).length : 0;
+    const low = b.length ? Math.min(...(taking ? comparable(b, s.reprice_no) : b).map((x) => Number(x.amount))) : null;
     const awarded = cs.find((c) => c.scope_id === s.id);
     const invited = (invites ?? []).filter((i) => i.scope_id === s.id).length;
     const number = awarded ? Number(awarded.amount) : low;
-    return { s, b, low, awarded, invited, number };
+    return { s, b, old, low, awarded, invited, number };
   });
   const projected = rows.reduce((t, r) => t + (r.number ?? 0), 0);
   const priced = rows.filter((r) => r.number != null).length;
@@ -86,6 +92,7 @@ export default async function ScopesPage({ params, searchParams }: { params: Pro
       <ProjectTabs id={id} active="scopes" />
       {error && <p className="error">{error}</p>}
       {ok && <p className="success">{ok}</p>}
+      <UntoldBar projectId={id} pending={pending} />
       {gaps + doubles > 0 && (
         <p className={gaps ? "error" : "notice"}>
           <Link href={`/projects/${id}/scope-map`}>
@@ -168,12 +175,12 @@ export default async function ScopesPage({ params, searchParams }: { params: Pro
               </tr>
             </thead>
             <tbody>
-              {rows.map(({ s, b, low, awarded, invited, number }) => (
+              {rows.map(({ s, b, old, low, awarded, invited, number }) => (
                 <tr key={s.id}>
                   <td><Link href={`${back}/${s.id}`}>{s.title}</Link>{s.trade && s.trade !== s.title ? <div className="small muted">{s.trade}</div> : null}</td>
                   <td className="nowrap">{date(s.bid_due)}</td>
                   <td className="right">{invited || <span className="late">0</span>}</td>
-                  <td className="right">{b.length}</td>
+                  <td className="right">{b.length}{old ? <div className="small late">{old} on old plans</div> : null}</td>
                   <td className="right">{low != null ? money(low) : "—"}</td>
                   <td className="right">{awarded ? <>{money(Number(awarded.amount))}<div className="small muted">{subName.get(awarded.sub_id)}</div></> : "—"}</td>
                   {sf ? <td className="right small">{perSf(number)}</td> : null}

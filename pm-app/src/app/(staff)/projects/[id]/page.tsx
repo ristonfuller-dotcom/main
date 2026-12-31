@@ -1,3 +1,4 @@
+import { onOldPlans } from "@/lib/bid-changes";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
@@ -42,7 +43,7 @@ export default async function ProjectPage({
     supabase.from("estimates").select("*").eq("project_id", id).order("version", { ascending: false }),
     loadBudget(supabase, id),
     supabase.from("draws").select("status, funded_amount").eq("project_id", id),
-    supabase.from("scopes").select("id, title, trade, status").eq("project_id", id).order("created_at"),
+    supabase.from("scopes").select("id, title, trade, status, reprice_no").eq("project_id", id).order("created_at"),
     supabase.from("equipment").select(EQUIPMENT_COLUMNS).eq("project_id", id).order("name"),
     clientFeaturesOn(),
     supabase.from("subcontracts").select("id, scope_id, sub_id, title, amount, sent_at, signed_at, sign_required").eq("project_id", id).order("created_at"),
@@ -54,7 +55,7 @@ export default async function ProjectPage({
   const [{ data: invites }, { data: bids }] = scopeIds.length
     ? await Promise.all([
         supabase.from("scope_invites").select("scope_id").in("scope_id", scopeIds),
-        supabase.from("sub_bids").select("scope_id, sub_id, amount, status").in("scope_id", scopeIds),
+        supabase.from("sub_bids").select("scope_id, sub_id, amount, status, change_no").in("scope_id", scopeIds),
       ])
     : [{ data: [] }, { data: [] }];
   const invitedCount = new Map<string, number>();
@@ -74,7 +75,7 @@ export default async function ProjectPage({
   const subNames = new Map((subs ?? []).map((x) => [x.id as string, x.name as string]));
   type InvRow = { id: string; subcontract_id: string; invoice_no: string | null; invoice_date: string; due_date: string | null; period_from: string | null; period_to: string | null; notes: string | null; description: string | null; paid_date: string | null; paid_ref: string | null; amount: number; status: string };
   const invRows = (subInv ?? []) as InvRow[];
-  const bidRows = (bids ?? []) as { scope_id: string; sub_id: string; amount: number; status: string }[];
+  const bidRows = (bids ?? []) as { scope_id: string; sub_id: string; amount: number; status: string; change_no: number }[];
   const { data: invDocs } = invRows.length
     ? await supabase.from("documents").select("id, sub_invoice_id").in("sub_invoice_id", invRows.map((i) => i.id))
     : { data: [] as { id: string; sub_invoice_id: string }[] };
@@ -110,7 +111,7 @@ export default async function ProjectPage({
             {b.map((x) => (
               <tr key={x.sub_id}>
                 <td>{subNames.get(x.sub_id) ?? "Sub"}</td>
-                <td className="small">{x.status}</td>
+                <td className="small">{x.status}{onOldPlans(x, scopeRows.find((r) => r.id === key)?.reprice_no) ? <span className="late"> · old plans</span> : null}</td>
                 <td className="num">{money(x.amount)}</td>
               </tr>
             ))}

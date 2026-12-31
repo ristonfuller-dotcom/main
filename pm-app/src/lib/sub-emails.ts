@@ -75,6 +75,50 @@ export async function emailInvites(scopeIds: string[], opts: { subIds?: string[]
   return { sent, logged: rows.length };
 }
 
+/**
+ * Plan or scope changes: one email per sub, however many of their packages
+ * changed. Goes to the bidders each notice was recorded for, once.
+ */
+export async function emailBidChanges(changeIds: string[], origin?: string) {
+  if (!changeIds.length) return { subs: 0, sent: 0 };
+  const rows = await q<{ sub_id: string; change_id: string; scope_id: string; project_id: string; title: string; job: string; bid_due: string | null; items: { text: string }[]; note: string | null; reprice: boolean; has_bid: boolean }>(
+    `select r.sub_id, c.id as change_id, c.scope_id, s.project_id, s.title, p.name as job, s.bid_due, c.items, c.note, c.reprice,
+            exists (select 1 from public.sub_bids b where b.scope_id = c.scope_id and b.sub_id = r.sub_id and b.status = 'submitted') as has_bid
+       from public.scope_change_receipts r
+       join public.scope_changes c on c.id = r.change_id
+       join public.scopes s on s.id = c.scope_id
+       join public.projects p on p.id = s.project_id
+      where c.id = any($1::uuid[]) order by r.sub_id, s.created_at`,
+    [changeIds],
+  );
+  const bySub = new Map<string, typeof rows>();
+  for (const r of rows) bySub.set(r.sub_id, [...(bySub.get(r.sub_id) ?? []), r]);
+  let sent = 0;
+  for (const [subId, mine] of bySub) {
+    const one = mine.length === 1 ? mine[0] : null;
+    const reprice = mine.some((m) => m.has_bid && m.reprice);
+    const r = await emailSub(
+      {
+        kind: "bid_change",
+        subId,
+        projectId: mine[0].project_id,
+        subject: `Changed: ${one ? one.title : `${mine.length} bid packages`} at ${mine[0].job}`,
+        body: [
+          `Something changed on ${one ? "a package" : "packages"} you're bidding at ${mine[0].job}.`,
+          ...mine.map((m) => `\n${m.title}${m.bid_due ? ` (bids due ${day(m.bid_due)})` : ""}\n${m.items.map((i) => `- ${i.text}`).join("\n")}`),
+          mine[0].note ? `\nNote: ${mine[0].note}` : null,
+          `\nThe latest plans are in your portal.${reprice ? " We have your price from before this change. Please look it over, then press \"My price stays the same\" or change your price." : ""}`,
+        ].filter((l) => l !== null).join("\n"),
+        linkPath: one ? `/sub/scopes/${one.scope_id}` : "/sub/bids",
+        dedupeKey: `bid_change:${mine.map((m) => m.change_id).sort()[0]}:${subId}`,
+      },
+      origin,
+    );
+    if (r.status === "sent") sent++;
+  }
+  return { subs: bySub.size, sent };
+}
+
 /** The contract is filled in and sent: the sub opens it in their portal and signs. */
 export async function emailContractSent(contractId: string, origin?: string) {
   const [c] = await q<{ id: string; sub_id: string; project_id: string; scope_id: string | null; title: string; amount: number; job: string; sign_required: boolean; start_date: string | null; finish_date: string | null }>(

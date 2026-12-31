@@ -7,7 +7,9 @@ import { text } from "@/lib/form";
 import { createClient } from "@/lib/supabase/server";
 import { attachBidDoc, attachToBid, MAX_PLAN_BYTES, pickedFile, pickedFiles } from "@/lib/files";
 import { TRADES, checklistFor, tradeMatches } from "@/lib/trades";
-import { emailInvites } from "@/lib/sub-emails";
+import { emailBidChanges, emailInvites } from "@/lib/sub-emails";
+import { movesPrice } from "@/lib/bid-changes";
+import { pendingBidChanges } from "@/lib/bid-changes-load";
 import { requestOrigin } from "@/lib/origin";
 
 type DB = Awaited<ReturnType<typeof createClient>>;
@@ -61,7 +63,7 @@ export async function addPackages(fd: FormData) {
         trade: t.trade,
         description: t.description || null,
         bid_due: text(fd, "bid_due"),
-        status: sendNow ? "bidding" : "draft",
+        status: "draft",
       })
       .select("id")
       .single();
@@ -69,6 +71,11 @@ export async function addPackages(fd: FormData) {
     made.push((data as { id: string }).id);
     await addChecklist(supabase, (data as { id: string }).id, t.trade);
     if (invite) invited += await inviteByTrade(supabase, (data as { id: string }).id, t.trade);
+  }
+  // Out only once each one is complete, so the checklist isn't taken for a later change.
+  if (sendNow) {
+    const { error } = await supabase.from("scopes").update({ status: "bidding" }).in("id", made);
+    if (error) go(bidsPath(projectId), { error: error.message });
   }
   if (sendNow) await emailInvites(made, { origin: await requestOrigin() });
   go(bidsPath(projectId), {
@@ -200,7 +207,17 @@ export async function enterBidWithFile(fd: FormData) {
   const { error } = await supabase
     .from("sub_bids")
     .upsert(
-      { scope_id: scopeId, sub_id: subId, amount, notes: text(fd, "notes"), exclusions: text(fd, "exclusions"), status: "submitted" },
+      {
+        scope_id: scopeId,
+        sub_id: subId,
+        amount,
+        notes: text(fd, "notes"),
+        exclusions: text(fd, "exclusions"),
+        status: "submitted",
+        // Which notice the price is based on. Unticked means from before the change.
+        change_no: fd.get("new_plans") === "on" ? Number(text(fd, "change_no")) || 0 : 0,
+        confirmed_at: null,
+      },
       { onConflict: "scope_id,sub_id" },
     );
   if (error) go(path, { error: error.message });
@@ -270,4 +287,66 @@ export async function resendInvites(fd: FormData) {
   go(path, r.sent
     ? { ok: `Emailed ${r.sent} sub${r.sent === 1 ? "" : "s"} again.` }
     : { error: r.logged ? "Not sent: emails start once the app is online. See Settings > Emails." : "That package isn't out for bids." });
+}
+
+/** Tell every bidder on the ticked packages what changed: one notice per package, one email per sub. */
+export async function sendBidChanges(fd: FormData) {
+  await requireStaff();
+  const projectId = text(fd, "project_id")!;
+  const path = `${bidsPath(projectId)}/changes`;
+  const ids = new Set(fd.getAll("scope_ids").map(String));
+  if (!ids.size) go(path, { error: "Tick the packages to tell bidders about." });
+  const supabase = await createClient();
+  const pending = (await pendingBidChanges(supabase, projectId)).filter((p) => ids.has(p.scopeId));
+  if (!pending.length) go(path, { error: "Those changes were already sent." });
+  const sent: string[] = [];
+  const failed: string[] = [];
+  for (const p of pending) {
+    const { data, error } = await supabase.rpc("send_bid_change", {
+      p_scope_id: p.scopeId,
+      p_expected: Number(fd.get(`no_${p.scopeId}`) ?? -1),
+      p_told: p.now,
+      p_items: p.items,
+      p_reprice: movesPrice(p.items),
+      p_note: text(fd, "note"),
+    });
+    if (error || !data) failed.push(`${p.title}: ${error?.message ?? "couldn't send"}`);
+    else sent.push(data as string);
+  }
+  const mail = await emailBidChanges(sent, await requestOrigin());
+  if (failed.length) go(path, { error: `${sent.length ? `Sent ${sent.length}, but not all. ` : ""}${failed.join(" ")}` });
+  const back = pending.length === 1 ? `${bidsPath(projectId)}/${pending[0].scopeId}` : bidsPath(projectId);
+  go(back, {
+    ok: `The change is in the portal for ${mail.subs} bidder${mail.subs === 1 ? "" : "s"}. ${mail.sent === mail.subs ? `Emailed ${mail.sent === 1 ? "them" : `all ${mail.sent}`}.` : `Emailed ${mail.sent} of ${mail.subs}. See Settings > Emails for the rest.`}`,
+  });
+}
+
+/** A typo fix or anything else bidders don't need to hear about. */
+export async function skipBidChange(fd: FormData) {
+  await requireStaff();
+  const projectId = text(fd, "project_id")!;
+  const path = `${bidsPath(projectId)}/changes`;
+  let told: unknown = null;
+  try {
+    told = JSON.parse(String(fd.get("told") ?? ""));
+  } catch {
+    go(path, { error: "Couldn't read that. Try again." });
+  }
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("skip_bid_change", { p_scope_id: text(fd, "id")!, p_told: told });
+  go(path, error ? { error: error.message } : undefined);
+}
+
+/** The sub said by phone or email that their price still stands after the change. */
+export async function bidStillStands(fd: FormData) {
+  await requireStaff();
+  const path = `${bidsPath(text(fd, "project_id")!)}/${text(fd, "id")!}`;
+  const supabase = await createClient();
+  const { error } = await supabase
+    .from("sub_bids")
+    .update({ change_no: Number(text(fd, "change_no")) || 0, confirmed_at: new Date().toISOString() })
+    .eq("id", text(fd, "bid_id")!)
+    .eq("scope_id", text(fd, "id")!)
+    .eq("status", "submitted");
+  go(path, error ? { error: error.message } : { ok: "Marked: their price is good on the new plans." });
 }
