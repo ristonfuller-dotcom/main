@@ -153,10 +153,11 @@ async function sendBills(supabase: DB, qb: Awaited<ReturnType<typeof qboClient>>
       }
       let qboId: string;
       try {
+        const locationId = await qb.locationFor(b.job);
         const accountId = await qb.billAccount(b.tradeAccount, !!b.client);
         const vendorId = await qb.findOrCreate("Vendor", b.vendor);
         const jobCustomerId = await qb.findOrCreateJob(b.job, b.client ?? null);
-        const r = await qb.call<{ Bill: { Id: string } }>("POST", "/bill", billPayload(b, { vendorId, accountId, jobCustomerId }), qboRequestId("sub_invoice", b.id));
+        const r = await qb.call<{ Bill: { Id: string } }>("POST", "/bill", billPayload(b, { vendorId, accountId, jobCustomerId, locationId }), qboRequestId("sub_invoice", b.id));
         qboId = r.Bill.Id;
       } catch (e) {
         errors.push(`${b.vendor} ${b.docNumber ?? ""}: ${(e as Error).message}`);
@@ -222,8 +223,9 @@ export async function sendAllToQuickBooks(supabase: DB): Promise<{ bills: number
       }
       let qboId: string;
       try {
+        const locationId = await qb.locationFor(i.customer);
         const customerId = await qb.findOrCreateJob(i.customer, i.client ?? null);
-        const r = await qb.call<{ Invoice: { Id: string } }>("POST", "/invoice", invoicePayload(i, { customerId, itemId }), qboRequestId("client_invoice", i.id));
+        const r = await qb.call<{ Invoice: { Id: string } }>("POST", "/invoice", invoicePayload(i, { customerId, itemId, locationId }), qboRequestId("client_invoice", i.id));
         qboId = r.Invoice.Id;
       } catch (e) {
         errors.push(`Invoice ${i.docNumber}: ${(e as Error).message}`);

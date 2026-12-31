@@ -7,10 +7,11 @@ describe("QuickBooks payloads", () => {
   it("builds a bill tagged to the job for job costing", () => {
     const b = billPayload(
       { vendor: "Arctic Plumbing", job: "Fourplex 5", date: "2026-12-01", docNumber: "INV-101", amount: 12000, description: "Rough-in" },
-      { vendorId: "56", accountId: "7", jobCustomerId: "88" },
+      { vendorId: "56", accountId: "7", jobCustomerId: "88", locationId: "31" },
     );
     expect(b).toMatchObject({
       VendorRef: { value: "56" },
+      DepartmentRef: { value: "31" },
       TxnDate: "2026-12-01",
       DocNumber: "INV-101",
       Line: [{ Amount: 12000, DetailType: "AccountBasedExpenseLineDetail", AccountBasedExpenseLineDetail: { AccountRef: { value: "7" }, CustomerRef: { value: "88" } } }],
@@ -113,7 +114,7 @@ describe("QuickBooks connect, check and disconnect", () => {
         delete: () => ({ eq: async () => (deleted.push(t), { error: null }) }),
       }),
     };
-    return { db: db as never, deleted };
+    return { db: db as never, deleted, row };
   };
 
   it("forgets the sign-in here even when Intuit doesn't confirm the disconnect", async () => {
@@ -145,6 +146,37 @@ describe("QuickBooks connect, check and disconnect", () => {
     vi.stubGlobal("fetch", async () => new Response('{"error":"invalid_grant"}', { status: 400 }));
     const { checkConnection } = await import("@/lib/qbo");
     await expect(checkConnection(db)).rejects.toThrow(/connect again/);
+  });
+
+  it("marks a job's Location only when it's turned on, reusing one grouped under a parent", async () => {
+    const { db, row } = setup();
+    const { qboClient } = await import("@/lib/qbo");
+    let tracking = true;
+    let found: unknown[] = [{ Id: "31", Name: "Example job", SubDepartment: true, FullyQualifiedName: "Example LLC:Example job" }];
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      const u = decodeURIComponent(url);
+      calls.push(`${init.method} ${u}`);
+      if (u.includes("/preferences")) return new Response(JSON.stringify({ Preferences: { AccountingInfoPrefs: { TrackDepartments: tracking } } }));
+      if (init.method === "POST") return new Response(JSON.stringify({ Department: { Id: "32" } }));
+      return new Response(JSON.stringify({ QueryResponse: found.length ? { Department: found } : {} }));
+    });
+    expect(await (await qboClient(db)).locationFor("Example job")).toBeNull();
+    expect(calls).toEqual([]);
+
+    Object.assign(row, { use_locations: true });
+    expect(await (await qboClient(db)).locationFor("Example job")).toBe("31");
+    expect(calls.some((c) => c.includes("Name = 'Example job'"))).toBe(true);
+    expect(calls.some((c) => c.startsWith("POST"))).toBe(false);
+    found = [];
+    expect(await (await qboClient(db)).locationFor("New job")).toBe("32");
+    found = [{ Id: "1" }, { Id: "2" }];
+    await expect((await qboClient(db)).locationFor("Twice")).rejects.toThrow(/more than one Location/);
+
+    calls.length = 0;
+    tracking = false;
+    await expect((await qboClient(db)).locationFor("Example job")).rejects.toThrow(/Location tracking is off/);
+    expect(calls).toHaveLength(1);
   });
 
   it("checks the link with reads only, and names what QuickBooks is missing", async () => {

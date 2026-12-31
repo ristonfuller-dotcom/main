@@ -1,5 +1,5 @@
-import { Fragment } from "react";
 import Link from "next/link";
+import { BidChecklist, type ChecklistItem } from "@/components/BidChecklist";
 import { PaperworkRule } from "@/components/PaperworkBanner";
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
@@ -48,8 +48,7 @@ export default async function SubScopePage({
   const { data: myAnswers } = bid
     ? await supabase.from("bid_item_answers").select("item_id, answer, amount, note").eq("bid_id", bid.id as string)
     : { data: [] as { item_id: string; answer: string; amount: number | null; note: string | null }[] };
-  const answerOf = new Map((myAnswers ?? []).map((a) => [a.item_id as string, a]));
-  const checklist = (items ?? []) as { id: string; label: string; is_alternate: boolean }[];
+  const checklist = (items ?? []) as ChecklistItem[];
   const response = (invite?.response as string | null) ?? null;
   const { data: myFiles } = bid
     ? await supabase.from("documents").select("id, file_name, scope_id, created_at").eq("sub_bid_id", bid.id as string).eq("doc_kind", "bid").order("created_at")
@@ -60,6 +59,10 @@ export default async function SubScopePage({
   const jobDocs = all.filter((d) => !d.scope_id);
   const canBid = scope.status === "bidding";
   const won = bid?.status === "awarded";
+  // The contract shows up here only once the office has filled it in and sent it.
+  const { data: contract } = won
+    ? await supabase.from("subcontracts").select("id, sign_required, signed_at").eq("scope_id", id).limit(1).maybeSingle()
+    : { data: null };
 
   return (
     <>
@@ -72,7 +75,16 @@ export default async function SubScopePage({
       </p>
       {error && <p className="error">{error}</p>}
       {sent && <p className="success">Your bid was sent. You can change it until the job is awarded.</p>}
-      {won && <p className="success">You got this job. Your contract is under Jobs (and on Home). Please open it and sign it.</p>}
+      {won && (
+        <p className="success">
+          You got this job.{" "}
+          {contract ? (
+            <Link href={`/sub/contracts/${contract.id}`}>{contract.sign_required && !contract.signed_at ? "Read and sign your contract" : "Open your contract"}</Link>
+          ) : (
+            "We're filling in your contract now. We'll email you when it's ready to sign."
+          )}
+        </p>
+      )}
       {intent === "will_bid" && <p className="success">Thanks, we&apos;ll look for your bid.</p>}
       {intent === "wont_bid" && <p className="success">Thanks for letting us know. You won&apos;t get reminders for this one.</p>}
 
@@ -149,39 +161,10 @@ export default async function SubScopePage({
           <h2 style={{ margin: 0 }}>3. {bid ? "Change your bid" : "Send your bid"}</h2>
           <input type="hidden" name="scope_id" value={id} />
           {checklist.length > 0 && (
-            <div className="stack">
-              <div>
-                <strong>Checklist</strong>
-                <div className="small muted">For each item, tell us if it&apos;s in your price, not included, or priced separately. Every bid answers the same list.</div>
-              </div>
-              <div className="table-wrap">
-                <table>
-                  <thead><tr><th>Item</th><th>In my price</th><th>Not included</th><th>Separate price</th></tr></thead>
-                  <tbody>
-                    {checklist.map((it, n) => {
-                      const a = answerOf.get(it.id);
-                      const showAlt = it.is_alternate && (n === 0 || !checklist[n - 1].is_alternate);
-                      return (
-                        <Fragment key={it.id}>
-                          {showAlt && (
-                            <tr><td colSpan={4} className="small muted"><strong>Alternates:</strong> optional add-ons. Price them if you can, or mark not included.</td></tr>
-                          )}
-                          <tr>
-                            <td>{it.label}</td>
-                            <td><input type="radio" name={`ans_${it.id}`} value="in" defaultChecked={a?.answer === "in"} aria-label={`${it.label}: in my price`} disabled={it.is_alternate} /></td>
-                            <td><input type="radio" name={`ans_${it.id}`} value="out" defaultChecked={a?.answer === "out"} aria-label={`${it.label}: not included`} /></td>
-                            <td className="row" style={{ flexWrap: "nowrap" }}>
-                              <input type="radio" name={`ans_${it.id}`} value="price" defaultChecked={a?.answer === "price"} aria-label={`${it.label}: separate price`} />
-                              <input name={`amt_${it.id}`} inputMode="decimal" placeholder="$" defaultValue={a?.amount != null ? Number(a.amount) : ""} style={{ width: 100 }} aria-label={`${it.label}: price`} />
-                            </td>
-                          </tr>
-                        </Fragment>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+            <BidChecklist
+              items={checklist}
+              answers={Object.fromEntries((myAnswers ?? []).map((a) => [a.item_id as string, { answer: a.answer as string, amount: a.amount != null ? Number(a.amount) : null }]))}
+            />
           )}
           <div className="form-grid">
             <label>
@@ -190,7 +173,7 @@ export default async function SubScopePage({
             </label>
             <label>
               Your bid as a PDF (optional)
-              <input type="file" name="file" accept="application/pdf,image/*" />
+              <input type="file" name="file" accept="application/pdf,image/jpeg,image/png" />
             </label>
             <label className="wide">
               Breakdown and notes (optional)

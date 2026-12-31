@@ -6,7 +6,7 @@ import { readQboNote } from "@/lib/qbo-note";
 import { date } from "@/lib/format";
 import { checkQbo, disconnectQbo, markExportedAsSent, saveQboSettings, sendToQuickBooks, setUpTradeAccounts } from "./qbo-actions";
 
-type Status = { connected: boolean; connected_at?: string; expense_account?: string; income_item?: string; refresh_expires_at?: string; auto_send_bills?: boolean; costs_from?: string | null; job_ids?: string[] };
+type Status = { connected: boolean; connected_at?: string; expense_account?: string; income_item?: string; refresh_expires_at?: string; auto_send_bills?: boolean; costs_from?: string | null; job_ids?: string[]; use_locations?: boolean };
 
 export async function QuickBooksSection({ isOwner, params }: { isOwner: boolean; params: Record<string, string | undefined> }) {
   const supabase = await createClient();
@@ -104,6 +104,10 @@ export async function QuickBooksSection({ isOwner, params }: { isOwner: boolean;
                 <label className="check">
                   <input type="checkbox" name="auto_send_bills" defaultChecked={!!st.auto_send_bills} />
                   Send each sub bill to QuickBooks when I approve it (turn on after a test bill looks right)
+                </label>
+                <label className="check">
+                  <input type="checkbox" name="use_locations" defaultChecked={!!st.use_locations} />
+                  Put the job as the Location on each bill and client invoice, so QuickBooks can show a balance sheet for each job (turn on Location tracking in QuickBooks first)
                 </label>
                 <button className="btn">Save</button>
               </form>}

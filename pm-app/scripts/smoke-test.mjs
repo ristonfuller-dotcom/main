@@ -152,6 +152,15 @@ try {
     for (const n of await s.page.$$eval("input[type=radio][name^=ans_]", (rs) => [...new Set(rs.map((r) => r.name))])) {
       await s.page.locator(`input[name="${n}"]`).first().check();
     }
+    // The app says no to a bad price: the checklist, the notes and the PDF must still be there.
+    await s.page.fill("input[name=amount]", "abc");
+    await s.page.fill("textarea[name=notes]", "Two trips");
+    await s.page.setInputFiles("input[name=file]", pdf);
+    const ticked = await s.page.locator("input[type=radio]:checked").count();
+    await s.submit('button:has-text("Send my bid")');
+    await s.page.waitForTimeout(400);
+    const kept = [await s.page.inputValue("textarea[name=notes]"), await s.page.locator("input[type=radio]:checked").count(), await s.page.$eval("input[name=file]", (f) => f.files.length)];
+    check(/error=/.test(s.url()) && kept.join() === `Two trips,${ticked},1`, `${email}: a refused bid lost what was typed: ${kept.join()}`);
     await s.page.fill("input[name=amount]", amount);
     await s.submit('button:has-text("Send my bid")');
     check(/sent=1/.test(s.url()), `${email} sending a bid: ${s.url()}`);
