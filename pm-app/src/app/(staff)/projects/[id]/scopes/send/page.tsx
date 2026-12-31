@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { date } from "@/lib/format";
+import { CompanyMissing } from "@/components/CompanyMissing";
 import { sendAllPackages } from "../../../bid-actions";
 
 export const metadata = { title: "Review and send" };
@@ -57,6 +58,7 @@ export default async function ReviewAndSendPage({
         This is what each sub will see. Nothing has gone out yet. Fix anything that&apos;s off by opening the package, then come back here.
       </p>
       {error && <p className="error">{error}</p>}
+      <CompanyMissing />
 
       {items.length === 0 ? (
         <section className="card">

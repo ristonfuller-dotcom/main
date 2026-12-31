@@ -62,7 +62,7 @@ export default async function SubContractPage({
       {error && <p className="error">{error}</p>}
       <PaperworkRule />
       {sent && <p className="success">Invoice sent. Sign the lien waiver we filled in from it (below) so it can be paid. You&apos;ll see it change to Approved, then Paid.</p>}
-      {signed && <p className="success">Thanks, your contract is signed. You can send invoices now.</p>}
+      {signed && <p className="success">Thanks, your contract is signed. {paper.blocked ? "Next, finish your paperwork so you can send invoices." : "You can send invoices now."}</p>}
       {waiver && <p className="success">Thanks, your lien waiver is in.</p>}
       {asked && <p className="success">Request sent. You&apos;ll get an email with the answer.</p>}
       {back && <p className="success">Taken back. Nobody will act on it.</p>}
@@ -121,12 +121,18 @@ export default async function SubContractPage({
       </section>
 
       <ContractChanges amount={Number(contract.amount)} rows={changes} />
-      {view && <ContractDoc c={{ ...view, amount: Math.round((view.amount - changesTotal(changes)) * 100) / 100 }} />}
+      {/* Once it's signed, the full contract folds up so invoices aren't at the bottom of a long page. */}
+      {view && (
+        <details open={unsigned} style={{ marginBottom: "1rem" }}>
+          <summary className="btn">Read the contract</summary>
+          <ContractDoc c={{ ...view, amount: Math.round((view.amount - changesTotal(changes)) * 100) / 100 }} />
+        </details>
+      )}
       {unsigned && (
         <form action={signContract} className="card stack" id="sign">
           <h2 style={{ margin: 0 }}>Sign this contract</h2>
           <input type="hidden" name="contract_id" value={id} />
-          <label className="check"><input type="checkbox" name="agree" /> I read this contract and agree to it for my company.</label>
+          <label className="check"><input type="checkbox" name="agree" required /> I read this contract and agree to it for my company.</label>
           <label>Type your full name to sign<input name="signed_name" required autoComplete="name" /></label>
           <div><button className="btn primary">Sign contract</button></div>
         </form>

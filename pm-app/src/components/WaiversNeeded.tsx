@@ -72,7 +72,7 @@ export async function WaiversNeeded({
                   <input type="hidden" name="kind" value={kind} />
                   <input type="hidden" name="back" value={back} />
                   <label className="check">
-                    <input type="checkbox" name="agree" />{" "}
+                    <input type="checkbox" name="agree" required />{" "}
                     {kind === "unconditional"
                       ? "I read this waiver, we have been paid this amount, and I sign it for my company."
                       : "I read this waiver and sign it for my company."}

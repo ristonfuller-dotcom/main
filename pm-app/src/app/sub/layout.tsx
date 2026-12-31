@@ -3,6 +3,7 @@ import { SideNav } from "@/components/SideNav";
 import { loadPortal } from "@/lib/sub-portal";
 import { PaperworkBanner } from "@/components/PaperworkBanner";
 import { Presence } from "@/components/Presence";
+import { KeepForm } from "@/components/KeepForm";
 
 export default async function SubLayout({ children }: { children: React.ReactNode }) {
   const p = await loadPortal();
@@ -23,7 +24,15 @@ export default async function SubLayout({ children }: { children: React.ReactNod
       <main className="page">
         <PaperworkBanner status={p.paper} />
         {children}
+        {(p.company.phone || p.company.email) && (
+          <p className="small muted no-print sub-help">
+            Questions? {p.company.phone && <>Call {p.company.name ? `${p.company.name} at ` : ""}<a href={`tel:${p.company.phone.replace(/[^\d+]/g, "")}`}>{p.company.phone}</a></>}
+            {p.company.phone && p.company.email ? " or email " : ""}
+            {p.company.email && <>{p.company.phone ? "" : "Email "}<a href={`mailto:${p.company.email}`}>{p.company.email}</a></>}
+          </p>
+        )}
       </main>
+      <KeepForm />
       <Presence />
     </div>
   );

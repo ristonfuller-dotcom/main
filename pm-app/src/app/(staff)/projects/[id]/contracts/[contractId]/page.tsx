@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { loadContract } from "@/lib/contract";
 import { ContractDoc, ContractStatus } from "@/components/ContractDoc";
 import { ContractForm } from "@/components/ContractForm";
+import { CompanyMissing } from "@/components/CompanyMissing";
 import { PrintButton } from "@/components/PrintButton";
 import { ContractChanges, changesTotal, type ContractChange } from "@/components/ContractChanges";
 import { addSubChangeOrder, sendContract } from "../../../contract-actions";
@@ -42,6 +43,7 @@ export default async function StaffContractPage({
       </div>
       {error && <p className="error no-print">{error}</p>}
       {ok && <p className="success no-print">{ok}</p>}
+      {draft && <CompanyMissing />}
       <div className="no-print">
         {draft ? (
           <section className="notice" style={{ marginBottom: "1rem" }}>

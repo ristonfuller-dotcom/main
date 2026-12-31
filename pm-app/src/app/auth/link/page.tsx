@@ -2,7 +2,8 @@ import Link from "next/link";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { safePath } from "@/lib/form";
-import { isOnline, passwordProblem, peekLink, redeemLoginLink, setPassword } from "@/lib/local/online";
+import { getProfile } from "@/lib/auth";
+import { isOnline, linkTarget, passwordProblem, peekLink, redeemLoginLink, setPassword } from "@/lib/local/online";
 import { LINK_COOKIE } from "@/lib/supabase/middleware";
 
 export const metadata = { title: "Sign in" };
@@ -40,6 +41,11 @@ export default async function LinkPage({
   const { bad, error } = await searchParams;
   const t = (await cookies()).get(LINK_COOKIE)?.value;
   const info = !bad && isOnline() && t ? await peekLink(t) : null;
+  // Opening the same email again is normal. Already signed in as that person: go
+  // straight there. Otherwise sign in, and still land on what the email was about.
+  const target = isOnline() && t && !info?.needsPassword ? await linkTarget(t) : null;
+  if (target && (await getProfile())?.email?.toLowerCase() === target.email) redirect(safePath(target.next));
+  const next = target ? `next=${encodeURIComponent(safePath(target.next))}` : "";
   return (
     <main className="auth-page">
       <div className="card auth-card">
@@ -71,9 +77,9 @@ export default async function LinkPage({
           </form>
         ) : (
           <>
-            <p className="error">This link has been used or has expired.</p>
-            <Link className="btn primary" href="/login">Go to sign in</Link>
-            <Link className="small" href="/login?forgot=1">Email me a new link to set my password</Link>
+            <p className="error">This link was already used or has expired. Sign in with your email and password instead.</p>
+            <Link className="btn primary" href={`/login${next && `?${next}`}`}>Go to sign in</Link>
+            <p className="small" style={{ marginBottom: 0 }}><Link href={`/login?forgot=1${next && `&${next}`}`}>No password yet, or forgot it? Email me a new link</Link></p>
           </>
         )}
       </div>
