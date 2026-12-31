@@ -2,9 +2,10 @@
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/sub-emails", () => ({ emailInvoiceStatus: vi.fn() }));
-vi.mock("@/lib/qbo", () => ({ billPayload: () => ({}), invoicePayload: () => ({}), qboClient: vi.fn() }));
+vi.mock("@/lib/qbo", () => ({ billPayload: () => ({}), invoicePayload: () => ({}), qboClient: vi.fn(), qboConfig: vi.fn() }));
 
-import { gatherBills, pullPaymentsFromQuickBooks } from "@/lib/qbo-sync";
+import { autoSendBills, gatherBills, pullPaymentsFromQuickBooks, sentToQuickBooks } from "@/lib/qbo-sync";
+import { qboClient, qboConfig } from "@/lib/qbo";
 
 type Res = { data: unknown[] | null; error: { message: string } | null };
 /** A stand-in for the database: each table answers with a fixed result and records inserts. */
@@ -86,5 +87,64 @@ describe("QuickBooks never makes the same thing twice", () => {
     const r = await pullPaymentsFromQuickBooks(db as never, qb as never);
     expect(calls).toEqual([["record_qbo_payment", expect.objectContaining({ p_invoice: "inv1", p_paid_total: 750 })]]);
     expect(r).toEqual({ bills: 0, invoices: 0, errors: [] });
+  });
+});
+
+describe("Sending a bill when it's approved", () => {
+  const world = (on: boolean) => {
+    const posts: string[] = [];
+    const links: Record<string, unknown>[] = [];
+    const inv = (id: string) => ({ id, sub_id: "s1", project_id: "p1", amount: 100, invoice_date: "2026-12-01", status: "approved" });
+    const db = fakeDb({
+      sub_invoices: { data: [inv("a"), inv("older")], error: null },
+      subs: { data: [{ id: "s1", name: "Example Electric" }], error: null },
+      projects: { data: [{ id: "p1", name: "Example job" }], error: null },
+    }) as unknown as { from: (t: string) => Record<string, unknown>; rpc?: unknown };
+    const from = db.from.bind(db);
+    db.from = (t) => Object.assign(from(t), { upsert: (row: Record<string, unknown>) => (links.push(row), Promise.resolve({ error: null })) });
+    db.rpc = async () => ({ data: { connected: true, auto_send_bills: on } });
+    vi.mocked(qboConfig).mockReturnValue({ sandbox: false } as never);
+    vi.mocked(qboClient).mockResolvedValue({
+      conn: { expense_account: "Subs" },
+      byName: async () => "7",
+      findOrCreate: async () => "1",
+      findOrCreateJob: async () => "2",
+      call: async (_m: string, path: string) => (posts.push(path), { Bill: { Id: "55" } }),
+    } as never);
+    return { db: db as never, posts, links };
+  };
+
+  it("sends only the bill just approved, and only when it's turned on", async () => {
+    const off = world(false);
+    expect(await autoSendBills(off.db, ["a"], true)).toBeNull();
+    expect(off.posts).toEqual([]);
+    const on = world(true);
+    expect(await autoSendBills(on.db, ["a"], true)).toEqual({ ok: true, note: "Sent to QuickBooks." });
+    expect(on.posts).toEqual(["/bill"]);
+    expect(on.links).toMatchObject([{ local_id: "a", qbo_id: "55" }]);
+  });
+
+  it("sends nothing to a practice company or for crew", async () => {
+    const w = world(true);
+    expect((await autoSendBills(w.db, ["a"], false))?.note).toMatch(/owner/);
+    vi.mocked(qboConfig).mockReturnValue({ sandbox: true } as never);
+    expect(await autoSendBills(w.db, ["a"], true)).toBeNull();
+    expect(w.posts).toEqual([]);
+  });
+
+  it("never throws when QuickBooks is down, so the approval still finishes", async () => {
+    const w = world(true);
+    vi.mocked(qboClient).mockRejectedValue(new Error("QuickBooks is down."));
+    expect(await autoSendBills(w.db, ["a"], true)).toMatchObject({ ok: false, note: expect.stringMatching(/Approved, but/) });
+  });
+});
+
+describe("Rejecting a bill that already went to QuickBooks", () => {
+  it("says to delete it there, and stays quiet when it never went", async () => {
+    const db = (res: Res) => fakeDb({ qbo_links: res });
+    expect(await sentToQuickBooks(db({ data: [{ qbo_id: "55" }], error: null }), "a")).toMatch(/Delete it there/);
+    expect(await sentToQuickBooks(db({ data: [{ qbo_id: null }], error: null }), "a")).toBeNull();
+    expect(await sentToQuickBooks(db({ data: [], error: null }), "a")).toBeNull();
+    expect(await sentToQuickBooks(db({ data: null, error: { message: "timeout" } }), "a")).toMatch(/Couldn't check/);
   });
 });
