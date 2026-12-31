@@ -571,6 +571,14 @@ input, select, textarea { border: 1.5px solid #9a9993; border-radius: 3px; }
 .plain-list { list-style: none; margin: 0; padding: 0; }
 .plain-list li { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.6rem 0; border-top: 1px solid var(--border, #ddd); }
 .plain-list li:first-child { border-top: 0; }
+.date-ask { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: flex-start; }
+.date-ask details[open] { flex-basis: 100%; }
+.date-ask details > form { margin-top: 0.5rem; }
+.date-ask summary.btn { list-style: none; }
+.date-ask summary.btn::marker { content: ""; }
+.date-ask summary.btn::-webkit-details-marker { display: none; }
+.date-yes { color: var(--good); font-weight: 700; }
+.date-no { color: var(--bad); font-weight: 700; }
 .late { color: var(--bad); font-weight: 700; }
 .item-cards { list-style: none; margin: 0 0 1rem; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 0.75rem; }
 .item-cards > li.card { margin: 0; display: flex; flex-direction: column; gap: 0.5rem; }
@@ -603,7 +611,11 @@ a.sub-money:hover .stat { border-color: var(--gold); }
 .waiver-open[open] > summary { display: none; }
 @media (max-width: 640px) {
   .todo { grid-template-columns: 2rem minmax(0, 1fr); }
-  .todo > .btn { grid-column: 1 / -1; text-align: center; }
+  .todo > .btn, .todo > .date-ask { grid-column: 1 / -1; text-align: center; }
+  .date-ask { width: 100%; }
+  .date-ask > * { flex: 1 1 auto; }
+  .date-ask .btn { width: 100%; display: flex; align-items: center; justify-content: center; white-space: nowrap; padding-inline: 0.6rem; }
+  .date-ask label { text-align: left; }
   .plain-list li { flex-wrap: wrap; }
 }
 /* On Home the red step 1 already says it: don't stack a second red box above it. */

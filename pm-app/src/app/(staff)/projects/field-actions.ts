@@ -113,6 +113,17 @@ export async function setTaskDates(projectId: string, id: string, start: string,
   return {};
 }
 
+/** The sub said yes by phone or text: mark these dates confirmed for them. */
+export async function confirmForSub(projectId: string, id: string, start: string, end: string): Promise<{ error?: string }> {
+  await requireStaff();
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("answer_task_dates", { p_task_id: id, p_start: start, p_end: end, p_can_make_it: true });
+  if (error) return { error: error.message };
+  revalidatePath(`/projects/${projectId}/schedule`);
+  revalidatePath("/today");
+  return {};
+}
+
 /** Running late: add days to one task. Only the tasks waiting on it move. */
 export async function delayTask(fd: FormData) {
   await requireStaff();

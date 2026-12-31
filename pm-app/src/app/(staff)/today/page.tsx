@@ -13,6 +13,7 @@ import { setWaitingDone } from "../waiting/actions";
 import { GoodNightButton } from "@/components/MorningGreeting";
 import { greetingFiles } from "@/lib/files";
 import { guessJob } from "@/lib/guess-job";
+import { answerState, type DateAnswer } from "@/lib/task-answers";
 import { orderWhy, type OrderFields } from "@/lib/order-ahead";
 import { dueBy, myList, needsAttention } from "@/lib/today";
 import { loadBudget } from "@/lib/budget";
@@ -40,7 +41,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
 
   // Open items, plus ones finished since yesterday (for "Done today").
   const since = new Date(Date.now() - 2 * 86400000).toISOString();
-  const [projects, openTodos, doneTodos, tasks, subInv, sels, scopes, bids, cos, cinv, draws, subs, contracts, totals, waitQ, profiles, ownerReqs, extraAsks] = await Promise.all([
+  const [projects, openTodos, doneTodos, tasks, subInv, sels, scopes, bids, cos, cinv, draws, subs, contracts, totals, waitQ, profiles, ownerReqs, extraAsks, dateAnswers, subLogins] = await Promise.all([
     supabase.from("projects").select("id, name, status, target_date").order("name"),
     supabase.from("todos").select("*").is("done_at", null).order("created_at"),
     supabase.from("todos").select("*").gte("done_at", since).order("created_at"),
@@ -60,6 +61,8 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
     supabase.from("profiles").select("id, email, full_name").in("role", ["owner", "crew"]),
     supabase.from("owner_requests").select("project_id, kind, title").eq("status", "open").order("created_at"),
     supabase.from("sub_extra_requests").select("id, amount").eq("status", "open"),
+    supabase.from("task_date_answers").select("task_id, sub_id, start_date, end_date, can_make_it, note, by_office"),
+    supabase.from("profiles").select("sub_id").eq("role", "sub"),
   ]);
   const jobs = (projects.data ?? []) as { id: string; name: string; status: ProjectStatus; target_date: string | null }[];
   const jobName = new Map(jobs.map((j) => [j.id, j.name]));
@@ -87,6 +90,16 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   const starting = allTasks.filter((t) => t.start_date > today && t.start_date <= in3);
   const late = allTasks.filter((t) => t.end_date < today);
 
+  // Did the sub say yes to a start in the next few days? Quiet for subs who can't answer yet (no portal login).
+  const answerOf = new Map(((dateAnswers.data ?? []) as DateAnswer[]).map((a) => [a.task_id, a]));
+  const canAnswer = new Set(((subLogins.data ?? []) as { sub_id: string | null }[]).map((p) => p.sub_id));
+  const datesTag = (t: (typeof allTasks)[number]) => {
+    const s = answerState(t, answerOf.get(t.id), today);
+    if (s === "yes") return <span className="date-yes"> · ✓ confirmed</span>;
+    if (s === "no") return <span className="date-no"> · can&apos;t make it</span>;
+    return s && canAnswer.has(t.sub_id) ? <span className="muted"> · not confirmed</span> : null;
+  };
+
   // Approved bills the pay checklist still holds back (waiver, paperwork, contract).
   const approvedIds = ((subInv.data ?? []) as R[]).filter((v) => v.status === "approved").map((v) => v.id as string);
   const blockers = approvedIds.length ? await payBlockers(supabase, approvedIds) : new Map<string, string[]>();
@@ -100,6 +113,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
     subInvoices: subInv.data as R[] | null, extraAsks: extraAsks.data as R[] | null, selections: sels.data as R[] | null, scopes: scopes.data as R[] | null,
     bids: bids.data as R[] | null, contracts: contracts.data as R[] | null, changeOrders: cos.data as R[] | null,
     clientInvoices: cinv.data as R[] | null, ownerRequests: ownerReqs.data as R[] | null, draws: draws.data as R[] | null, subs: subs.data as R[] | null,
+    tasks: allTasks, dateAnswers: dateAnswers.data as DateAnswer[] | null,
   });
 
   // Every job at a glance.
@@ -353,7 +367,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
             <ul className="needs">
               {late.map((t) => <li key={t.id} className="bad"><Link href={`/projects/${t.project_id}/schedule`}>Late: {t.name}, was due {date(t.end_date)} ({jobName.get(t.project_id)})</Link></li>)}
               {onNow.map((t) => <li key={t.id}><Link href={`/projects/${t.project_id}/schedule`}>Now: {t.name}{t.sub_id ? `, ${subName.get(t.sub_id)}` : ""} ({jobName.get(t.project_id)}), until {date(t.end_date)}</Link></li>)}
-              {starting.map((t) => <li key={t.id}><Link href={`/projects/${t.project_id}/schedule`}>{dayName(t.start_date)}: {t.name} starts{t.sub_id ? `, ${subName.get(t.sub_id)}` : ""} ({jobName.get(t.project_id)})</Link></li>)}
+              {starting.map((t) => <li key={t.id}><Link href={`/projects/${t.project_id}/schedule`}>{dayName(t.start_date)}: {t.name} starts{t.sub_id ? `, ${subName.get(t.sub_id)}` : ""} ({jobName.get(t.project_id)}){datesTag(t)}</Link></li>)}
             </ul>
           )}
         </section>

@@ -10,6 +10,8 @@ import { ownerBehind, ownerRows, type ShareRow } from "@/lib/owner-schedule";
 import { clientFeaturesOn } from "@/lib/settings";
 import { criticalPath, isDated, jobProgress } from "@/lib/schedule";
 import { ProjectHeader } from "@/components/ProjectHeader";
+import { SubDates } from "@/components/SubDates";
+import { answerState, type DateAnswer } from "@/lib/task-answers";
 import { OrderAhead } from "@/components/OrderAhead";
 import { TaskDates } from "@/components/TaskDates";
 import { TaskPercent } from "@/components/TaskPercent";
@@ -25,16 +27,23 @@ export default async function SchedulePage({ params, searchParams }: { params: P
   const supabase = await createClient();
   const { data: project } = await supabase.from("projects").select("id, name").eq("id", id).maybeSingle();
   if (!project) notFound();
-  const [{ data: rows }, { data: subs }, { data: shares }, clientsOn, { data: orders }] = await Promise.all([
+  const [{ data: rows }, { data: subs }, { data: shares }, clientsOn, { data: answers }, { data: logins }, { data: orders }] = await Promise.all([
     supabase.from("schedule_tasks").select("*").eq("project_id", id).order("start_date").order("sort"),
     supabase.from("subs").select("id, name").order("name"),
     supabase.from("owner_schedule").select("*").eq("project_id", id),
     clientFeaturesOn(),
+    supabase.from("task_date_answers").select("task_id, sub_id, start_date, end_date, can_make_it, note, by_office"),
+    supabase.from("profiles").select("sub_id").eq("role", "sub"),
     supabase.from("todos").select("id, order_item, lead_weeks, needed_for_task_id, order_sub_id, due_date, done_at").eq("project_id", id).not("lead_weeks", "is", null).order("done_at", { ascending: false }),
   ]);
   const tasks = (rows ?? []) as Task[];
   const subName = new Map((subs ?? []).map((s) => [s.id as string, s.name as string]));
   const today = todayLocal();
+  // What each sub said about their dates.
+  const answerOf = new Map(((answers ?? []) as DateAnswer[]).map((a) => [a.task_id, a]));
+  const hasLogin = new Set(((logins ?? []) as { sub_id: string | null }[]).map((p) => p.sub_id));
+  const states = tasks.map((t) => answerState(t, answerOf.get(t.id), today)).filter((s) => s !== null);
+  const said = { yes: states.filter((s) => s === "yes").length, no: states.filter((s) => s === "no").length };
   const taskName = new Map(tasks.map((t) => [t.id, t.name]));
   const progress = jobProgress(tasks);
   // The building owner only gets new dates when they're sent (Owner portal tab).
@@ -80,7 +89,14 @@ export default async function SchedulePage({ params, searchParams }: { params: P
                 {slackText(t)}
                 {t.notes ? <div className="small muted">{t.notes}</div> : null}
               </td>
-              <td className="small">{t.sub_id ? subName.get(t.sub_id) : <span className="muted">No sub yet</span>}</td>
+              <td className="small">
+                {t.sub_id ? subName.get(t.sub_id) : <span className="muted">No sub yet</span>}
+                {(() => {
+                  const a = answerOf.get(t.id);
+                  const state = answerState(t, a, today);
+                  return state && <SubDates projectId={id} id={t.id} start={t.start_date} end={t.end_date} state={state} note={a?.note ?? null} byOffice={a?.by_office ?? false} login={hasLogin.has(t.sub_id)} />;
+                })()}
+              </td>
               <td className="nowrap">
                 <TaskDates key={`${t.id}-${t.start_date}-${t.end_date}`} projectId={id} id={t.id} start={t.start_date} end={t.end_date} />
               </td>
@@ -139,6 +155,12 @@ export default async function SchedulePage({ params, searchParams }: { params: P
       {progress !== null && (
         <p className="small" style={{ margin: "0 0 0.5rem" }}>
           <strong>{progress}% complete</strong> <span className="muted">(each task&apos;s % done, weighted by how many days it runs)</span>
+        </p>
+      )}
+      {states.length > 0 && (
+        <p className="small" style={{ margin: "0 0 0.5rem" }}>
+          <strong>Sub dates:</strong> {said.yes} of {states.length} confirmed
+          {said.no > 0 && <span className="date-no"> · {said.no} can&apos;t make it</span>}
         </p>
       )}
       {behind > 0 && (

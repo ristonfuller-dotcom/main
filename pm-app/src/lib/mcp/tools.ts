@@ -8,7 +8,8 @@ import type { Transaction } from "@electric-sql/pglite";
 import { asUser } from "@/lib/local/db";
 import { todayLocal, PROJECT_STATUS_LABEL, type ProjectStatus } from "@/lib/format";
 import { jobProgress, type ProgressTask } from "@/lib/schedule";
-import { myList, needsAttention } from "@/lib/today";
+import { myList, needsAttention, type NeedsInput } from "@/lib/today";
+import { answerState, type AnswerTask, type DateAnswer } from "@/lib/task-answers";
 import { EMAIL_TAG, type EmailState } from "@/lib/email-track";
 import { cleanLink } from "@/lib/waiting";
 import { buildBudget } from "@/lib/budget";
@@ -187,6 +188,8 @@ const getNeedsAttention: Tool = {
         ownerRequests: await q("select project_id, kind, title from public.owner_requests where status = 'open' order by created_at"),
         draws: await q("select id, project_id, number, status, submitted_at from public.draws where status = 'submitted'"),
         subs,
+        tasks: (await q("select id, project_id, sub_id, name, start_date::text as start_date, end_date::text as end_date, status::text as status, percent_complete from public.schedule_tasks where status <> 'done' order by start_date")) as NeedsInput["tasks"],
+        dateAnswers: (await q("select task_id, sub_id, start_date::text as start_date, end_date::text as end_date, can_make_it, note, by_office from public.task_date_answers")) as DateAnswer[],
       });
       const waiting = await rows(
         tx,
@@ -349,7 +352,7 @@ const getSchedule: Tool = {
   name: "get_schedule",
   title: "Schedule",
   description:
-    "Schedule tasks with start and end dates, status, % done, the sub doing it and what it waits on. Filter by job and by a date range (tasks that overlap the range). Leave job out for every job.",
+    "Schedule tasks with start and end dates, status, % done, the sub doing it, whether that sub confirmed the dates (sub_dates) and what it waits on. Filter by job and by a date range (tasks that overlap the range). Leave job out for every job.",
   inputSchema: {
     type: "object",
     properties: {
@@ -383,7 +386,8 @@ const getSchedule: Tool = {
       const tasks = await rows(
         tx,
         `select p.name as job, st.id, st.name, st.start_date, st.end_date, st.status, st.percent_complete, st.waiting_on,
-                st.planned_days, s.name as sub, st.notes
+                st.planned_days, s.name as sub, st.notes, st.sub_id,
+                (select to_jsonb(a) from public.task_date_answers a where a.task_id = st.id) as answer
            from public.schedule_tasks st
            join public.projects p on p.id = st.project_id
            left join public.subs s on s.id = st.sub_id
@@ -392,9 +396,16 @@ const getSchedule: Tool = {
           limit ${MAX_ROWS + 1}`,
         params,
       );
-      return { today: todayLocal(), count: Math.min(tasks.length, MAX_ROWS), more: tasks.length > MAX_ROWS, tasks: tasks.slice(0, MAX_ROWS) };
+      return { today: todayLocal(), count: Math.min(tasks.length, MAX_ROWS), more: tasks.length > MAX_ROWS, tasks: tasks.slice(0, MAX_ROWS).map(({ sub_id, answer, ...t }) => {
+        const a = answer as DateAnswer | null;
+        const state = answerState({ ...t, sub_id } as AnswerTask, a, todayLocal());
+        // Only for work that hasn't started: what the sub said about the dates.
+        return state ? { ...t, sub_dates: SUB_DATES[state], ...(state === "no" && a?.note ? { sub_note: a.note } : {}) } : t;
+      }) };
     }),
 };
+
+const SUB_DATES = { yes: "confirmed", no: "can't make it", moved: "dates moved, not confirmed again", none: "not confirmed" };
 
 const getScheduleChanges: Tool = {
   name: "get_schedule_changes",
