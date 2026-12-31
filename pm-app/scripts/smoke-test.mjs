@@ -145,6 +145,11 @@ try {
   // 2. Subs: paperwork, then bid.
   for (const [email, amount] of [["acme@smoke.test", "42,000"], ["north@smoke.test", "39500"]]) {
     const s = await as(email);
+    // Only bidding so far: no red box about invoices, on any page.
+    for (const p of ["/sub", "/sub/bids", "/sub/money"]) {
+      await s.go(p);
+      check(!/locked|Update your paperwork/i.test(await s.page.innerText("body")), `${email} is only bidding, but ${p} says invoices are locked`);
+    }
     await s.go("/sub/paperwork");
     // North has no employees: one certificate and no workers comp must be enough to bill (step 4).
     const solo = email.startsWith("north");

@@ -17,7 +17,7 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
   const { today } = p;
 
   const steps: Step[] = [];
-  if (p.paper.blocked) {
+  if (p.billingLocked) {
     steps.push({
       key: "paperwork",
       tone: "bad",
