@@ -34,6 +34,40 @@ const ACCOUNTS: [account: string, words: RegExp][] = [
 
 export const TRADE_ACCOUNTS = ACCOUNTS.map(([name]) => name);
 
+/** Bills whose trade isn't known go here, and the other job accounts copy its type. */
+export const CATCH_ALL = "Construction in progress";
+/** Already in QuickBooks: where bills go on a job built for a client, whose costs are expenses, not our building. */
+export const CLIENT_JOB_ACCOUNT = "Subcontractors";
+
+/** Job costs that aren't a sub's trade, and the Job Manager category each one files under. */
+const OTHER_ACCOUNTS: [account: string, category: string][] = [
+  ["Land", "Land & Closing"],
+  ["Lumber and materials", "Lumber & Building Materials"],
+  ["Trusses", "Trusses"],
+  ["Doors and hardware", "Doors & Hardware"],
+  ["Appliances", "Appliances"],
+  ["Permits and engineering", "Permits, Engineering & Inspections"],
+  ["Project management", "Project Management"],
+  ["Construction interest", "Loan Interest"],
+  ["Loan fees", "Loan Closing & Fees"],
+  ["Builders risk insurance", "Insurance"],
+  ["Property tax", "Taxes & Fees"],
+  ["Temp heat and fuel", "Temp Heat & Fuel"],
+  ["Temporary power and utilities", "Utilities (Build)"],
+  ["Dumpsters and cleanup", "Dumpsters & Cleanup"],
+  ["Snow removal", "Snow Removal"],
+  ["HOA dues", "HOA Dues"],
+];
+
+/** Every job cost account: what "Set up job accounts" makes sure QuickBooks has. */
+export const JOB_ACCOUNTS = [...TRADE_ACCOUNTS, ...OTHER_ACCOUNTS.map(([name]) => name)];
+
+/** The Job Manager category for a QuickBooks account name. Names we don't know stay as they are. */
+export function categoryFor(account: string): string {
+  const k = account.trim().toLowerCase();
+  return OTHER_ACCOUNTS.find(([name]) => name.toLowerCase() === k)?.[1] ?? account.trim();
+}
+
 /** The account for one piece of text: the trade it names first ("Plumbing & Heating" is Plumbing). */
 function accountIn(text: string | null | undefined): string | null {
   const t = (text ?? "").toLowerCase();

@@ -18,7 +18,7 @@ export default function Page() {
         </section>
         <section>
           <h2>QuickBooks</h2>
-          <p>If the owner connects QuickBooks Online, Job Manager sends approved subcontractor invoices and client invoices to our own QuickBooks company and reads back the matching vendors, jobs, accounts and payments. It does not share QuickBooks data with other subcontractors or clients beyond the status of their own invoices. It does not give payment information read from QuickBooks to the AI features. The owner can disconnect at any time, which deletes the saved QuickBooks sign-in.</p>
+          <p>If the owner connects QuickBooks Online, Job Manager sends approved subcontractor invoices and client invoices to our own QuickBooks company and reads back the matching vendors, jobs, accounts and payments, plus expenses, bills, vendor credits and journal entries, which it keeps in our job costs. It does not share QuickBooks data with other subcontractors or clients beyond the status of their own invoices. It does not give data read from QuickBooks to the AI features. The owner can disconnect at any time, which deletes the saved QuickBooks sign-in.</p>
         </section>
         <section>
           <h2>Bank details</h2>

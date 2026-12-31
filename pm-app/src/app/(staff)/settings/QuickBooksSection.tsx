@@ -1,12 +1,12 @@
 import { createClient } from "@/lib/supabase/server";
 import { qboConfig } from "@/lib/qbo";
 import { gatherBills, gatherInvoices } from "@/lib/qbo-sync";
-import { TRADE_ACCOUNTS } from "@/lib/qbo-trades";
+import { JOB_ACCOUNTS } from "@/lib/qbo-trades";
 import { readQboNote } from "@/lib/qbo-note";
 import { date } from "@/lib/format";
 import { checkQbo, disconnectQbo, markExportedAsSent, saveQboSettings, sendToQuickBooks, setUpTradeAccounts } from "./qbo-actions";
 
-type Status = { connected: boolean; connected_at?: string; expense_account?: string; income_item?: string; refresh_expires_at?: string; auto_send_bills?: boolean };
+type Status = { connected: boolean; connected_at?: string; expense_account?: string; income_item?: string; refresh_expires_at?: string; auto_send_bills?: boolean; costs_from?: string | null };
 
 export async function QuickBooksSection({ isOwner, params }: { isOwner: boolean; params: Record<string, string | undefined> }) {
   const supabase = await createClient();
@@ -34,9 +34,9 @@ export async function QuickBooksSection({ isOwner, params }: { isOwner: boolean;
         <p className="error">QuickBooks has no {note.missing}. Add it in QuickBooks, or type a name it does have below and press Save.</p>
       )}
       {params.qbo_trades_missing && (
-        <p className="notice">QuickBooks is missing {params.qbo_trades_missing} trade account(s). Press &quot;Set up trade accounts&quot; to add them.</p>
+        <p className="notice">QuickBooks is missing {params.qbo_trades_missing} job account(s). Press &quot;Set up job accounts&quot; to add them.</p>
       )}
-      {params.qbo_trades_made && <p className="success">Trade accounts are set up. Added {params.qbo_trades_made}.</p>}
+      {params.qbo_trades_made && <p className="success">Job accounts are set up. Added {params.qbo_trades_made}.</p>}
       {practice && <p className="notice">Practice mode: this links to a pretend QuickBooks company. Nothing can be sent.</p>}
       {params.qbo === "failed" && <p className="error">Connecting to QuickBooks didn&apos;t work.</p>}
       {sent && <p className="success">Sent {sent[0]} bill(s) and {sent[1]} invoice(s) to QuickBooks.{sent[2] ? ` ${sent[2]} sub invoice(s) paid in QuickBooks are now marked paid here.` : ""}{sent[3] ? ` ${sent[3]} client payment(s) recorded from QuickBooks.` : ""}</p>}
@@ -78,6 +78,11 @@ export async function QuickBooksSection({ isOwner, params }: { isOwner: boolean;
               <form action={saveQboSettings} className="row">
                 <label>Account for sub bills with no known trade<input name="expense_account" defaultValue={st.expense_account} /></label>
                 <label>Product/service for client invoices<input name="income_item" defaultValue={st.income_item} /></label>
+                <label>Bring in costs from QuickBooks dated on or after<input type="date" name="costs_from" defaultValue={st.costs_from ?? ""} /></label>
+                <p className="small muted" style={{ margin: 0, flexBasis: "100%" }}>
+                  Pick the first day you stopped using Yardi. From then on, card charges, checks and bills entered in QuickBooks show up on the job
+                  they&apos;re tagged to, so don&apos;t type them in here too. Blank = off. <a href="/quickbooks-costs">See QuickBooks costs</a>
+                </p>
                 <label className="check">
                   <input type="checkbox" name="auto_send_bills" defaultChecked={!!st.auto_send_bills} />
                   Send each sub bill to QuickBooks when I approve it (turn on after a test bill looks right)
@@ -85,12 +90,13 @@ export async function QuickBooksSection({ isOwner, params }: { isOwner: boolean;
                 <button className="btn">Save</button>
               </form>
               <details>
-                <summary>Trade accounts</summary>
+                <summary>Job accounts</summary>
                 <p className="small muted">
-                  Each sub bill goes to its trade&apos;s account in QuickBooks, tagged to the job. This adds the ones QuickBooks doesn&apos;t have,
-                  with the same account type as &quot;{st.expense_account}&quot;: {TRADE_ACCOUNTS.join(", ")}.
+                  Each sub bill goes to its trade&apos;s account in QuickBooks, tagged to the job. Bills on a job for a client go to
+                  &quot;Subcontractors&quot; instead. This button adds the ones QuickBooks doesn&apos;t have, with the same account type as
+                  &quot;{st.expense_account}&quot;: {JOB_ACCOUNTS.join(", ")}.
                 </p>
-                <form action={setUpTradeAccounts}><button className="btn">Set up trade accounts</button></form>
+                <form action={setUpTradeAccounts}><button className="btn">Set up job accounts</button></form>
               </details>
               <form action={disconnectQbo}><button className="btn danger small">Disconnect</button></form>
             </>

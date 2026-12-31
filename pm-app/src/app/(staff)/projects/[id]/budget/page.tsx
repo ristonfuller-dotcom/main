@@ -10,6 +10,8 @@ import { addCost, deleteBudgetLine, deleteCost, saveBudgetLine, setCostType, set
 import { SelectAll } from "@/components/SelectAll";
 import { ProjectTabs } from "../ProjectTabs";
 import { ProjectedFinal } from "@/components/ProjectedFinal";
+import { qboLink } from "@/lib/qbo-costs";
+import { FreshQuickBooksCosts } from "@/components/FreshQuickBooksCosts";
 import { BASIS_HELP } from "@/lib/forecast";
 
 export const metadata = { title: "Budget and costs" };
@@ -25,6 +27,7 @@ type Cost = {
   amount: number;
   source: string;
   cost_type: string | null;
+  qbo_key: string | null;
 };
 
 const pctOf = (a: number, b: number) => (b > 0 ? `${Math.round((a / b) * 100)}%` : "—");
@@ -106,6 +109,7 @@ export default async function BudgetPage({
         <Link href="/projects">Jobs</Link> / <Link href={`/projects/${id}`}>{project.name}</Link>
       </div>
       <h1>Budget and costs</h1>
+      <FreshQuickBooksCosts />
       <ProjectTabs id={id} active="budget" />
       {error ? <p className="error">{error}</p> : null}
       {ok ? <p className="success">{ok}</p> : null}
@@ -614,6 +618,8 @@ function CostTable({ costs, formId, projectId }: { costs: Cost[]; formId: string
                       ✕
                     </button>
                   </form>
+                ) : c.source === "quickbooks" && c.qbo_key ? (
+                  <a className="small" href={qboLink(c.qbo_key)} target="_blank" rel="noreferrer">QuickBooks</a>
                 ) : (
                   <details>
                     <summary className="small muted">Imported</summary>

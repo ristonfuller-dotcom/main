@@ -5,7 +5,7 @@
 import "server-only";
 import { seal, unseal } from "./qbo-secret";
 import type { createClient } from "./supabase/server";
-import { TRADE_ACCOUNTS } from "./qbo-trades";
+import { CATCH_ALL, CLIENT_JOB_ACCOUNT, JOB_ACCOUNTS } from "./qbo-trades";
 
 type DB = Awaited<ReturnType<typeof createClient>>;
 
@@ -103,7 +103,7 @@ export async function saveConnection(supabase: DB, code: string, realmId: string
   const { error } = await supabase
     .from("qbo_connection")
     .upsert(
-      { id: true, realm_id: seal(realmId, c.clientSecret), ...lockTokens(tokenRow(t), c.clientSecret), connected_at: new Date().toISOString(), ...(sameCompany ? {} : { auto_send_bills: false }) },
+      { id: true, realm_id: seal(realmId, c.clientSecret), ...lockTokens(tokenRow(t), c.clientSecret), connected_at: new Date().toISOString(), ...(sameCompany ? {} : { auto_send_bills: false, costs_from: null }) },
       { onConflict: "id" },
     );
   if (error) throw new Error(error.message);
@@ -149,22 +149,27 @@ export async function checkConnection(supabase: DB): Promise<{ company: string; 
   ] as const) {
     if (!(await qb.findByName(entity, name))) missing.push(`${label} "${name}"`);
   }
-  const have = await qb.accountsNamed(TRADE_ACCOUNTS);
-  return { company: r.CompanyInfo.CompanyName, missing, tradesMissing: TRADE_ACCOUNTS.length - have.size };
+  const have = await qb.accountsNamed(JOB_ACCOUNTS);
+  return { company: r.CompanyInfo.CompanyName, missing, tradesMissing: JOB_ACCOUNTS.length - have.size };
 }
 
 /**
- * Adds the trade accounts QuickBooks doesn't have yet. They get the same type
- * as the account picked for sub bills, so whether they are job expenses or
- * building assets is decided once, there. Changes nothing that exists.
+ * Adds the job accounts QuickBooks doesn't have yet. They get the same type as
+ * the account picked for sub bills: "Construction in progress", a building asset,
+ * because we build to keep. Changes nothing that exists.
  */
 export async function addTradeAccounts(supabase: DB): Promise<{ made: number; wrongType: string[] }> {
   const qb = await qboClient(supabase);
-  const model = await qb.accountByName(qb.conn.expense_account);
-  if (!model) throw new Error(`QuickBooks has no account named "${qb.conn.expense_account}". Type one it has as the account for sub bills, then try again.`);
-  const have = await qb.accountsNamed(TRADE_ACCOUNTS);
   let made = 0;
-  for (const name of TRADE_ACCOUNTS) {
+  let model: Pick<QboAccount, "AccountType" | "AccountSubType"> | null = await qb.accountByName(qb.conn.expense_account);
+  if (!model && qb.conn.expense_account === CATCH_ALL) {
+    model = { AccountType: "Fixed Asset", AccountSubType: "OtherFixedAssets" };
+    await qb.call("POST", "/account", { Name: CATCH_ALL, ...model });
+    made++;
+  }
+  if (!model) throw new Error(`QuickBooks has no account named "${qb.conn.expense_account}". Type one it has as the account for sub bills, then try again.`);
+  const have = await qb.accountsNamed(JOB_ACCOUNTS);
+  for (const name of JOB_ACCOUNTS) {
     if (have.has(name.toLowerCase())) continue;
     await qb.call("POST", "/account", { Name: name, AccountType: model.AccountType, AccountSubType: model.AccountSubType });
     made++;
@@ -222,6 +227,15 @@ export async function qboClient(supabase: DB) {
     const r = await call<{ QueryResponse: Record<string, T[]> }>("GET", `/query?query=${encodeURIComponent(`select * from ${entity} where ${where}`)}`);
     return r.QueryResponse?.[entity] ?? [];
   };
+  /** Every row, a page at a time. */
+  const queryAll = async <T,>(entity: string, where: string): Promise<T[]> => {
+    const out: T[] = [];
+    for (;;) {
+      const page = await query<T>(entity, `${where} ORDERBY Id STARTPOSITION ${out.length + 1} MAXRESULTS 1000`);
+      out.push(...page);
+      if (page.length < 1000) return out;
+    }
+  };
   const esc = (s: string) => s.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
 
   /** Find a vendor or customer by name, or create it. */
@@ -271,12 +285,13 @@ export async function qboClient(supabase: DB) {
     return new Map(rows.map((a) => [a.Name.toLowerCase(), a]));
   };
   const accountByName = async (name: string) => (await accountsNamed([name])).get(name.trim().toLowerCase()) ?? null;
-  /** The account a sub bill posts to: its trade's, or the one picked in Settings when the trade isn't known. */
-  const billAccount = async (trade: string | null): Promise<string> => {
+  /** The account a sub bill posts to: its trade's, or the one picked in Settings when the trade isn't known. Client jobs have their own. */
+  const billAccount = async (trade: string | null, clientJob = false): Promise<string> => {
+    if (clientJob) return byName("Account", CLIENT_JOB_ACCOUNT);
     if (!trade) return byName("Account", conn.expense_account);
     const found = await accountsNamed([conn.expense_account, trade]);
     const own = found.get(trade.toLowerCase());
-    if (!own) throw new Error(`QuickBooks has no "${trade}" account yet. An owner can press "Set up trade accounts" in Settings.`);
+    if (!own) throw new Error(`QuickBooks has no "${trade}" account yet. An owner can press "Set up job accounts" in Settings.`);
     const model = found.get(conn.expense_account.trim().toLowerCase());
     if (!model) throw new Error(`QuickBooks has no account named "${conn.expense_account}". Change it in Settings or add it in QuickBooks.`);
     // Same name, different kind of account (say, an office expense): the bill would land in the wrong part of the books.
@@ -286,16 +301,20 @@ export async function qboClient(supabase: DB) {
     return own.Id;
   };
 
-  return { conn, call, query, findOrCreate, findOrCreateJob, balances, findByName, byName, accountsNamed, accountByName, billAccount };
+  return { conn, call, query, queryAll, findOrCreate, findOrCreateJob, balances, findByName, byName, accountsNamed, accountByName, billAccount };
 }
 
 export type BillInput = { vendor: string; job: string; client?: string | null; date: string; docNumber: string | null; amount: number; description: string };
 export type InvoiceInput = { customer: string; client?: string | null; date: string; dueDate: string | null; docNumber: string; lines: { description: string; amount: number }[] };
 
+export const SENT_NOTE = "Sent by Job Manager";
+
 /** The Bill as QuickBooks wants it: one expense line, tagged to the job (customer) for job costing. */
 export function billPayload(b: BillInput, ids: { vendorId: string; accountId: string; jobCustomerId: string }) {
   return {
     VendorRef: { value: ids.vendorId },
+    // How the cost reader knows this bill is already a cost here, even if the link wasn't saved.
+    PrivateNote: SENT_NOTE,
     TxnDate: b.date,
     ...(b.docNumber ? { DocNumber: b.docNumber.slice(0, 21) } : {}),
     Line: [

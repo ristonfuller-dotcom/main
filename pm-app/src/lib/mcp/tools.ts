@@ -136,6 +136,17 @@ const getMyList: Tool = {
 // Intuit doesn't allow QuickBooks data to reach another company's service, and these tools answer
 // an AI. Once a bill or client invoice is in QuickBooks, whether it's been paid comes from there,
 // so the tools say only "In QuickBooks". The app's own pages still show it.
+const NO_QBO_COSTS = "source <> 'quickbooks'";
+/** What the job totals would be without costs read from QuickBooks. */
+const spentHere = (jobId: string) =>
+  `coalesce((select sum(c.amount) from public.cost_entries c where c.project_id = ${jobId} and c.${NO_QBO_COSTS} and public.cost_counts(c.category, c.cost_type)), 0) as spent`;
+const QBO_COSTS_NOTE =
+  "Some costs on these jobs came from QuickBooks and are left out of every number here, so spent is lower than the app's Budget page. Say so, and point to the Budget page for the full number.";
+/** Only whether there are any: never how many or how much. */
+async function qboCostsNote(tx: Transaction, jobIds: unknown[]): Promise<{ left_out?: string }> {
+  const [r] = await rows(tx, "select exists (select 1 from public.cost_entries where source = 'quickbooks' and project_id = any($1::uuid[])) as yes", [jobIds]);
+  return r?.yes ? { left_out: QBO_COSTS_NOTE } : {};
+}
 const inQuickBooks = (entity: "sub_invoice" | "client_invoice", id: string) =>
   `exists (select 1 from public.qbo_links l where l.entity = '${entity}' and l.local_id = ${id}::text and l.qbo_id is not null and l.qbo_id <> 'csv')`;
 
@@ -222,7 +233,7 @@ const listJobs: Tool = {
       const jobs = await rows(
         tx,
         `select p.id, p.number, p.name, p.status, p.address, c.name as client, p.contract_type, p.start_date, p.target_date,
-                p.contract_price, t.budgeted, t.spent, t.last_log
+                p.contract_price, t.budgeted, ${spentHere("p.id")}, t.last_log
            from public.projects p
            left join public.clients c on c.id = p.client_id
            left join public.project_totals t on t.project_id = p.id
@@ -238,6 +249,7 @@ const listJobs: Tool = {
       const byJob = new Map<string, ProgressTask[]>();
       for (const t of tasks) byJob.set(t.project_id, [...(byJob.get(t.project_id) ?? []), t]);
       return {
+        ...(await qboCostsNote(tx, jobs.map((j) => j.id))),
         count: jobs.length,
         jobs: jobs.map((j) => ({
           ...j,
@@ -269,7 +281,7 @@ const getJob: Tool = {
       const [job] = await rows(
         tx,
         `select p.id, p.number, p.name, p.status, p.address, c.name as client, p.contract_type, p.start_date, p.target_date,
-                p.contract_price, p.notes, t.budgeted, t.spent, t.last_log
+                p.contract_price, p.notes, t.budgeted, ${spentHere("p.id")}, t.last_log
            from public.projects p
            left join public.clients c on c.id = p.client_id
            left join public.project_totals t on t.project_id = p.id
@@ -301,6 +313,7 @@ const getJob: Tool = {
       const budget = await jobBudget(tx, id as string);
       const f = budget.forecast;
       return {
+        ...(await qboCostsNote(tx, [id])),
         today,
         job: { ...job, status: PROJECT_STATUS_LABEL[job.status as ProjectStatus] ?? job.status, link: link(ctx, `/projects/${id}`) },
         projected_final_cost: {
@@ -1048,7 +1061,7 @@ const perSf = (amount: number, sf: number | null) => (sf && sf > 0 ? r2(amount /
 /** One job's budget rows, the same numbers as its Budget page. */
 async function jobBudget(tx: Transaction, projectId: string) {
   const lines = await rows(tx, "select id, name, category, sort, budgeted_cost, committed_cost, source, finished from public.budget_lines where project_id = $1 order by sort, created_at", [projectId]);
-  const costs = await rows(tx, "select budget_line_id, category, cost_type, amount from public.cost_entries where project_id = $1", [projectId]);
+  const costs = await rows(tx, "select budget_line_id, category, cost_type, amount from public.cost_entries where project_id = $1 and source <> 'quickbooks'", [projectId]);
   const drawLines = await rows(
     tx,
     `select dl.budget_line_id, dl.amount from public.draw_lines dl join public.draws d on d.id = dl.draw_id
@@ -1083,10 +1096,11 @@ const getJobCosts: Tool = {
       const vendors = await rows(
         tx,
         `select coalesce(nullif(trim(vendor), ''), 'No vendor') as vendor, sum(amount)::float8 as total, count(*)::int as bills
-           from public.cost_entries where project_id = $1 and public.cost_counts(category, cost_type) group by 1 order by 2 desc limit 15`,
+           from public.cost_entries where project_id = $1 and ${NO_QBO_COSTS} and public.cost_counts(category, cost_type) group by 1 order by 2 desc limit 15`,
         [id],
       );
       return {
+        ...(await qboCostsNote(tx, [id])),
         job: {
           number: p.number,
           name: p.name,
@@ -1195,6 +1209,7 @@ const compareCosts: Tool = {
       const kinds = [...new Set(out.map((o) => pricingGroup(typeOf(o))))];
       const ofKind = <T extends R>(xs: T[], k: string) => xs.filter((o) => pricingGroup(typeOf(o)) === k);
       return {
+        ...(await qboCostsNote(tx, jobs.map((j) => j.id))),
         jobs: out,
         average_total_per_sf: mixed ? null : avg(withTotal.map((o) => o.total_per_sf)),
         ...(category ? { category, average_category_per_sf: mixed ? null : avg(withCat.map((o) => o.category_per_sf)), jobs_with_category: withCat.length } : {}),

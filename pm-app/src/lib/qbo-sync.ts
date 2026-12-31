@@ -139,7 +139,7 @@ async function sendBills(supabase: DB, qb: Awaited<ReturnType<typeof qboClient>>
       }
       let qboId: string;
       try {
-        const accountId = await qb.billAccount(b.tradeAccount);
+        const accountId = await qb.billAccount(b.tradeAccount, !!b.client);
         const vendorId = await qb.findOrCreate("Vendor", b.vendor);
         const jobCustomerId = await qb.findOrCreateJob(b.job, b.client ?? null);
         const r = await qb.call<{ Bill: { Id: string } }>("POST", "/bill", billPayload(b, { vendorId, accountId, jobCustomerId }), qboRequestId("sub_invoice", b.id));
