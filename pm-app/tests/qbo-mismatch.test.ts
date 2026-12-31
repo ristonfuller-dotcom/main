@@ -64,6 +64,10 @@ describe("comparing a bill with QuickBooks", () => {
     expect(off).toHaveLength(1);
     expect(off[0].kind).toBe("fix");
   });
+  it("says to void a payment that came back, instead of just bringing it in", () => {
+    expect(find([our({ cameBack: true })], [bill({ Balance: 0 })])).toMatchObject([{ kind: "paid", problem: expect.stringMatching(/came back/), fix: expect.stringMatching(/^Void/) }]);
+    expect(find([our({ cameBack: true })], [bill()])).toEqual([]);
+  });
   it("catches the same bill twice, but not two bills that only look alike", () => {
     expect(find([our()], [bill(), bill({ Id: "10" })])).toMatchObject([{ qbo_id: "10", problem: expect.stringMatching(/twice/) }]);
     expect(find([our()], [bill(), bill({ Id: "10", DocNumber: "102" })])).toEqual([]);
@@ -96,6 +100,7 @@ describe("reading, saving and showing it", () => {
   let books: BookBill[] = [];
   let calls: { method: string; query: string }[] = [];
   let down = false;
+  let payments: unknown[] = [];
   let sent = "";
   let elsewhere = "";
 
@@ -107,6 +112,7 @@ describe("reading, saving and showing it", () => {
       if (down) return Response.json({ Fault: { Error: [{ Message: "Down" }] } }, { status: 500 });
       const answer: Record<string, unknown[]> = {
         Bill: query.includes("Id IN") ? books.filter((b) => query.includes(`'${b.Id}'`)) : books,
+        BillPayment: payments,
         Vendor: [{ Id: "70", DisplayName: "Example Paving" }],
         Customer: [{ Id: "50", DisplayName: "Example job" }],
       };
@@ -186,5 +192,25 @@ describe("reading, saving and showing it", () => {
     const r = await pullPaymentsFromQuickBooks(db, await qboClient(db));
     expect(r.bills).toBe(0);
     expect(await q("select status from public.sub_invoices where id = $1", [sent])).toEqual([{ status: "approved" }]);
+  });
+
+  it("doesn't bring back a payment that bounced, only the one that replaced it", async () => {
+    const db = await as("owner@example.com");
+    await q("update public.company_settings set require_paperwork = false, require_pay_waivers = false");
+    expect((await db.from("sub_invoices").update({ status: "paid", paid_date: "2027-01-06", paid_ref: "100" }).eq("id", sent)).error).toBeNull();
+    expect((await db.rpc("payment_came_back", { p_invoice_id: sent, p_note: "NSF" })).error).toBeNull();
+    books = [bill({ Balance: 0 })];
+    const paidOn = (day: string, no: string) => ({ Id: no, TxnDate: day, DocNumber: no, PayType: "Check", Line: [{ LinkedTxn: [{ TxnId: "9", TxnType: "Bill" }] }] });
+    const returned = await q<{ d: string }>("select (payment_returned_at::date + 1)::text as d from public.sub_invoices where id = $1", [sent]);
+    payments = [paidOn("2026-01-06", "100")];
+    await checkMismatches(db);
+    expect(await list()).toMatchObject([{ problem: expect.stringContaining("came back") }]);
+    const old = await pullPaymentsFromQuickBooks(db, await qboClient(db));
+    expect(old.bills).toBe(0);
+    expect(old.errors.join()).toMatch(/Void that payment/);
+    payments = [paidOn(returned[0].d, "101")];
+    expect((await pullPaymentsFromQuickBooks(db, await qboClient(db))).bills).toBe(1);
+    expect(await checkMismatches(db)).toBe(0);
+    expect(await q("select status, paid_ref from public.sub_invoices where id = $1", [sent])).toEqual([{ status: "paid", paid_ref: "101" }]);
   });
 });

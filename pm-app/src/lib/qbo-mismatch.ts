@@ -31,6 +31,8 @@ export type OurBill = {
   status: string;
   /** Its bill in QuickBooks; null = never sent. */
   qboId: string | null;
+  /** Its payment bounced or was returned, and it hasn't been marked paid again since. */
+  cameBack?: boolean;
   /** Why the last try to send it failed. */
   sendError: string | null;
 };
@@ -149,11 +151,11 @@ export function findMismatches({ ours, orphans, theirs, vendorIds, jobIds, autoS
       problems.push(`Marked paid here, but QuickBooks still shows ${money(owed)} owed.`);
       fixes.push("Record the payment in QuickBooks.");
     } else if (o.status === "approved" && owed <= 0) {
-      problems.push("Paid in QuickBooks, but not marked paid here.");
+      problems.push(o.cameBack ? "Its payment came back, but QuickBooks shows it paid." : "Paid in QuickBooks, but not marked paid here.");
       // Bringing it in marks the whole amount here paid, so a different amount gets sorted out first.
       if (total === o.amount) {
         kind = "paid";
-        fixes.push("Bring in the payment.");
+        fixes.push(o.cameBack ? "Void the payment that came back in QuickBooks. If you already paid it again, bring in the new payment." : "Bring in the payment.");
       } else fixes.push("Then bring in the payment.");
     } else if (o.status === "approved" && owed < total) {
       problems.push(`QuickBooks shows ${money(cents(total - owed))} of ${money(total)} already paid.`);
@@ -187,7 +189,7 @@ export async function checkMismatches(supabase: DB): Promise<number | null> {
   const picked = new Set(st.job_ids ?? []);
 
   const [invRes, subRes, jobRes, linkRes] = await Promise.all([
-    supabase.from("sub_invoices").select("id, sub_id, project_id, invoice_no, invoice_date, amount, retainage_held, status"),
+    supabase.from("sub_invoices").select("id, sub_id, project_id, invoice_no, invoice_date, amount, retainage_held, status, payment_returned_at"),
     supabase.from("subs").select("id, name"),
     supabase.from("projects").select("id, name"),
     supabase.from("qbo_links").select("local_id, qbo_id, error").eq("entity", "sub_invoice"),
@@ -212,6 +214,7 @@ export async function checkMismatches(supabase: DB): Promise<number | null> {
         amount: cents(Number(i.amount) - Number(i.retainage_held ?? 0)),
         status: i.status as string,
         qboId: link?.qbo_id ?? null,
+        cameBack: i.status === "approved" && !!i.payment_returned_at,
         sendError: link?.error ?? null,
       };
     })
