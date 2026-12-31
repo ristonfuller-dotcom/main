@@ -648,7 +648,7 @@ d("database rules", () => {
       const [p] = await as<{ id: string }>(crew, "insert into projects (name) values ('Paperwork job') returning id");
       const [s] = await as<{ id: string }>(crew, "insert into subs (name, email) values ('Nome Siding', 'n@siding.com') returning id");
       const n = await signUp("n@siding.com");
-      const [c] = await as<{ id: string }>(crew, "insert into subcontracts (project_id, sub_id, title, amount) values ($1, $2, 'Siding', 9000) returning id", [p.id, s.id]);
+      const [c] = await as<{ id: string }>(crew, "insert into subcontracts (project_id, sub_id, title, amount, sent_at) values ($1, $2, 'Siding', 9000, now()) returning id", [p.id, s.id]);
       const bill = (no = "S-1") => as(n, "select submit_sub_invoice($1, $2, null, 1000, null)", [c.id, no]);
       await expect(bill()).rejects.toThrow(/Liability insurance certificate.*Workers comp.*W-9/);
       // Staff can still enter one for them.

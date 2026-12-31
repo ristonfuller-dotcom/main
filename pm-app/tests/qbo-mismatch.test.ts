@@ -123,7 +123,7 @@ describe("reading, saving and showing it", () => {
     const [{ id: sub }] = await q<{ id: string }>("insert into public.subs (name) values ('Example Paving') returning id");
     const add = async (job: string) => {
       const [{ id: p }] = await q<{ id: string }>("insert into public.projects (name, status) values ($1, 'active') returning id", [job]);
-      const [{ id: c }] = await q<{ id: string }>("insert into public.subcontracts (project_id, sub_id, title, amount, signed_at) values ($1, $2, 'Paving', 5000, now()) returning id", [p, sub]);
+      const [{ id: c }] = await q<{ id: string }>("insert into public.subcontracts (project_id, sub_id, title, amount, sent_at, signed_at) values ($1, $2, 'Paving', 5000, now(), now()) returning id", [p, sub]);
       const [{ id }] = await q<{ id: string }>("insert into public.sub_invoices (subcontract_id, sub_id, project_id, invoice_no, invoice_date, amount, retainage_held, status) values ($1, $2, $3, '101', '2027-01-05', 1100, 100, 'approved') returning id", [c, sub, p]);
       return { p, id };
     };
