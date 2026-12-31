@@ -9,6 +9,7 @@ type DB = Awaited<ReturnType<typeof createClient>>;
 
 export const QBO_AUTH_URL = "https://appcenter.intuit.com/connect/oauth2";
 export const QBO_TOKEN_URL = "https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer";
+export const QBO_REVOKE_URL = "https://developer.api.intuit.com/v2/oauth2/tokens/revoke";
 const MINOR_VERSION = "75";
 
 export function qboConfig() {
@@ -21,6 +22,7 @@ export function qboConfig() {
     clientId,
     clientSecret,
     redirectUri,
+    sandbox,
     apiBase: sandbox ? "https://sandbox-quickbooks.api.intuit.com" : "https://quickbooks.api.intuit.com",
   };
 }
@@ -38,6 +40,11 @@ export function authorizeUrl(state: string): string {
   return `${QBO_AUTH_URL}?${q}`;
 }
 
+/** Intuit support asks for the intuit_tid of a failed call. Never log tokens or bodies we sent. */
+function logQboError(what: string, res: Response, why: string) {
+  console.error(`[qbo] ${what} failed: ${res.status} intuit_tid=${res.headers.get("intuit_tid") ?? "none"} ${why}`);
+}
+
 type TokenResponse = { access_token: string; refresh_token: string; expires_in: number; x_refresh_token_expires_in?: number };
 
 async function tokenRequest(body: Record<string, string>): Promise<TokenResponse> {
@@ -52,7 +59,15 @@ async function tokenRequest(body: Record<string, string>): Promise<TokenResponse
     },
     body: new URLSearchParams(body),
   });
-  if (!res.ok) throw new Error(`QuickBooks sign-in failed (${res.status}): ${(await res.text()).slice(0, 200)}`);
+  if (!res.ok) {
+    const why = (await res.text()).slice(0, 200);
+    logQboError("sign-in", res, why);
+    // The saved sign-in ran out or was turned off in QuickBooks: trying again won't help, connecting again will.
+    if (body.grant_type === "refresh_token" && why.includes("invalid_grant")) {
+      throw new Error("QuickBooks needs you to connect again. Go to Settings, QuickBooks Online, and press Connect again.");
+    }
+    throw new Error(`QuickBooks sign-in failed (${res.status}): ${why}`);
+  }
   return (await res.json()) as TokenResponse;
 }
 
@@ -77,6 +92,48 @@ export async function saveConnection(supabase: DB, code: string, realmId: string
   if (error) throw new Error(error.message);
 }
 
+/** Turn the link off at Intuit and here. Always forgets the saved sign-in here, even if Intuit doesn't answer. */
+export async function removeConnection(supabase: DB): Promise<{ revoked: boolean }> {
+  const c = qboConfig();
+  const { data } = await supabase.from("qbo_connection").select("refresh_token").maybeSingle();
+  let revoked = false;
+  if (c && data?.refresh_token) {
+    try {
+      const res = await fetch(QBO_REVOKE_URL, {
+        method: "POST",
+        headers: {
+          Authorization: `Basic ${Buffer.from(`${c.clientId}:${c.clientSecret}`).toString("base64")}`,
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({ token: data.refresh_token }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      revoked = res.ok;
+      if (!res.ok) logQboError("disconnect", res, "");
+    } catch (e) {
+      console.error("[qbo] disconnect failed:", (e as Error).message);
+    }
+  }
+  const { error } = await supabase.from("qbo_connection").delete().eq("id", true);
+  if (error) throw new Error(error.message);
+  return { revoked };
+}
+
+/** Reads only: which company this is, and whether the names bills and invoices will use exist there. */
+export async function checkConnection(supabase: DB): Promise<{ company: string; missing: string[] }> {
+  const qb = await qboClient(supabase);
+  const r = await qb.call<{ CompanyInfo: { CompanyName: string } }>("GET", `/companyinfo/${qb.conn.realm_id}`);
+  const missing: string[] = [];
+  for (const [entity, name, label] of [
+    ["Account", qb.conn.expense_account, "expense account"],
+    ["Item", qb.conn.income_item, "product/service"],
+  ] as const) {
+    if (!(await qb.findByName(entity, name))) missing.push(`${label} "${name}"`);
+  }
+  return { company: r.CompanyInfo.CompanyName, missing };
+}
+
 type Conn = { realm_id: string; access_token: string; refresh_token: string; access_expires_at: string; expense_account: string; income_item: string };
 
 async function connection(supabase: DB): Promise<Conn> {
@@ -86,7 +143,8 @@ async function connection(supabase: DB): Promise<Conn> {
   if (new Date(conn.access_expires_at).getTime() > Date.now()) return conn;
   const t = await tokenRequest({ grant_type: "refresh_token", refresh_token: conn.refresh_token });
   const row = tokenRow(t);
-  await supabase.from("qbo_connection").update(row).eq("id", true);
+  const { error } = await supabase.from("qbo_connection").update(row).eq("id", true);
+  if (error) console.error("[qbo] could not save the renewed sign-in:", error.message);
   return { ...conn, ...row };
 }
 
@@ -109,6 +167,7 @@ export async function qboClient(supabase: DB) {
     const json = (await res.json().catch(() => ({}))) as { Fault?: { Error?: { Message?: string; Detail?: string }[] } } & T;
     if (!res.ok || json.Fault) {
       const e = json.Fault?.Error?.[0];
+      logQboError(`${method} ${path.split("?")[0]}`, res, e?.Message ?? "");
       throw new Error(`QuickBooks: ${e?.Message ?? res.status}${e?.Detail ? ` (${e.Detail})` : ""}`);
     }
     return json;
@@ -153,13 +212,15 @@ export async function qboClient(supabase: DB) {
     }
     return out;
   };
+  const findByName = async (entity: "Account" | "Item", name: string): Promise<string | null> =>
+    (await query<{ Id: string }>(entity, `Name = '${esc(name)}'`))[0]?.Id ?? null;
   const byName = async (entity: "Account" | "Item", name: string): Promise<string> => {
-    const found = await query<{ Id: string }>(entity, `Name = '${esc(name)}'`);
-    if (!found[0]) throw new Error(`QuickBooks has no ${entity.toLowerCase()} named "${name}". Change it in Settings or add it in QuickBooks.`);
-    return found[0].Id;
+    const id = await findByName(entity, name);
+    if (!id) throw new Error(`QuickBooks has no ${entity.toLowerCase()} named "${name}". Change it in Settings or add it in QuickBooks.`);
+    return id;
   };
 
-  return { conn, call, query, findOrCreate, findOrCreateJob, balances, byName };
+  return { conn, call, query, findOrCreate, findOrCreateJob, balances, findByName, byName };
 }
 
 export type BillInput = { vendor: string; job: string; client?: string | null; date: string; docNumber: string | null; amount: number; description: string };
