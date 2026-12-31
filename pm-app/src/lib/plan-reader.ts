@@ -124,6 +124,11 @@ function explain(e: unknown): string {
   if (e instanceof Anthropic.AuthenticationError || e instanceof Anthropic.PermissionDeniedError) return "The Anthropic API key wasn't accepted.";
   if (e instanceof Anthropic.RateLimitError) return "Anthropic is limiting how much can be read right now. Wait a few minutes and try again.";
   if (e instanceof Anthropic.APIConnectionError) return "Lost the connection to Anthropic. Try again.";
-  if (e instanceof Anthropic.APIError && (e.status === 400 || e.status === 413)) return "Claude couldn't open those plans. They may be locked with a password or have too many pages (600 at most). Try fewer or smaller files.";
+  if (e instanceof Anthropic.APIError && (e.status === 400 || e.status === 413)) {
+    if (/credit balance/i.test(e.message)) return "The Anthropic account is out of credit. Add some at console.anthropic.com under Billing, then try again.";
+    // Say why in Anthropic's own words: it could be the file, or the account.
+    const why = (e.error as { error?: { message?: unknown } } | undefined)?.error?.message;
+    return `Claude couldn't open those plans. They may be locked with a password or have too many pages (600 at most).${typeof why === "string" && why ? ` Anthropic's reason: ${why.slice(0, 300)}` : ""}`;
+  }
   return "Reading the plans failed. Try again in a minute.";
 }
