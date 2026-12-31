@@ -478,7 +478,10 @@ alter table public.change_orders
   add column sub_agreed_name text,
   add column sub_agreed_how text check (sub_agreed_how in ('portal', 'outside')),
   add column sub_agreed_ip text,
-  add column sub_agreed_user_agent text;
+  add column sub_agreed_user_agent text,
+  -- The sub's part of a change order that was approved without them.
+  add column from_change_order_id uuid references public.change_orders(id) on delete set null;
+create index change_orders_from_idx on public.change_orders (from_change_order_id);
 
 -- The money part of approving, shared by both ways in. Internal.
 create function public.apply_change_order(p_id uuid, p_name text, p_in_house boolean) returns void
@@ -523,6 +526,7 @@ declare
   v_co public.change_orders;
   v_project public.projects;
   v_staff boolean := public.is_staff();
+  v_c public.subcontracts;
 begin
   select * into v_co from public.change_orders where id = p_id for update;
   if not found then
@@ -542,7 +546,90 @@ begin
   if coalesce(trim(p_name), '') = '' then
     raise exception 'Type your name to approve.';
   end if;
+  if v_co.subcontract_id is not null and v_co.sub_change <> 0 and v_co.sub_agreed_at is null then
+    select * into v_c from public.subcontracts where id = v_co.subcontract_id for update;
+  end if;
+  if v_c.signed_at is null then
+    perform public.apply_change_order(p_id, p_name, v_staff);
+    return;
+  end if;
+
+  -- The sub signed their contract, so their price moves only when they agree.
+  if v_staff then
+    perform public.check_sub_change(v_c.id, v_co.sub_change);
+  end if;
+  if v_staff and v_co.price_change = 0 and v_co.sent_at is null then
+    -- Nothing here for a client: the whole change waits for the sub.
+    update public.change_orders set status = 'draft', sub_asked_at = now() where id = p_id;
+    return;
+  end if;
+  -- The client's part counts now. The sub's part becomes its own change to agree to.
+  update public.change_orders set subcontract_id = null, sub_change = 0 where id = p_id;
   perform public.apply_change_order(p_id, p_name, v_staff);
+  insert into public.change_orders (project_id, title, description, subcontract_id, sub_change, budget_line_id, sub_asked_at, from_change_order_id)
+  select project_id, title, description, v_c.id, v_co.sub_change, coalesce(budget_line_id, v_c.budget_line_id), now(), id
+    from public.change_orders where id = p_id;
+end;
+$$;
+
+-- The sub said no to their part (or it was taken back): ask again, maybe at a
+-- new price. The first change order already put its cost in the budget, so only
+-- the difference is added when they agree.
+create function public.ask_sub_again(p_id uuid, p_amount numeric) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare
+  v_co public.change_orders;
+  v_amount numeric := round(p_amount, 2);
+  v_id uuid;
+begin
+  if not public.is_staff() then
+    raise exception 'Change not found';
+  end if;
+  select * into v_co from public.change_orders where id = p_id and from_change_order_id is not null for update;
+  if not found then
+    raise exception 'Change not found';
+  end if;
+  -- One ask at a time for the same change order.
+  perform 1 from public.change_orders where id = v_co.from_change_order_id for update;
+  if v_co.status not in ('declined', 'void') or exists (
+       select 1 from public.change_orders where from_change_order_id = v_co.from_change_order_id and number > v_co.number) then
+    raise exception 'The sub was already asked again, or already agreed.';
+  end if;
+  if v_amount is null or v_amount = 0 then
+    raise exception 'Enter the amount. Use a minus sign for a credit, like -500.';
+  end if;
+  perform public.check_sub_change(v_co.subcontract_id, v_amount);
+  insert into public.change_orders (project_id, title, description, subcontract_id, sub_change, cost_change, budget_line_id, sub_asked_at, from_change_order_id)
+  values (v_co.project_id, v_co.title, v_co.description, v_co.subcontract_id, v_amount,
+          v_co.cost_change + v_amount - v_co.sub_change, v_co.budget_line_id, now(), v_co.from_change_order_id)
+  returning id into v_id;
+  return v_id;
+end;
+$$;
+revoke execute on function public.ask_sub_again(uuid, numeric) from public, anon;
+grant execute on function public.ask_sub_again(uuid, numeric) to authenticated;
+
+-- Extra work the sub asked for themselves: they already said yes by asking, so
+-- it counts once staff approve. Same as before, without asking them again.
+create or replace function public.add_sub_extra(p_subcontract_id uuid, p_amount numeric, p_reason text, p_note text) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare
+  v_c public.subcontracts;
+  v_who text;
+  v_co uuid;
+begin
+  if not public.is_staff() then
+    raise exception 'Contract not found';
+  end if;
+  select * into v_c from public.subcontracts where id = p_subcontract_id for update;
+  select coalesce(nullif(trim(full_name), ''), email) into v_who from public.profiles where id = auth.uid();
+  insert into public.change_orders (project_id, title, description, subcontract_id, sub_change, cost_change, budget_line_id)
+  values (v_c.project_id, trim(p_reason), p_note, v_c.id, p_amount,
+          -- The budget follows the sub's price when the contract has a budget line.
+          case when v_c.budget_line_id is null then 0 else p_amount end, v_c.budget_line_id)
+  returning id into v_co;
+  perform public.apply_change_order(v_co, coalesce(v_who, 'Office') || ' (sub extra work)', true);
+  return v_co;
 end;
 $$;
 

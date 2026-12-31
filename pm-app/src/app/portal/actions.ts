@@ -11,6 +11,7 @@ import { ownerContractPdf, pdfName } from "@/lib/contract-pdf";
 import { requestOrigin } from "@/lib/origin";
 import { loadOwnerContract } from "@/lib/owner-contract";
 import type { OwnerContract } from "@/lib/owner-portal";
+import { emailSubPart } from "@/lib/sub-emails";
 import { signedFrom } from "@/lib/signature";
 
 type DB = Awaited<ReturnType<typeof createClient>>;
@@ -87,6 +88,7 @@ export async function clientApproveChangeOrder(fd: FormData) {
     subject: `${job} - owner approved change order #${co.number}`,
     body: `${name} approved change order #${co.number} (${co.title}) for ${job} in the owner portal.`,
   }));
+  await emailSubPart(id!, await requestOrigin());
   revalidatePath("/portal");
   back("approved=1");
 }

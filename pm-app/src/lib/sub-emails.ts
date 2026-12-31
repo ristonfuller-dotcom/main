@@ -175,6 +175,16 @@ export async function emailChangeToAgree(contractId: string, change: { title: st
   );
 }
 
+/** An approved change order may leave a sub's part waiting for their yes: tell them. */
+export async function emailSubPart(changeOrderId: string, origin?: string) {
+  const rows = await q<{ subcontract_id: string; title: string; sub_change: string }>(
+    `select subcontract_id, title, sub_change from public.change_orders
+      where (id = $1 or from_change_order_id = $1) and sub_asked_at is not null and status = 'draft'`,
+    [changeOrderId],
+  );
+  for (const r of rows) await emailChangeToAgree(r.subcontract_id, { title: r.title, amount: Number(r.sub_change) }, origin);
+}
+
 /** The sub answered. */
 export async function emailChangeAnswered(contractId: string, change: { title: string; amount: number }, agreed: boolean, note: string | null) {
   const c = await contractRow(contractId);

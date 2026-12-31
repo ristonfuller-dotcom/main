@@ -19,6 +19,8 @@ export type ChangeOrder = {
   decline_reason: string | null;
   /** Set when the sub was asked to agree; the answer comes back on the contract page. */
   sub_asked_at?: string | null;
+  /** The approved change order this sub's part came from. */
+  from_change_order_id?: string | null;
 };
 
 export const CO_STATUS_LABEL: Record<ChangeOrder["status"], string> = {

@@ -115,6 +115,40 @@ describe("signed contracts", () => {
     await expect(ask("Too much", -20000)).rejects.toThrow(/more than the whole contract/);
   });
 
+  it("asks the sub before a change order from the job or its client moves their signed contract", async () => {
+    const start = await amountOf();
+    const budget = async () => (await admin<{ b: number; c: number }>("select budgeted_cost::float8 as b, committed_cost::float8 as c from budget_lines where id = $1", [line]))[0];
+    const was = await budget();
+    const co = async (title: string, price: number, status = "draft") =>
+      (await as<{ id: string }>(staff, "insert into change_orders (project_id, title, price_change, cost_change, sub_change, subcontract_id, budget_line_id, status, sent_at) values ($1, $2, $3, 400, 400, $4, $5, $6::text::co_status, case when $6::text = 'sent' then now() end) returning id", [job, title, price, contract, line, status]))[0].id;
+    const partOf = async (id: string) => (await admin<{ id: string; status: string }>("select id, status from change_orders where from_change_order_id = $1 order by number desc limit 1", [id]))[0];
+
+    // The client says yes: their part counts, the sub's part waits.
+    const sent = await co("Add a window", 600, "sent");
+    await as(client, "select client_approve_change_order($1, 'Jane Client', '1.1.1.1', 'phone')", [sent]);
+    expect(await amountOf()).toBe(start);
+    expect(await budget()).toEqual({ b: was.b + 400, c: was.c });
+    expect((await as<{ title: string }>(client, "select title from client_change_orders()")).filter((c) => c.title === "Add a window")).toHaveLength(1);
+    const part = await partOf(sent);
+    // They say no, and agree at a new price. The budget moves by the difference only.
+    await as(sub, "select answer_sub_change($1, false, null, 'Too low')", [part.id]);
+    await expect(as(sub, "select ask_sub_again($1, 450)", [part.id])).rejects.toThrow(/not found/);
+    await as(staff, "select ask_sub_again($1, 450)", [part.id]);
+    await expect(as(staff, "select ask_sub_again($1, 450)", [part.id])).rejects.toThrow(/already asked again/);
+    await as(sub, "select answer_sub_change($1, true, 'Pat Framer')", [(await partOf(sent)).id]);
+    expect(await amountOf()).toBe(start + 450);
+    expect(await budget()).toEqual({ b: was.b + 450, c: was.c + 450 });
+
+    // No client price: the whole change waits for the sub, and the client never sees it.
+    const inHouse = await co("Move a wall", 0);
+    await as(staff, "select approve_change_order($1, 'Sam')", [inHouse]);
+    expect(await budget()).toEqual({ b: was.b + 450, c: was.c + 450 });
+    expect((await as<{ title: string }>(client, "select title from client_change_orders()")).some((c) => c.title === "Move a wall")).toBe(false);
+    await as(sub, "select answer_sub_change($1, true, 'Pat Framer')", [inHouse]);
+    expect(await amountOf()).toBe(start + 850);
+    expect(await budget()).toEqual({ b: was.b + 850, c: was.c + 850 });
+  });
+
   it("saves a paper signature as paper, and keeps its scan for the sub", async () => {
     const c = await newContract(job, 700);
     await as(staff, "update subcontracts set signed_at = now(), signed_name = 'Pat', signed_how = 'portal', signed_ip = '9.9.9.9' where id = $1", [c]);
@@ -126,9 +160,9 @@ describe("signed contracts", () => {
   });
 
   it("won't delete a job with signed papers, but still deletes one without", async () => {
-    expect((await as<{ p: string }>(staff, "select job_signed_papers($1) as p", [job]))[0].p).toBe("2 contracts, 2 change orders");
+    expect((await as<{ p: string }>(staff, "select job_signed_papers($1) as p", [job]))[0].p).toBe("2 contracts, 5 change orders");
     expect((await as<{ p: string | null }>(sub, "select job_signed_papers($1) as p", [job]))[0].p).toBeNull();
-    await expect(as(staff, "delete from projects where id = $1", [job])).rejects.toThrow(/signed papers \(2 contracts, 2 change orders\)/);
+    await expect(as(staff, "delete from projects where id = $1", [job])).rejects.toThrow(/signed papers \(2 contracts, 5 change orders\)/);
     const plain = await newJob("Mistake");
     await newContract(plain);
     await as(staff, "delete from projects where id = $1", [plain]);
