@@ -77,9 +77,9 @@ export async function attachToDailyLog(supabase: DB, file: File, log: { id: stri
 }
 
 /** A file staff share with the job's owner in the owner portal (plans, photos, reports). */
-export async function attachOwnerFile(supabase: DB, file: File, projectId: string) {
+export async function attachOwnerFile(supabase: DB, file: File, projectId: string, updateId?: string) {
   const kind = file.type.startsWith("image/") ? "photo" : "file";
-  return attachDocument(supabase, file, { project_id: projectId, doc_kind: kind, shared_with_client: true });
+  return attachDocument(supabase, file, { project_id: projectId, doc_kind: kind, shared_with_client: true, ...(updateId ? { owner_update_id: updateId } : {}) });
 }
 
 const AUDIO = new Set(["audio/mpeg", "audio/mp3", "audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave", "audio/mp4", "audio/x-m4a", "audio/aac", "audio/ogg", "audio/webm"]);

@@ -13,14 +13,16 @@ export default async function PortalLayout({ children }: { children: React.React
   const needs = jobs.reduce((s, j) => s + j.needs.length, 0);
   const cosWaiting = jobs.reduce((s, j) => s + j.cos.filter((c) => c.status === "sent").length, 0);
   const contractWaiting = jobs.filter((j) => j.contract?.sent_at && !j.contract.signed_at).length;
+  // The first four are the tabs on a phone.
   const items = [
     { href: "/portal", label: "Home", count: needs },
-    { href: "/portal/contract", label: "Contract", count: contractWaiting },
+    { href: "/portal/schedule", label: "Schedule" },
     { href: "/portal/change-orders", label: "Change orders", short: "Changes", count: cosWaiting },
     { href: "/portal/invoices", label: "Invoices" },
-    { href: "/portal/schedule", label: "Schedule" },
+    { href: "/portal/contract", label: "Contract", count: contractWaiting },
     ...(jobs.some((j) => j.selections > 0) ? [{ href: "/portal/selections", label: "Selections" }] : []),
     { href: "/portal/files", label: "Photos and files" },
+    { href: "/portal/ask", label: "Questions and changes" },
   ];
   return (
     <div className="shell portal-shell">

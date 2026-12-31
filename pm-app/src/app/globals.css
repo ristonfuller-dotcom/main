@@ -496,6 +496,19 @@ input, select, textarea { border: 1.5px solid #9a9993; border-radius: 3px; }
 .owner-photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 0.6rem; }
 .owner-photo { display: flex; flex-direction: column; gap: 4px; }
 .owner-photo img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 8px; background: #eee; display: block; }
+/* Two columns on a computer, never three with one left over. */
+.owner-home { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 1rem; }
+.owner-home > .card { margin: 0; align-content: start; justify-content: flex-start; }
+.owner-steps { list-style: none; margin: 0; padding: 0; }
+.owner-steps li { display: flex; justify-content: space-between; align-items: baseline; gap: 0.25rem 1rem; flex-wrap: wrap; padding: 0.5rem 0; border-top: 1px solid var(--border); }
+.owner-steps li:first-child { border-top: 0; }
+.owner-steps li.now > span:first-child { font-weight: 700; }
+.owner-update + .owner-update, .owner-ask { border-top: 1px solid var(--border); padding-top: 0.6rem; margin-top: 0.4rem; }
+.owner-ask { gap: 6px; }
+.owner-answer { margin: 0; padding: 0.5rem 0.7rem; background: var(--gold-soft); border-left: 3px solid var(--gold); color: #111; white-space: pre-wrap; }
+.owner-kind { border: 0; margin: 0; padding: 0; display: flex; gap: 0.4rem 1.25rem; flex-wrap: wrap; }
+.owner-pick input[name^="name_"] { width: 100%; min-width: 180px; }
+.owner-preview { border: 2px dashed var(--gold); border-radius: var(--radius); padding: 1rem; }
 .owner-contract-doc .signature { font-family: "Brush Script MT", "Segoe Script", cursive; font-size: 1.6rem; line-height: 1.2; }
 /* Jarvis morning greeting banner (components/MorningGreeting.tsx) */
 .jarvis-hello {
