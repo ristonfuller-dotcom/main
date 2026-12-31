@@ -24,10 +24,10 @@ describe("QuickBooks payloads", () => {
   it("builds an invoice with one line per invoice line", () => {
     const i = invoicePayload(
       { customer: "Jane Smith", date: "2026-12-02", dueDate: "2026-12-17", docNumber: "12-1", lines: [{ description: "10% of contract", amount: 1100 }, { description: "CO #1", amount: 11000 }] },
-      { customerId: "3", itemId: "9" },
+      { customerId: "3", itemId: "9", locationId: "31" },
     );
     expect(i.Line).toHaveLength(2);
-    expect(i).toMatchObject({ CustomerRef: { value: "3" }, DueDate: "2026-12-17", DocNumber: "12-1" });
+    expect(i).toMatchObject({ CustomerRef: { value: "3" }, DepartmentRef: { value: "31" }, DueDate: "2026-12-17", DocNumber: "12-1" });
     expect(i.Line[1].SalesItemLineDetail).toEqual({ ItemRef: { value: "9" }, Qty: 1, UnitPrice: 11000 });
   });
 
@@ -118,7 +118,7 @@ describe("QuickBooks connect, check and disconnect", () => {
         delete: () => ({ eq: async () => (deleted.push(t), { error: null }) }),
       }),
     };
-    return { db: db as never, deleted, row };
+    return { db: db as never, deleted };
   };
 
   it("forgets the sign-in here even when Intuit doesn't confirm the disconnect", async () => {
@@ -152,8 +152,8 @@ describe("QuickBooks connect, check and disconnect", () => {
     await expect(checkConnection(db)).rejects.toThrow(/connect again/);
   });
 
-  it("marks a job's Location only when it's turned on, reusing one grouped under a parent", async () => {
-    const { db, row } = setup();
+  it("finds or makes the job's Location, reusing one grouped under a parent", async () => {
+    const { db } = setup();
     const { qboClient } = await import("@/lib/qbo");
     let tracking = true;
     let found: unknown[] = [{ Id: "31", Name: "Example job", SubDepartment: true, FullyQualifiedName: "Example LLC:Example job" }];
@@ -165,10 +165,6 @@ describe("QuickBooks connect, check and disconnect", () => {
       if (init.method === "POST") return new Response(JSON.stringify({ Department: { Id: "32" } }));
       return new Response(JSON.stringify({ QueryResponse: found.length ? { Department: found } : {} }));
     });
-    expect(await (await qboClient(db)).locationFor("Example job")).toBeNull();
-    expect(calls).toEqual([]);
-
-    Object.assign(row, { use_locations: true });
     expect(await (await qboClient(db)).locationFor("Example job")).toBe("31");
     expect(calls.some((c) => c.includes("Name = 'Example job'"))).toBe(true);
     expect(calls.some((c) => c.startsWith("POST"))).toBe(false);
@@ -189,11 +185,12 @@ describe("QuickBooks connect, check and disconnect", () => {
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
       methods.push(init.method!);
       const u = decodeURIComponent(url);
+      if (u.includes("/preferences")) return new Response(JSON.stringify({ Preferences: { AccountingInfoPrefs: { TrackDepartments: false } } }));
       if (u.includes("/companyinfo/1")) return new Response(JSON.stringify({ CompanyInfo: { CompanyName: "Example Co" } }));
       return new Response(JSON.stringify({ QueryResponse: u.includes("from Account") ? { Account: [{ Id: "7", Name: "Plumbing" }] } : {} }));
     });
     const { checkConnection } = await import("@/lib/qbo");
-    expect(await checkConnection(db)).toEqual({ company: "Example Co", missing: ['product/service "Construction"'], tradesMissing: JOB_ACCOUNTS.length - 1 });
+    expect(await checkConnection(db)).toEqual({ company: "Example Co", missing: ['product/service "Construction"', expect.stringMatching(/Location tracking/)], tradesMissing: JOB_ACCOUNTS.length - 1 });
     expect(new Set(methods)).toEqual(new Set(["GET"]));
   });
 });

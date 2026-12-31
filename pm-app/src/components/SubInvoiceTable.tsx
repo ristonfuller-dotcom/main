@@ -6,7 +6,7 @@ import { ExtraNote } from "./ExtraNote";
 import { DocLinks } from "./DocLinks";
 import { INVOICE_BADGE, INVOICE_STATUS_LABEL, WAIVER_LABEL, type SubInvoice } from "@/lib/subs";
 import { PAY_STEPS } from "@/lib/pay-check";
-import { BILL_GROUPS } from "@/lib/qbo-trades";
+import { TradeRows } from "./TradeRows";
 import type { SupplierWaiver } from "@/lib/waivers";
 
 type Row = SubInvoice & { subName?: string; jobName?: string; contractTitle?: string };
@@ -53,6 +53,8 @@ export function SubInvoiceTable({
   const blocked = (i: SubInvoice) => i.status === "approved" && (blockers?.get(i.id)?.length ?? 0) > 0;
   // Extra work is a yes of its own, so it never rides along in "Approve ticked" unless it's ticked by hand.
   const hasExtra = (i: SubInvoice) => i.status === "submitted" && Number(i.extra_amount ?? 0) > 0;
+  // Same when the split by trade has something to look at first.
+  const toCheck = (i: SubInvoice) => (i.status === "submitted" ? (i.split_note?.check ?? []) : []);
   const payable = toPay.filter((i) => !blocked(i));
   const billFiles = (id: string) => docs?.get(id)?.filter((d) => d.doc_kind !== "waiver" && d.doc_kind !== "supplier_waiver");
   const cols = 7 + (bulk ? 1 : 0) + (showSub || showJob ? 1 : 0);
@@ -86,7 +88,7 @@ export function SubInvoiceTable({
                 {bulk && (
                   <td>
                     {(i.status === "submitted" || i.status === "approved") && (
-                      <input type="checkbox" name="invoice_ids" value={i.id} form={formId} defaultChecked={!blocked(i) && !hasExtra(i)} disabled={blocked(i)} aria-label="Select invoice" />
+                      <input type="checkbox" name="invoice_ids" value={i.id} form={formId} defaultChecked={!blocked(i) && !hasExtra(i) && !toCheck(i).length} disabled={blocked(i)} aria-label="Select invoice" />
                     )}
                   </td>
                 )}
@@ -141,25 +143,20 @@ export function SubInvoiceTable({
                     </form>
                   </details>
                   {i.split?.map((p, n) => <div key={n} className="small">{p.account ?? "Contract's trade"}: {money(p.amount)}</div>)}
+                  {i.split && i.split_note?.from === "pdf" && <div className="small muted">Split read from the sub&apos;s invoice.</div>}
+                  {toCheck(i).length > 0 && (
+                    <div className="small" style={{ marginTop: 4 }}>
+                      <strong>Check before approving:</strong>
+                      <ul style={{ margin: "2px 0 0", paddingLeft: 18 }}>{toCheck(i).map((t) => <li key={t}>{t}</li>)}</ul>
+                    </div>
+                  )}
                   {(i.status === "submitted" || i.status === "approved") && !i.is_retainage_release && (
                     <details className="no-print">
                       <summary className="small">{i.split ? "Change the split" : "Split by trade"}</summary>
                       <form action={saveInvoiceSplit} className="stack" style={{ marginTop: 4, minWidth: 240 }}>
                         {hidden(i.id)}
                         <div className="small muted">For a bill that covers more than one trade. Leave one amount blank and it gets the rest of {money(i.amount)}.</div>
-                        {Array.from({ length: Math.max(3, (i.split?.length ?? 0) + 2) }, (_, n) => (
-                          <div key={n} className="row" style={{ flexWrap: "nowrap" }}>
-                            <select name="split_account" defaultValue={i.split?.[n]?.account ?? ""} aria-label={`Trade ${n + 1}`}>
-                              <option value="">Pick a trade</option>
-                              {BILL_GROUPS.map((g) => (
-                                <optgroup key={g.group} label={g.group}>
-                                  {g.accounts.map((a) => <option key={a.name}>{a.name}</option>)}
-                                </optgroup>
-                              ))}
-                            </select>
-                            <input name="split_amount" inputMode="decimal" defaultValue={i.split?.[n] ? Number(i.split[n].amount).toFixed(2) : ""} placeholder="Amount" aria-label={`Amount ${n + 1}`} style={{ width: 100 }} />
-                          </div>
-                        ))}
+                        <TradeRows parts={i.split} />
                         <button className="btn small">Save split</button>
                       </form>
                     </details>

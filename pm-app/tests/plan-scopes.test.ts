@@ -138,6 +138,13 @@ describe("reading the plans", () => {
     await runPlanRead(s, "Example Shop", plan, fake(new Anthropic.BadRequestError(400, {}, "too many pages", new Headers())).client);
     expect(await row(s.id)).toMatchObject({ status: "failed", error: expect.stringMatching(/couldn't open those plans/) });
     expect(Number((await spent(s.questionId)).cost_cents)).toBe(0);
+    const refuse = async (message: string) => {
+      const r = await begin();
+      await runPlanRead(r, "Example Shop", plan, fake(new Anthropic.BadRequestError(400, { type: "error", error: { type: "invalid_request_error", message } }, undefined, new Headers())).client);
+      return (await row(r.id)).error;
+    };
+    expect(await refuse("Your credit balance is too low to access the Anthropic API.")).toMatch(/out of credit/);
+    expect(await refuse("The PDF is password protected.")).toMatch(/Anthropic's reason: The PDF is password protected/);
     s = await begin();
     await runPlanRead(s, "Example Shop", plan, fake(new Anthropic.APIConnectionError({ message: "lost" })).client);
     expect(Number((await spent(s.questionId)).cost_cents)).toBe(PLAN_HOLD_CENTS);

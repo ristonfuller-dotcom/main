@@ -184,12 +184,13 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
           )}
           {p.todos.length > 0 && (
             <>
-              <h3 style={{ margin: 0 }}>Punch list and to-dos ({p.todos.length})</h3>
+              <h3 style={{ margin: 0 }}>{p.todos.some((t) => t.kind === "warranty") ? "Punch list, repairs and to-dos" : "Punch list and to-dos"} ({p.todos.length})</h3>
               <ul className="plain-list">
                 {p.todos.map((t) => (
                   <li key={t.id}>
                     <div>
-                      <strong>{t.title}</strong>
+                      <strong>{t.title}</strong>{t.kind === "warranty" && <span className="badge open" style={{ marginLeft: 6 }}>Warranty repair</span>}
+                      {t.owner_note ? <div className="small crit-note">Not right yet: {t.owner_note}</div> : null}
                       <div className="small muted">
                         {p.jobName.get(t.project_id)}
                         {t.location ? ` · ${t.location}` : ""}

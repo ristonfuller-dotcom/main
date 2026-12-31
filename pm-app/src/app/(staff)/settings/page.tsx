@@ -244,8 +244,12 @@ export default async function SettingsPage({
         <fieldset disabled={ro} style={{ border: "none", padding: 0, margin: 0 }} className="stack">
           <label className="row" style={{ flexDirection: "row", fontWeight: 400 }}>
             <input type="checkbox" name="email_subs" defaultChecked={c.email_subs !== false} />
-            Email subs automatically: bid invites, reminders before bids are due, awarded or not, insurance about to expire, invoice approved,
-            sent back and paid
+            Email subs when something happens: bid invites, awarded or not, contracts, invoice approved, sent back and paid
+          </label>
+          <label className="row" style={{ flexDirection: "row", fontWeight: 400 }}>
+            <input type="checkbox" name="reminder_emails" defaultChecked={c.reminder_emails === true} />
+            Send reminder emails. To subs: bids due, insurance about to expire, waivers to sign after a payment clears. To you and your team:
+            Waiting on items due tomorrow, and each late one every morning.
           </label>
           <p className={`small ${mail.ready ? "success" : "notice"}`} style={{ margin: 0 }}>
             {mail.ready ? "Email is working on this copy of the app." : `Emails are not going out yet. ${mail.why} Until then they're listed below as "Not sent" so you can see what subs would get.`}

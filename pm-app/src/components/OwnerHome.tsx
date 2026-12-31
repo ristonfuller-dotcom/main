@@ -1,6 +1,7 @@
 import Link from "next/link";
-import { date, localDate } from "@/lib/format";
+import { date, localDate, todayLocal } from "@/lib/format";
 import { OWNER_STATUS, type OwnerJob, type OwnerPhoto, type OwnerUpdate } from "@/lib/owner-portal";
+import { walkStanding } from "@/lib/owner-walkthrough";
 import { OwnerMoney } from "./OwnerMoney";
 import { OwnerProgress, OwnerSteps } from "./OwnerSchedule";
 
@@ -98,6 +99,23 @@ export function OwnerHome({ j, contact }: { j: OwnerJob; contact: OwnerContact }
           {j.photos.length ? <div className="small"><Link href="/portal/files">All photos and files</Link></div> : null}
         </section>
 
+        {j.walk ? (
+          <section className="card stack">
+            <div className="row">
+              <h2 style={{ margin: 0 }}>Walk-through list</h2>
+              <span className="spacer" />
+              <span className={`badge ${j.walk.signed_at ? "signed" : "open"}`}>{walkStanding(j.walk)}</span>
+            </div>
+            {j.walk.signed_at ? null : (
+              <p style={{ margin: 0 }}>
+                {j.walk.walk_on && j.walk.walk_on >= todayLocal() ? <>We&apos;ll walk the building together on <strong>{date(j.walk.walk_on)}</strong>. </> : null}
+                Anything that isn&apos;t right goes on this list, and we fix it before closing.
+              </p>
+            )}
+            <div><Link className="btn" href="/portal/walk-through">{j.walk.signed_at ? "See the list" : "See the list or add to it"}</Link></div>
+          </section>
+        ) : null}
+
         <section className="card stack">
           <h2 style={{ margin: 0 }}>Your contract</h2>
           <OwnerMoney
@@ -108,13 +126,13 @@ export function OwnerHome({ j, contact }: { j: OwnerJob; contact: OwnerContact }
           <div className="row small">
             <Link href="/portal/contract">Contract</Link>
             <Link href="/portal/change-orders">Change orders</Link>
-            <Link href="/portal/invoices">Invoices</Link>
+            {j.invoices.some((i) => i.status !== "void") ? <Link href="/portal/invoices">Invoices</Link> : null}
           </div>
         </section>
 
         <section className="card stack">
           <h2 style={{ margin: 0 }}>Questions or changes</h2>
-          <p style={{ margin: 0 }}>Ask here and your answer stays with the job. A change that affects the price comes back as a change order for you to approve first.</p>
+          <p style={{ margin: 0 }}>Ask here and your answer stays with the job. A change that affects the price comes back as a change order for you to sign before that work starts.</p>
           <div className="row">
             <Link className="btn" href={`/portal/ask?job=${j.id}`}>Ask a question</Link>
             <Link className="btn" href={`/portal/ask?job=${j.id}&kind=change`}>Ask for a change</Link>

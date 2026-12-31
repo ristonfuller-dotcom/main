@@ -126,16 +126,19 @@ export function categoryFor(account: string): string {
   return known ? (known.category ?? known.name) : (lookup(RETIRED, name) ?? name);
 }
 
-/** The account for one piece of text: the trade it names first ("Plumbing & Heating" is Plumbing). */
-function accountIn(text: string | null | undefined): string | null {
-  const t = (text ?? "").toLowerCase();
-  let best: { at: number; name: string } | null = null;
-  for (const { name, words } of ALL) {
+/** Every trade a title names, in order: "Framing, siding and roofing". */
+export function tradesNamed(text: string): string[] {
+  const t = text.toLowerCase();
+  return ALL.flatMap(({ name, words }) => {
     const at = words ? t.search(words) : -1;
-    if (at >= 0 && (!best || at < best.at)) best = { at, name };
-  }
-  return best?.name ?? null;
+    return at >= 0 ? [{ at, name }] : [];
+  })
+    .sort((a, b) => a.at - b.at)
+    .map((x) => x.name);
 }
+
+/** The account for one piece of text: the trade it names first ("Plumbing & Heating" is Plumbing). */
+const accountIn = (text: string | null | undefined): string | null => tradesNamed(text ?? "")[0] ?? null;
 
 /** Pass the most exact source first: the bid package's trade, the contract's title, then the sub's usual trade. */
 export function tradeAccount(...sources: (string | null | undefined)[]): string | null {

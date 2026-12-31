@@ -3,6 +3,7 @@
 // same as in the app. The read tools change nothing. The list tools at the
 // bottom (writes: true) only add, finish and move items on the shared list and
 // the emails tracked on it, and only for a connection that was allowed to (scope list:write).
+import { saleEnd, warrantyEnd, type WarrantyJob, type WarrantySale } from "@/lib/warranty";
 import "server-only";
 import type { Transaction } from "@electric-sql/pglite";
 import { asUser } from "@/lib/local/db";
@@ -158,16 +159,16 @@ const getNeedsAttention: Tool = {
   name: "get_needs_attention",
   title: "Needs attention",
   description:
-    "The 'Needs you' items from the Today screen: sub invoices to review, bids in, selections and contracts waiting, change orders and client invoices outstanding, draws submitted, expiring sub insurance, sub items past due. Also the open 'Waiting on' items (things an agency, bank or engineer needs from us), each with its owner, due date and whether it's late.",
+    "The 'Needs you' items from the Today screen: sub invoices to review, bids in, selections and contracts waiting, change orders and client invoices outstanding, draws submitted, expiring sub insurance, sub items past due, subs' one-year warranties about to end. Also the open 'Waiting on' items (things an agency, bank or engineer needs from us), each with its owner, due date and whether it's late.",
   inputSchema: { type: "object", properties: {}, additionalProperties: false },
   run: (_a, ctx) =>
     asUser(ctx.userId, async (tx) => {
       const today = todayLocal();
       const q = (sql: string) => rows(tx, sql);
-      const projects = await q("select id, name from public.projects");
+      const projects = await q("select id, name, warranty_start::text as warranty_start, warranty_end::text as warranty_end from public.projects");
       const subs = await q("select id, name, insurance_expires, workers_comp_expires, workers_comp_exempt, w9_received from public.subs");
       const settings = await q("select client_features from public.company_settings limit 1");
-      const subsLate = await q(`select project_id from public.todos where done_at is null and assigned_sub_id is not null and due_date < '${today}'`);
+      const subsLate = await q(`select project_id, kind from public.todos where done_at is null and assigned_sub_id is not null and due_date < '${today}'`);
       const needs = needsAttention({
         today,
         in3: todayLocal(3),
@@ -175,7 +176,8 @@ const getNeedsAttention: Tool = {
         clientsOn: !!settings[0]?.client_features,
         jobName: new Map(projects.map((p) => [p.id as string, p.name as string])),
         subName: new Map(subs.map((s) => [s.id as string, s.name as string])),
-        subsLate: subsLate as { project_id: string | null }[],
+        subsLate: subsLate as { project_id: string | null; kind: string }[],
+        warranties: projects as unknown as WarrantyJob[],
         subInvoices: await q(`select i.id, i.amount, i.status from public.sub_invoices i where i.status = 'submitted' or (i.status = 'approved' and not ${inQuickBooks("sub_invoice", "i.id")})`),
         extraAsks: await q("select id, amount from public.sub_extra_requests where status = 'open'"),
         selections: await q("select id, project_id, item, status, due_date from public.selections where status <> 'approved'"),
@@ -269,7 +271,7 @@ const getJob: Tool = {
   name: "get_job",
   title: "Job details",
   description:
-    "One job in detail: its facts and money totals (with projected final cost: spent + left on sub contracts + budget for trades not awarded yet), schedule tasks that are late, happening now or starting soon, open to-dos and punch items, and the last few daily logs.",
+    "One job in detail: its facts and money totals (with projected final cost: spent + left on sub contracts + budget for trades not awarded yet), schedule tasks that are late, happening now or starting soon, its one-year warranty dates (the subs' year runs from when it was finished, each buyer's from closing), open to-dos, punch items and warranty repairs (kind says which), and the last few daily logs.",
   inputSchema: {
     type: "object",
     properties: { job: { type: "string", description: "Job number (12 or #12), id, or part of its name or address." } },
@@ -285,7 +287,7 @@ const getJob: Tool = {
       const [job] = await rows(
         tx,
         `select p.id, p.number, p.name, p.status, p.address, c.name as client, p.contract_type, p.start_date, p.target_date,
-                p.contract_price, p.notes, ${budgetedHere("p.id")}, ${spentHere("p.id")}, t.last_log
+                p.warranty_start::text as sub_warranty_start, p.warranty_end::text as sub_warranty_ends, p.contract_price, p.notes, ${budgetedHere("p.id")}, ${spentHere("p.id")}, t.last_log
            from public.projects p
            left join public.clients c on c.id = p.client_id
            left join public.project_totals t on t.project_id = p.id
@@ -308,6 +310,11 @@ const getJob: Tool = {
           where t.project_id = $1 and t.done_at is null order by t.due_date nulls last, t.created_at limit ${MAX_ROWS}`,
         [id],
       );
+      const sales = await rows<R & WarrantySale>(
+        tx,
+        "select id, unit, buyer, closed_on::text as closed_on, ends_on::text as ends_on from public.warranty_sales where project_id = $1 order by closed_on",
+        [id],
+      );
       const logs = await rows(
         tx,
         "select log_date, weather, temp_f, crew_count, work_done, issues from public.daily_logs where project_id = $1 order by log_date desc limit 5",
@@ -319,7 +326,7 @@ const getJob: Tool = {
       return {
         ...(await qboCostsNote(tx, [id])),
         today,
-        job: { ...job, status: PROJECT_STATUS_LABEL[job.status as ProjectStatus] ?? job.status, link: link(ctx, `/projects/${id}`) },
+        job: { ...job, sub_warranty_ends: warrantyEnd(job.sub_warranty_start as string | null, job.sub_warranty_ends as string | null), status: PROJECT_STATUS_LABEL[job.status as ProjectStatus] ?? job.status, link: link(ctx, `/projects/${id}`) },
         projected_final_cost: {
           projected: f.projected,
           budget: f.budget,
@@ -339,6 +346,7 @@ const getJob: Tool = {
           undated: open.filter((t) => !t.start_date || !t.end_date).length,
           total_tasks: tasks.length,
         },
+        buyer_warranties: sales.map((s) => ({ unit: s.unit ?? "Whole building", buyer: s.buyer, closed_on: s.closed_on, ends: saleEnd(s) })),
         open_items: todos,
         recent_logs: logs,
       };
@@ -640,7 +648,7 @@ function shapeItem(ctx: Ctx, t: R) {
     source: t.source ?? null,
     ref: t.ref ?? null,
     updated_at: t.updated_at,
-    link: link(ctx, t.project_id ? `/projects/${t.project_id}/todos` : "/today"),
+    link: link(ctx, t.project_id ? `/projects/${t.project_id}/${t.kind === "warranty" ? "warranty" : "todos"}` : "/today"),
   };
 }
 

@@ -25,12 +25,13 @@ export default async function SchedulePage({ params, searchParams }: { params: P
   const supabase = await createClient();
   const { data: project } = await supabase.from("projects").select("id, name").eq("id", id).maybeSingle();
   if (!project) notFound();
-  const [{ data: rows }, { data: subs }, { data: shares }, clientsOn, { data: orders }] = await Promise.all([
+  const [{ data: rows }, { data: subs }, { data: shares }, clientsOn, { data: orders }, { data: unsigned }] = await Promise.all([
     supabase.from("schedule_tasks").select("*").eq("project_id", id).order("start_date").order("sort"),
     supabase.from("subs").select("id, name").order("name"),
     supabase.from("owner_schedule").select("*").eq("project_id", id),
     clientFeaturesOn(),
     supabase.from("todos").select("id, order_item, lead_weeks, needed_for_task_id, order_sub_id, due_date, done_at").eq("project_id", id).not("lead_weeks", "is", null).order("done_at", { ascending: false }),
+    supabase.from("change_orders").select("id, number, title, before_task_id").eq("project_id", id).eq("status", "sent").not("before_task_id", "is", null).order("number"),
   ]);
   const tasks = (rows ?? []) as Task[];
   const subName = new Map((subs ?? []).map((s) => [s.id as string, s.name as string]));
@@ -146,6 +147,14 @@ export default async function SchedulePage({ params, searchParams }: { params: P
           The owner hasn&apos;t been sent {behind} change{behind === 1 ? "" : "s"} to this schedule. <Link href={`/projects/${id}/owner#schedule`}>Look and update them</Link>
         </p>
       )}
+      {clientsOn && (unsigned ?? []).map((c) => {
+        const t = tasks.find((x) => x.id === c.before_task_id);
+        return t?.status === "not_started" ? (
+          <p key={c.id as string} className="notice">
+            Don&apos;t start {t.name} yet{t.start_date ? ` (planned ${date(t.start_date)})` : ""}. <Link href={`/projects/${id}/change-orders/${c.id}`}>Change order #{c.number as number} {c.title as string}</Link> isn&apos;t signed, and it can&apos;t be once the work starts.
+          </p>
+        ) : null;
+      })}
       {late.length > 0 && <p className="error">{late.length} task{late.length > 1 ? "s are" : " is"} past the end date: {late.map((t) => t.name).join(", ")}.</p>}
       <div className="sched-wrap">
       <section className="card">

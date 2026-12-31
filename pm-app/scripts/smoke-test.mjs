@@ -14,6 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { sampleCertificate } from "./sample-certificate.mjs";
+import { sampleInvoice } from "./sample-invoice.mjs";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
@@ -22,6 +23,10 @@ const BASE = `http://localhost:${PORT}`;
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "jm-smoke-"));
 const pdf = path.join(dataDir, "plan.pdf");
 fs.writeFileSync(pdf, "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF");
+
+// Two trades and a change order, 3,000 in all.
+const invoicePdf = path.join(dataDir, "invoice.pdf");
+fs.writeFileSync(invoicePdf, sampleInvoice([["Plumbing rough-in", "$2,700.00"], ["Heat and vent", "$200.00"], ["Change Order 2", "$100.00"], "Second shower. PRICE PENDING", ["Total", "$3,000.00"]]));
 
 const certificate = path.join(dataDir, "certificate.pdf");
 fs.writeFileSync(certificate, sampleCertificate({ gl: ["10/15/2029", "10/15/2030"], wc: ["3/1/2030", "3/1/2031"] }));
@@ -316,9 +321,32 @@ try {
   await n.page.fill("#changes input[name=signed_name]", "Pat North");
   await n.submit('button:has-text("I agree")');
   check(/change=yes/.test(n.url()), "agreeing to a change: " + n.url());
-  await n.ctx.close();
   await o.go(contractPath);
   check(/Contract now\s*\$41,550\.00/.test(await o.page.innerText("main")), "change order should raise the contract to $41,550");
+
+  // One sub, two trades: the sub types one total, and the app splits it from the PDF.
+  await o.page.locator("#trades > summary").click();
+  await o.page.locator("#trades select").nth(0).selectOption("Plumbing");
+  await o.page.locator("#trades input[name=split_amount]").nth(0).fill("31,550");
+  await o.page.locator("#trades select").nth(1).selectOption("Mechanical");
+  await o.submit("#trades button");
+  check(/Mechanical \$10,000\.00/.test(await o.page.innerText("#trades summary")), "setting prices by trade: " + o.url());
+  if (shots) await o.page.locator("#trades").screenshot({ path: path.join(shots, "trade-prices.png") });
+  await n.go(subContract);
+  await n.page.fill("input[name=invoice_no]", "N-4");
+  await n.page.fill("input[name=amount]", "3,000");
+  await n.page.check("input[name=extra][value=no]");
+  await n.page.setInputFiles("input[name=file]", invoicePdf);
+  if (shots) await n.page.locator("#invoice").screenshot({ path: path.join(shots, "sub-invoice.png") });
+  await n.submit('button:has-text("Send invoice")');
+  check(/sent=1/.test(n.url()), "sending an invoice for two trades: " + n.url());
+  await n.ctx.close();
+  await o.go("/bills");
+  const bills = await o.page.innerText("main");
+  check(/Plumbing: \$2,800\.00/.test(bills) && /Mechanical: \$200\.00/.test(bills), "the bill should arrive split by trade");
+  check(/Check before approving/.test(bills) && /Change Order 2 \$100\.00/.test(bills), "a change order on the invoice should be pointed out");
+  if (shots) await o.page.screenshot({ path: path.join(shots, "bills-split.png") });
+  step("a sub's bill for two trades arrived split from its PDF");
   await o.go(`/projects/${job}`);
   check(/signed papers \(1 contract/.test(await o.page.locator("details:has-text('Delete job')").last().textContent()), "a job with signed papers shouldn't offer Delete");
   step("unconditional waivers signed, change order agreed, job can't be deleted");
@@ -339,6 +367,28 @@ try {
   await o.go("/signed");
   check(((await o.page.innerText("main")).match(/The payment came back/g) ?? []).length === 2, "both unconditional waivers should show as void");
   step("signed papers page and zip, bounced payment");
+
+  // Warranty: the date, a repair for the sub, and the sub marks it done.
+  await o.go(`/projects/${job}/warranty`);
+  await o.page.fill("input[name=warranty_start]", new Date().toISOString().slice(0, 8) + "01");
+  await o.submit('form:has(input[name=warranty_start]) button:has-text("Save")');
+  await o.page.click('summary:has-text("Add a sale")');
+  await o.page.fill('form:has(button:has-text("Add sale")) input[name=closed_on]', new Date(Date.now() + 40 * 86400000).toISOString().slice(0, 10));
+  await o.submit('button:has-text("Add sale")');
+  check(/before this buyer/.test(await o.page.innerText("main")), "a later closing should show the gap after the subs' year");
+  check(/Ends .* days left/i.test(await o.page.innerText("main")), "the warranty should show when it ends");
+  await o.page.fill("textarea[name=titles]", "Faucet drips\nSlow drain");
+  await o.page.locator("form:has(textarea[name=titles]) select[name=assigned_sub_id]").selectOption({ label: "North Plumbing (Plumbing, rough and finish)" });
+  await o.submit('form:has(textarea[name=titles]) button:has-text("Add")');
+  check(/Added 2 repairs\. The sub was emailed/.test(o.url()), "adding warranty repairs: " + o.url());
+  const w = await as("north@smoke.test");
+  await w.go("/sub");
+  await w.submit('li:has-text("Faucet drips") button:has-text("Done")');
+  check(/done=1/.test(w.url()), "the sub marking a repair done: " + w.url());
+  await w.ctx.close();
+  await o.go(`/projects/${job}/warranty`);
+  check(/Fixed \(1\)/.test(await o.page.innerText("main")), "a repair the sub fixed should move to Fixed");
+  step("warranty date set, sub given 2 repairs and fixed one");
 
   // A double click saves once.
   await o.go(`/projects/${job}/budget`);

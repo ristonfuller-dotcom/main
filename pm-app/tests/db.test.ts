@@ -1252,6 +1252,93 @@ d("database rules", () => {
       expect(seen).toContain("Cancelled after sending");
       for (const t of ["Draft", "Cancelled before sending", "Viking extra work"]) expect(seen).not.toContain(t);
     });
+
+    it("stops a change order once the work it changes has started", async () => {
+      const [t] = await as<{ id: string }>(crew, "insert into schedule_tasks (project_id, name, start_date, end_date) values ($1, 'SECRET framing', '2027-02-01', '2027-02-10') returning id", [job]);
+      const add = async (title: string) =>
+        (await as<{ id: string }>(crew, "insert into change_orders (project_id, title, price_change, before_task_id) values ($1, $2, 900, $3) returning id", [job, title, t.id]))[0].id;
+      const late = await add("Late one");
+      const draft = await add("Never sent");
+      await as(crew, "update change_orders set status = 'sent', sent_at = now() where id = $1", [late]);
+      const see = async () => (await as<Record<string, unknown>>(clientUser, "select *, to_char(work_starts, 'YYYY-MM-DD') as s from client_change_orders()")).find((c) => c.id === late)!;
+      expect(await see()).toMatchObject({ s: "2027-02-01", work_started: false });
+      await as(crew, "update schedule_tasks set status = 'in_progress' where id = $1", [t.id]);
+      expect(await see()).toMatchObject({ work_started: true });
+      expect(JSON.stringify(await see())).not.toContain("SECRET");
+      await expect(as(clientUser, "select client_approve_change_order($1, 'Jane Smith', null, null)", [late])).rejects.toThrow(/already started/);
+      await expect(as(crew, "update change_orders set status = 'sent', sent_at = now() where id = $1", [draft])).rejects.toThrow(/already started/);
+      // Signed on paper before the work started: staff can still record it.
+      await as(crew, "select approve_change_order($1, 'Jane Smith')", [late]);
+      // Work from another job can't be picked.
+      await expect(as(crew, "insert into change_orders (project_id, title, before_task_id) values ($1, 'Wrong job', $2)", [projectId, t.id])).rejects.toThrow(/isn't on this job/);
+    });
+
+    it("shows a buyer only their own sale's warranty, and takes their reports until it ends", async () => {
+      const [s] = await as<{ id: string }>(crew, "insert into warranty_sales (project_id, unit, buyer, closed_on, client_id) values ($1, 'Unit 2', 'Jane', current_date - 30, $2) returning id", [projectId, clientId]);
+      const [other] = await as<{ id: string }>(crew, "insert into warranty_sales (project_id, unit, closed_on) values ($1, 'Unit 3', current_date) returning id", [projectId]);
+      await as(crew, "insert into todos (project_id, kind, title, warranty_sale_id) values ($1, 'warranty', 'SECRET ours', $2)", [projectId, s.id]);
+      const report = (who: string, sale: string) => as<{ p: string }>(who, "select owner_report_problem($1, ' Faucet drips ', 'Kitchen', '') as p", [sale]);
+      expect((await as<{ unit: string }>(clientUser, "select * from owner_warranties()")).map((r) => r.unit)).toEqual(["Unit 2"]);
+      expect(await as(otherClientUser, "select * from owner_warranties()")).toEqual([]);
+      expect(await as(clientUser, "select id from warranty_sales")).toEqual([]);
+      expect((await report(clientUser, s.id))[0].p).toBe(projectId);
+      expect((await as<{ title: string; done: boolean }>(clientUser, "select * from owner_warranty_reports()")).map((r) => [r.title, r.done])).toEqual([["Faucet drips", false]]);
+      expect(await as(otherClientUser, "select * from owner_warranty_reports()")).toEqual([]);
+      await expect(report(clientUser, other.id)).rejects.toThrow(/not found/);
+      await expect(report(otherClientUser, s.id)).rejects.toThrow(/not found/);
+      await as(crew, "update warranty_sales set ends_on = current_date - 3 where id = $1", [s.id]);
+      await expect(report(clientUser, s.id)).rejects.toThrow(/has ended/);
+      await admin("delete from todos where kind = 'warranty'");
+      await admin("delete from warranty_sales");
+    });
+
+    it("runs the walk-through list: the owner sees it once open, adds, sends back, then signs", async () => {
+      const [walkSub] = await as<{ id: string }>(owner, "insert into subs (name, email) values ('Walk Sub', 'walk@sub.com') returning id");
+      const walkSubUser = await signUp("walk@sub.com");
+      const [item] = await as<{ id: string }>(crew, "insert into todos (project_id, kind, title, notes, owner_shown, assigned_sub_id) values ($1, 'punch', 'Touch up paint', 'SECRET', true, $2) returning id", [job, walkSub.id]);
+      await as(crew, "insert into todos (project_id, kind, title) values ($1, 'punch', 'Not for them')", [job]);
+      const view = (who: string) => as<Record<string, unknown>>(who, "select * from owner_walkthrough_view()");
+      const sign = (who: string) => as(who, "select sign_owner_walkthrough($1, 'Jane Smith', '1.1.1.1', 'phone')", [job]);
+      const addTo = (who: string, titles: string[]) => as(who, "select owner_add_walkthrough($1, $2, 'Shop')", [job, titles]);
+      const ready = () => as(crew, "update owner_walkthroughs set ready_at = now() where project_id = $1", [job]);
+      expect(await view(clientUser)).toEqual([]); // not open yet
+      await expect(addTo(clientUser, ["Too early"])).rejects.toThrow(/not found/);
+      await as(crew, "insert into owner_walkthroughs (project_id, walk_on) values ($1, '2027-03-01')", [job]);
+      expect((await view(clientUser)).map((r) => r.title)).toEqual(["Touch up paint"]);
+      expect(JSON.stringify(await view(clientUser))).not.toContain("SECRET");
+      expect(Object.keys((await view(clientUser))[0])).not.toContain("assigned_sub_id");
+      expect(await as(clientUser, "select id from todos")).toEqual([]);
+      // Nobody else's owner, and no sub.
+      for (const who of [otherClientUser, walkSubUser]) {
+        expect(await view(who)).toEqual([]);
+        expect(await as(who, "select * from owner_walkthrough_view($1)", [job])).toEqual([]);
+        expect(await as(who, "select project_id from owner_walkthroughs")).toEqual([]);
+        await expect(addTo(who, ["Mine"])).rejects.toThrow(/not found/);
+        await expect(sign(who)).rejects.toThrow(/not found/);
+        await expect(as(who, "select owner_reopen_walkthrough_item($1, 'x')", [item.id])).rejects.toThrow(/not found/);
+      }
+      await expect(as(clientUser, "select my_open_walkthrough($1)", [job])).rejects.toThrow(/permission denied/);
+
+      await ready();
+      await addTo(clientUser, [" Door sticks ", ""]);
+      await expect(addTo(clientUser, [" "])).rejects.toThrow(/Type what/);
+      await expect(sign(clientUser)).rejects.toThrow(/still working/); // adding takes "ready" back
+      await ready();
+      await expect(sign(clientUser)).rejects.toThrow(/isn't finished/);
+      await as(crew, "update todos set done_at = now() where project_id = $1 and owner_shown", [job]);
+      await as(clientUser, "select owner_reopen_walkthrough_item($1, 'Still blotchy')", [item.id]);
+      expect((await view(clientUser)).find((r) => r.id === item.id)).toMatchObject({ done: false, owner_note: "Still blotchy" });
+      await as(crew, "update todos set done_at = now() where id = $1", [item.id]);
+      await ready();
+      // Staff can't write the signature in, only record it through the sign step.
+      await expect(as(crew, "update owner_walkthroughs set signed_at = now() where project_id = $1", [job])).rejects.toThrow(/owner signs/);
+      await sign(clientUser);
+      const [w] = await admin<{ signed_how: string; signed_items: unknown[] }>("select signed_how, signed_items from owner_walkthroughs where project_id = $1", [job]);
+      expect(w).toEqual({ signed_how: "portal", signed_items: [{ title: "Touch up paint", location: null }, { title: "Door sticks", location: "Shop" }] });
+      await expect(sign(clientUser)).rejects.toThrow(/already signed/);
+      await expect(addTo(clientUser, ["After"])).rejects.toThrow(/already signed/);
+      await expect(as(crew, "delete from owner_walkthroughs where project_id = $1", [job])).rejects.toThrow(/signed off/);
+    });
   });
 
   it("starts a new job like a past one in one step, and only for staff", async () => {
@@ -1343,12 +1430,31 @@ d("database rules", () => {
     await as(owner, "insert into qbo_connection (realm_id, access_token, refresh_token, access_expires_at) values ('1', 't', 'r', now())");
     const status = "select qbo_status() as s";
     const seen = (await as<{ s: Record<string, unknown> }>(crew, status))[0].s;
-    expect(seen).toMatchObject({ connected: true, auto_send_bills: false, job_ids: [], use_locations: false });
+    expect(seen).toMatchObject({ connected: true, auto_send_bills: false, left_out_job_ids: [] });
     expect(JSON.stringify(seen)).not.toContain("token");
-    await as(crew, "update qbo_connection set auto_send_bills = true, use_locations = true, job_ids = array[gen_random_uuid()]");
-    expect((await as<{ s: Record<string, unknown> }>(owner, status))[0].s).toMatchObject({ auto_send_bills: false, job_ids: [], use_locations: false });
+    await as(crew, "update qbo_connection set auto_send_bills = true, left_out_job_ids = array[gen_random_uuid()]");
+    expect((await as<{ s: Record<string, unknown> }>(owner, status))[0].s).toMatchObject({ auto_send_bills: false, left_out_job_ids: [] });
     expect((await as<{ s: unknown }>(clientUser, status))[0].s).toBeNull();
     await admin("delete from qbo_connection");
+  });
+
+  it("keeps the owner's test sub and test client's jobs out of QuickBooks, and nobody else's", async () => {
+    const [{ email }] = await admin<{ email: string }>("select email from auth.users where id = $1", [owner]);
+    const alias = email.replace("@", "+qbo@");
+    const [testSub] = await admin<{ id: string }>("insert into subs (name, email) values ('Practice Plumbing', $1) returning id", [alias.toUpperCase()]);
+    const [realSub] = await admin<{ id: string }>("insert into subs (name, email) values ('Example Plumbing', 'office+bids@plumbing.example') returning id");
+    const [testClient] = await admin<{ id: string }>("insert into clients (name, email) values ('Practice Client', $1) returning id", [alias]);
+    const [testJob] = await admin<{ id: string }>("insert into projects (name, client_id) values ('Practice job', $1) returning id", [testClient.id]);
+    const [realJob] = await admin<{ id: string }>("insert into projects (name) values ('Real job') returning id");
+    const s = (await as<{ s: { test_sub_ids: string[]; test_job_ids: string[] } }>(crew, "select qbo_status() as s"))[0].s;
+    expect(s.test_sub_ids).toContain(testSub.id);
+    expect(s.test_sub_ids).not.toContain(realSub.id);
+    expect(s.test_job_ids).toContain(testJob.id);
+    expect(s.test_job_ids).not.toContain(realJob.id);
+    await expect(as(crew, "select * from qbo_test_records()")).rejects.toThrow(/permission/);
+    await admin("delete from projects where id in ($1, $2)", [testJob.id, realJob.id]);
+    await admin("delete from subs where id in ($1, $2)", [testSub.id, realSub.id]);
+    await admin("delete from clients where id = $1", [testClient.id]);
   });
 
   it("keeps the countertop quote for staff only, one at a time", async () => {

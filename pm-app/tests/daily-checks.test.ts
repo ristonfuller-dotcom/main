@@ -37,7 +37,19 @@ beforeAll(async () => {
   await sub("Idle Insulation", "idle@x.test", "current_date + 14");
 }, 60000);
 
-describe("daily sub emails", () => {
+describe("reminder switch", () => {
+  it("is off by default, and off sends no reminders to subs or the team", async () => {
+    const [{ id }] = await q<{ id: string }>("insert into auth.users (email) values ('owner@x.test') returning id");
+    await q("update public.profiles set role = 'owner' where id = $1", [id]);
+    await q("insert into public.waiting_items (title, owner_id, due_date) values ('Late thing', $1, current_date - 2)", [id]);
+    expect(await runDailyChecks("https://jobs.example.com")).toEqual({ reminders: 0, paperwork: 0, waiting: 0 });
+    expect(await q("select kind from public.email_log")).toEqual([]);
+  });
+});
+
+describe("daily sub emails, with reminders on", () => {
+  beforeAll(() => q("update public.company_settings set reminder_emails = true"));
+
   it("reminds only subs who still owe a bid, 3 days out", async () => {
     await runDailyChecks("https://jobs.example.com");
     expect(await sent("bid_due")).toEqual([{ to_email: "acme@x.test", subject: "Bid due in 3 days: Plumbing at Duplex" }]);
