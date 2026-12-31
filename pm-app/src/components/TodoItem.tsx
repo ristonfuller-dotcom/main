@@ -193,6 +193,7 @@ export function TodoItem(p: TodoItemProps) {
     p.mainTitle && `Part of: ${p.mainTitle}`,
     p.why,
     item.kind === "punch" && "Punch list",
+    item.kind === "warranty" && "Warranty repair",
     item.location,
     item.assigned_sub_id && `With ${p.subNames[item.assigned_sub_id] ?? "a sub"}`,
   ].filter(Boolean).join(" · ");
