@@ -1320,6 +1320,18 @@ d("database rules", () => {
     expect(await admin("select 1 from building_facts")).toEqual([]);
   });
 
+  it("keeps the QuickBooks sign-in and automatic sending to the owner, off to start", async () => {
+    await as(owner, "insert into qbo_connection (realm_id, access_token, refresh_token, access_expires_at) values ('1', 't', 'r', now())");
+    const status = "select qbo_status() as s";
+    const seen = (await as<{ s: Record<string, unknown> }>(crew, status))[0].s;
+    expect(seen).toMatchObject({ connected: true, auto_send_bills: false });
+    expect(JSON.stringify(seen)).not.toContain("token");
+    await as(crew, "update qbo_connection set auto_send_bills = true");
+    expect((await as<{ s: Record<string, unknown> }>(owner, status))[0].s.auto_send_bills).toBe(false);
+    expect((await as<{ s: unknown }>(clientUser, status))[0].s).toBeNull();
+    await admin("delete from qbo_connection");
+  });
+
   it("keeps the countertop quote for staff only, one at a time", async () => {
     const add = "insert into ballpark_quotes (item, supplier, sf_price, kitchen_sf) values ('countertops', 'Example Stone', $1, 50)";
     await as(crew, add, [50]);
