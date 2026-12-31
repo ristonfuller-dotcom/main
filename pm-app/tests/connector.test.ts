@@ -211,7 +211,7 @@ describe("the MCP server", () => {
       const b1 = await one("insert into public.sub_bids (scope_id, sub_id, amount, status) values ($1, $2, 190000, 'awarded') returning id", [sc, good]);
       await one("insert into public.sub_bids (scope_id, sub_id, amount, status) values ($1, $2, 175000, 'not_selected') returning id", [sc, bad]);
       await db.query("insert into public.bid_item_answers (bid_id, item_id, answer) values ($1, $2, 'out')", [b1, item]);
-      const c = await one("insert into public.subcontracts (project_id, scope_id, sub_id, title, amount, sign_required) values ($1, $2, $3, 'Drywall', 190000, false) returning id", [hv, sc, good]);
+      const c = await one("insert into public.subcontracts (project_id, scope_id, sub_id, title, amount, sign_required, sent_at) values ($1, $2, $3, 'Drywall', 190000, false, now()) returning id", [hv, sc, good]);
       await db.query("insert into public.sub_invoices (subcontract_id, sub_id, project_id, invoice_no, amount, status) values ($1, $2, $3, 'G-1', 50000, 'submitted')", [c, good, hv]);
       return { hv };
     });
