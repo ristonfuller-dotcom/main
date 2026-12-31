@@ -164,14 +164,110 @@ export async function requestToChangeOrder(fd: FormData) {
   redirect(`/projects/${projectId}/change-orders/${co!.id}`);
 }
 
-/** Close an owner request without a change order (answered another way). */
-export async function closeOwnerRequest(fd: FormData) {
+/** Answer an owner's question (or a change, without a change order) and email them the answer. No answer = just close it. */
+export async function answerOwnerRequest(fd: FormData) {
   await requireStaff();
   const projectId = text(fd, "project_id")!;
+  const note = text(fd, "staff_note");
   const supabase = await createClient();
-  const { error } = await supabase
+  const { data: r, error } = await supabase
     .from("owner_requests")
-    .update({ status: "done", staff_note: text(fd, "staff_note") })
-    .eq("id", text(fd, "request_id")!);
-  back(projectId, "owner", error ? err(error.message) : "");
+    .update({ status: "done", staff_note: note, answered_at: new Date().toISOString() })
+    .eq("id", text(fd, "request_id")!)
+    .eq("project_id", projectId)
+    .eq("status", "open")
+    .select("title")
+    .maybeSingle();
+  if (error || !r) back(projectId, "owner", err(error?.message ?? "That one is already closed."));
+  if (!note) back(projectId, "owner", "done=closed");
+  const mail = await emailOwner(
+    {
+      kind: "owner_answer",
+      projectId,
+      subject: `Answer: ${r!.title as string}`,
+      body: `You asked: ${r!.title as string}\n\n${note}`,
+      linkPath: "/portal/ask",
+    },
+    await requestOrigin(),
+  );
+  back(projectId, "owner", `done=${mail.status === "sent" ? "answered_emailed" : "answered"}`);
+}
+
+/** Send the owner the picked tasks with today's dates. Their copy only ever changes here. */
+export async function updateOwnerSchedule(fd: FormData) {
+  await requireStaff();
+  const projectId = text(fd, "project_id")!;
+  const items = fd.getAll("task_ids").map(String).map((id) => ({ id, shown: fd.get(`show_${id}`) === "on", name: text(fd, `name_${id}`) }));
+  if (!items.length) back(projectId, "owner", err("This job has no schedule yet."));
+  const supabase = await createClient();
+  // A name left as the task's own name keeps following the task.
+  const { data: tasks } = await supabase.from("schedule_tasks").select("id, name").eq("project_id", projectId);
+  const own = new Map((tasks ?? []).map((t) => [t.id as string, t.name as string]));
+  const { error } = await supabase.rpc("share_owner_schedule", {
+    p_project: projectId,
+    p_items: items.map((i) => ({ ...i, name: i.name === own.get(i.id) ? null : i.name })),
+  });
+  if (error) back(projectId, "owner", err(error.message));
+  let emailed = false;
+  if (fd.get("email") === "on" && items.some((i) => i.shown)) {
+    const { data: p } = await supabase.from("projects").select("name").eq("id", projectId).maybeSingle();
+    const job = (p?.name as string | undefined) ?? "your job";
+    const mail = await emailOwner(
+      { kind: "owner_schedule", projectId, subject: `${job} - updated schedule`, body: `The schedule for ${job} has been updated.`, linkPath: "/portal/schedule" },
+      await requestOrigin(),
+    );
+    emailed = mail.status === "sent";
+  }
+  revalidatePath(`/projects/${projectId}/schedule`);
+  back(projectId, "owner", `done=${emailed ? "schedule_emailed" : "schedule"}`);
+}
+
+/** A short note for the owner, with photos. */
+export async function postOwnerUpdate(fd: FormData) {
+  await requireStaff();
+  const projectId = text(fd, "project_id")!;
+  const body = text(fd, "body");
+  if (!body) back(projectId, "owner", err("Write a line or two first."));
+  const supabase = await createClient();
+  let files: File[] = [];
+  try {
+    files = pickedFiles(fd, "photos", MAX_PLAN_BYTES);
+  } catch (e) {
+    back(projectId, "owner", err((e as Error).message));
+  }
+  if (files.some((f) => !f.type.startsWith("image/"))) back(projectId, "owner", err("Updates take photos only. Share other files under Photos and files."));
+  const { data: u, error } = await supabase.from("owner_updates").insert({ project_id: projectId, body }).select("id").single();
+  if (error || !u) back(projectId, "owner", err(error?.message ?? "Could not post."));
+  try {
+    for (const f of files) await attachOwnerFile(supabase, f, projectId, u!.id as string);
+  } catch (e) {
+    back(projectId, "owner", err(`The update is posted, but a photo didn't upload: ${(e as Error).message}`));
+  }
+  let emailed = false;
+  if (fd.get("email") === "on") {
+    const { data: p } = await supabase.from("projects").select("name").eq("id", projectId).maybeSingle();
+    const mail = await emailOwner(
+      {
+        kind: "owner_update",
+        projectId,
+        subject: `${(p?.name as string | undefined) ?? "Your job"} - job update`,
+        body: `${body}${files.length ? `\n\n${files.length} new photo${files.length === 1 ? "" : "s"} in your owner portal.` : ""}`,
+        linkPath: "/portal",
+      },
+      await requestOrigin(),
+    );
+    emailed = mail.status === "sent";
+  }
+  back(projectId, "owner", `done=${emailed ? "update_emailed" : "update"}`);
+}
+
+/** Take an update back. Its photos stop being shared too. */
+export async function deleteOwnerUpdate(fd: FormData) {
+  await requireStaff();
+  const projectId = text(fd, "project_id")!;
+  const id = text(fd, "id")!;
+  const supabase = await createClient();
+  const { error: e1 } = await supabase.from("documents").update({ shared_with_client: false }).eq("owner_update_id", id).eq("project_id", projectId);
+  const { error } = e1 ? { error: e1 } : await supabase.from("owner_updates").delete().eq("id", id).eq("project_id", projectId);
+  back(projectId, "owner", error ? err(error.message) : "done=removed");
 }

@@ -545,7 +545,8 @@ d("database rules", () => {
       expect(await as(pete, "select name from schedule_tasks")).toEqual([{ name: "Paint" }]);
       expect(await as(pete, "select title from todos")).toEqual([{ title: "Touch up hall" }]);
       expect(await as(pete, "select name from sub_projects()")).toEqual([{ name: "Punch job" }]);
-      expect(await as(clientUser, "select name from schedule_tasks where project_id = $1 order by start_date", [p.id])).toHaveLength(2);
+      // Building owners never read the task rows themselves, only the copy staff send them.
+      expect(await as(clientUser, "select name from schedule_tasks where project_id = $1", [p.id])).toHaveLength(0);
       expect(await as(clientUser, "select id from todos")).toHaveLength(0);
       await as(pete, "select sub_set_todo_done($1, true)", [t.id]);
       const [done] = await admin<{ done_by_name: string }>("select done_by_name from todos where id = $1", [t.id]);
@@ -1167,6 +1168,70 @@ d("database rules", () => {
       const seen = await as<{ file_name: string }>(clientUser, "select file_name from documents");
       expect(seen.map((d) => d.file_name)).toEqual(["plans.pdf"]);
       expect(await as(otherClientUser, "select file_name from documents")).toHaveLength(0);
+    });
+
+    it("gives the owner only the schedule staff sent: a date that moves later stays private until it's sent", async () => {
+      const add = async (name: string, start: string | null, end: string | null) =>
+        (await as<{ id: string }>(crew, "insert into schedule_tasks (project_id, name, start_date, end_date, notes, waiting_on) values ($1, $2, $3, $4, 'secret note', 'secret wait') returning id", [job, name, start, end]))[0].id;
+      const steel = await add("Viking steel", "2027-03-01", "2027-03-10");
+      const buffer = await add("Buffer, don't tell owner", "2027-03-11", "2027-03-20");
+      const power = await add("Power", null, null);
+      type Row = Record<string, unknown>;
+      const view = (who: string) => as<Row>(who, "select name, to_char(start_date, 'YYYY-MM-DD') as s, to_char(end_date, 'YYYY-MM-DD') as e, state from owner_schedule_view()");
+      const send = (who: string, items: unknown[]) => as(who, "select share_owner_schedule($1, $2::jsonb)", [job, JSON.stringify(items)]);
+      const items = [{ id: steel, shown: true, name: "Steel frame" }, { id: buffer, shown: false, name: null }, { id: power, shown: true, name: " " }];
+
+      expect(await view(clientUser)).toEqual([]); // nothing until it's sent
+      await expect(send(clientUser, items)).rejects.toThrow(/team/);
+      await send(crew, items);
+      const sent = [{ name: "Steel frame", s: "2027-03-01", e: "2027-03-10", state: "next" }, { name: "Power", s: null, e: null, state: "next" }];
+      expect(await view(clientUser)).toEqual(sent);
+      expect(await view(otherClientUser)).toEqual([]);
+      expect(await as(otherClientUser, "select * from owner_schedule_view($1)", [job])).toEqual([]);
+
+      // The date slips, a task is renamed and a new one is added: the owner still sees what was sent.
+      await as(crew, "update schedule_tasks set start_date = '2027-03-08', end_date = '2027-03-24' where id = $1", [steel]);
+      await as(crew, "update schedule_tasks set name = 'Power (MEA is late)' where id = $1", [power]);
+      const extra = await add("Redo bad slab", "2027-04-01", "2027-04-02");
+      expect(await view(clientUser)).toEqual(sent);
+      // Done and under way show on their own.
+      await as(crew, "update schedule_tasks set percent_complete = 100 where id = $1", [steel]);
+      expect((await view(clientUser))[0]).toEqual({ ...sent[0], state: "done" });
+
+      // A task that wasn't on the screen when staff pressed the button isn't sent.
+      await send(crew, items);
+      expect((await view(clientUser)).map((r) => [r.name, r.e])).toEqual([["Steel frame", "2027-03-24"], ["Power (MEA is late)", null]]);
+      // Hiding one takes it away. A task from another job can't be slipped in.
+      await as(crew, "select share_owner_schedule($1, $2::jsonb)", [projectId, JSON.stringify([{ id: extra, shown: true, name: null }])]);
+      await send(crew, [{ id: power, shown: false, name: null }]);
+      expect((await view(clientUser)).map((r) => r.name)).toEqual(["Steel frame"]);
+
+      // The owner can't get at the rows behind it. Staff can preview the job.
+      expect(await as(clientUser, "select * from owner_schedule")).toEqual([]);
+      expect(await as(clientUser, "select * from schedule_tasks")).toEqual([]);
+      expect(await as(clientUser, "select * from schedule_task_changes")).toEqual([]);
+      expect(await as(crew, "select * from owner_schedule_view($1)", [job])).toHaveLength(1);
+      expect(await as(crew, "select * from owner_schedule_view()")).toEqual([]);
+    });
+
+    it("shows job updates to that job's owner only, and only staff write them", async () => {
+      await as(crew, "insert into owner_updates (project_id, body) values ($1, 'Roof is on')", [job]);
+      expect(await as(clientUser, "select body from owner_updates")).toEqual([{ body: "Roof is on" }]);
+      expect(await as(otherClientUser, "select body from owner_updates")).toEqual([]);
+      await expect(as(clientUser, "insert into owner_updates (project_id, body) values ($1, 'Hi')", [job])).rejects.toThrow();
+      expect(await as(clientUser, "update owner_updates set body = 'x' returning id")).toEqual([]);
+    });
+
+    it("hides change orders the owner was never sent, unless they changed the price", async () => {
+      const co = (title: string, extra: string) => as(crew, `insert into change_orders (project_id, title, price_change, sub_change, status, sent_at) values ($1, $2, ${extra})`, [job, title]);
+      await co("Draft", "10, 0, 'draft', null");
+      await co("Cancelled before sending", "10, 0, 'void', null");
+      await co("Viking extra work", "0, 900, 'approved', null");
+      await co("Cancelled after sending", "10, 0, 'void', now()");
+      const seen = (await as<{ title: string }>(clientUser, "select title from client_change_orders()")).map((r) => r.title);
+      expect(seen).toContain("Early add"); // approved in house, but it changed the price
+      expect(seen).toContain("Cancelled after sending");
+      for (const t of ["Draft", "Cancelled before sending", "Viking extra work"]) expect(seen).not.toContain(t);
     });
   });
 

@@ -39,7 +39,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
 
   // Open items, plus ones finished since yesterday (for "Done today").
   const since = new Date(Date.now() - 2 * 86400000).toISOString();
-  const [projects, openTodos, doneTodos, tasks, subInv, sels, scopes, bids, cos, cinv, draws, subs, contracts, totals, waitQ, profiles] = await Promise.all([
+  const [projects, openTodos, doneTodos, tasks, subInv, sels, scopes, bids, cos, cinv, draws, subs, contracts, totals, waitQ, profiles, ownerReqs] = await Promise.all([
     supabase.from("projects").select("id, name, status, target_date").order("name"),
     supabase.from("todos").select("*").is("done_at", null).order("created_at"),
     supabase.from("todos").select("*").gte("done_at", since).order("created_at"),
@@ -57,6 +57,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
     supabase.from("project_totals").select("project_id, budgeted, spent, last_log"),
     supabase.from("waiting_items").select("*").is("done_at", null).order("created_at"),
     supabase.from("profiles").select("id, email, full_name").in("role", ["owner", "crew"]),
+    supabase.from("owner_requests").select("project_id, kind, title").eq("status", "open").order("created_at"),
   ]);
   const jobs = (projects.data ?? []) as { id: string; name: string; status: ProjectStatus; target_date: string | null }[];
   const jobName = new Map(jobs.map((j) => [j.id, j.name]));
@@ -92,7 +93,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
     clientsOn: await clientFeaturesOn(),
     subInvoices: subInv.data as R[] | null, selections: sels.data as R[] | null, scopes: scopes.data as R[] | null,
     bids: bids.data as R[] | null, contracts: contracts.data as R[] | null, changeOrders: cos.data as R[] | null,
-    clientInvoices: cinv.data as R[] | null, draws: draws.data as R[] | null, subs: subs.data as R[] | null,
+    clientInvoices: cinv.data as R[] | null, ownerRequests: ownerReqs.data as R[] | null, draws: draws.data as R[] | null, subs: subs.data as R[] | null,
   });
 
   // Every job at a glance.

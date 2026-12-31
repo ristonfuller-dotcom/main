@@ -6,6 +6,8 @@ import { Gantt } from "@/components/Gantt";
 import { MiniCalendar } from "@/components/MiniCalendar";
 import { EditDetails } from "@/components/EditDetails";
 import { taskMarks } from "@/lib/calendar-marks";
+import { ownerBehind, ownerRows, type ShareRow } from "@/lib/owner-schedule";
+import { clientFeaturesOn } from "@/lib/settings";
 import { criticalPath, isDated, jobProgress } from "@/lib/schedule";
 import { ProjectHeader } from "@/components/ProjectHeader";
 import { TaskDates } from "@/components/TaskDates";
@@ -22,15 +24,19 @@ export default async function SchedulePage({ params, searchParams }: { params: P
   const supabase = await createClient();
   const { data: project } = await supabase.from("projects").select("id, name").eq("id", id).maybeSingle();
   if (!project) notFound();
-  const [{ data: rows }, { data: subs }] = await Promise.all([
+  const [{ data: rows }, { data: subs }, { data: shares }, clientsOn] = await Promise.all([
     supabase.from("schedule_tasks").select("*").eq("project_id", id).order("start_date").order("sort"),
     supabase.from("subs").select("id, name").order("name"),
+    supabase.from("owner_schedule").select("*").eq("project_id", id),
+    clientFeaturesOn(),
   ]);
   const tasks = (rows ?? []) as Task[];
   const subName = new Map((subs ?? []).map((s) => [s.id as string, s.name as string]));
   const today = todayLocal();
   const taskName = new Map(tasks.map((t) => [t.id, t.name]));
   const progress = jobProgress(tasks);
+  // The building owner only gets new dates when they're sent (Owner portal tab).
+  const behind = clientsOn ? ownerBehind(ownerRows(tasks, (shares ?? []) as ShareRow[], today)).count : 0;
   const dated = tasks.filter(isDated);
   const undated = tasks.filter((t) => !isDated(t));
   const path = criticalPath(tasks);
@@ -131,6 +137,11 @@ export default async function SchedulePage({ params, searchParams }: { params: P
       {progress !== null && (
         <p className="small" style={{ margin: "0 0 0.5rem" }}>
           <strong>{progress}% complete</strong> <span className="muted">(each task&apos;s % done, weighted by how many days it runs)</span>
+        </p>
+      )}
+      {behind > 0 && (
+        <p className="notice">
+          The owner hasn&apos;t been sent {behind} change{behind === 1 ? "" : "s"} to this schedule. <Link href={`/projects/${id}/owner#schedule`}>Look and update them</Link>
         </p>
       )}
       {late.length > 0 && <p className="error">{late.length} task{late.length > 1 ? "s are" : " is"} past the end date: {late.map((t) => t.name).join(", ")}.</p>}
