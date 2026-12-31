@@ -77,6 +77,14 @@ export function ProjectFields({
         Property owner on lien waivers (leave blank to use our company name)
         <input name="property_owner" defaultValue={project?.property_owner ?? ""} placeholder="e.g. Harbor View LLC" />
       </label>
+      <label>
+        Company that signs and pays on this job (blank = the one in Settings)
+        <input name="signing_company" defaultValue={project?.signing_company ?? ""} placeholder="Exact legal name" />
+      </label>
+      <label>
+        That company&apos;s Alaska contractor registration number
+        <input name="signing_company_license" defaultValue={project?.signing_company_license ?? ""} />
+      </label>
       {showClient ? (
       <>
       <label>

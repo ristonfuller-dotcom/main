@@ -17,6 +17,8 @@ export type ChangeOrder = {
   approved_by_name: string | null;
   approved_in_house: boolean;
   decline_reason: string | null;
+  /** Set when the sub was asked to agree; the answer comes back on the contract page. */
+  sub_asked_at?: string | null;
 };
 
 export const CO_STATUS_LABEL: Record<ChangeOrder["status"], string> = {

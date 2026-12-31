@@ -1,17 +1,17 @@
 import { date } from "@/lib/format";
 import { loadPortal } from "@/lib/sub-portal";
-import { sendPaperwork } from "../actions";
+import { saveRegistration, sendPaperwork } from "../actions";
 
 export const metadata = { title: "Paperwork" };
 
 const KIND: Record<string, string> = { insurance: "Insurance", workers_comp: "Workers comp", w9: "W-9" };
 
 /** The sub's insurance, workers comp and W-9. Missing or expired = no invoices. */
-export default async function SubPaperworkPage({ searchParams }: { searchParams: Promise<{ error?: string; saved?: string }> }) {
-  const { error, saved } = await searchParams;
+export default async function SubPaperworkPage({ searchParams }: { searchParams: Promise<{ error?: string; saved?: string; registered?: string }> }) {
+  const { error, saved, registered } = await searchParams;
   const p = await loadPortal();
   const [{ data: mine }, { data: myDocs }] = await Promise.all([
-    p.supabase.from("subs").select("insurance_expires, workers_comp_expires, workers_comp_exempt, w9_received").eq("id", p.me.sub_id).maybeSingle(),
+    p.supabase.from("subs").select("insurance_expires, workers_comp_expires, workers_comp_exempt, w9_received, name, legal_name, license_no, license_not_needed").eq("id", p.me.sub_id).maybeSingle(),
     p.supabase.from("documents").select("id, file_name, doc_kind").eq("sub_id", p.me.sub_id).order("created_at", { ascending: false }),
   ]);
   const docs = ((myDocs ?? []) as { id: string; file_name: string; doc_kind: string }[]).filter((d) => d.doc_kind in KIND);
@@ -39,6 +39,7 @@ export default async function SubPaperworkPage({ searchParams }: { searchParams:
     <>
       <h1>Paperwork</h1>
       {error && <p className="error">{error}</p>}
+      {registered && <p className="success">Thanks, saved. It goes on your next contract.</p>}
       {saved && (p.paper.blocked ? (
         <p className="error">Saved, but invoices are still locked. Still needed: {p.paper.missing.join("; ")}.</p>
       ) : (
@@ -105,6 +106,17 @@ export default async function SubPaperworkPage({ searchParams }: { searchParams:
           </div>
         )}
         <div><button className="btn primary">Save paperwork</button></div>
+      </form>
+
+      <form action={saveRegistration} className="card stack" id="registration">
+        <h2 style={{ margin: 0 }}>For your contracts</h2>
+        <p className="small muted" style={{ margin: 0 }}>We only ask once. This doesn&apos;t hold up your invoices.</p>
+        <div className="form-grid">
+          <label>Your company&apos;s exact legal name<input name="legal_name" required defaultValue={((mine?.legal_name ?? mine?.name) as string) ?? ""} /></label>
+          <label>Alaska contractor registration number<input name="license_no" defaultValue={(mine?.license_no as string) ?? ""} /></label>
+          <label className="check wide"><input type="checkbox" name="license_not_needed" defaultChecked={!!mine?.license_not_needed} /> My work doesn&apos;t need a contractor registration</label>
+        </div>
+        <div><button className="btn primary">Save</button></div>
       </form>
     </>
   );

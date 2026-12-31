@@ -9,7 +9,7 @@ import { num, safePath, text } from "@/lib/form";
 import { todayLocal } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
 import { submitInvoiceFromForm } from "@/lib/sub-invoice";
-import { attachToSub, attachToSubInvoice, pickedFile } from "@/lib/files";
+import { attachContractScan, attachToSub, attachToSubInvoice, pickedFile } from "@/lib/files";
 import { emailAwardResults, emailExtraAnswer, emailInvites, emailInvoiceStatus } from "@/lib/sub-emails";
 import { requestOrigin } from "@/lib/origin";
 import { autoSendBills, sentToQuickBooks } from "@/lib/qbo-sync";
@@ -358,6 +358,8 @@ export async function savePaperwork(fd: FormData) {
       workers_comp_exempt: fd.get("workers_comp_exempt") === "on",
       w9_received: fd.get("w9_received") === "on" || !!w9,
       license_no: text(fd, "license_no"),
+      license_not_needed: fd.get("license_not_needed") === "on" && !text(fd, "license_no"),
+      legal_name: text(fd, "legal_name"),
     })
     .eq("id", id);
   if (error) go(back, error.message);
@@ -430,21 +432,58 @@ export async function makeSubLink(fd: FormData) {
   redirect(`/subs/${id}?link=${encodeURIComponent(link)}`);
 }
 
-/** A contract the sub signed on paper (or in person). */
+/** A contract the sub signed on paper (or in person), with the scan if there is one. */
 export async function markContractSigned(fd: FormData) {
   await requireStaff();
   const back = backTo(fd, "/subs");
+  const id = text(fd, "contract_id")!;
   const name = text(fd, "signed_name");
   if (!name) go(back, "Type the name of the person who signed.");
+  let scan: File | null = null;
+  try {
+    scan = pickedFile(fd, "scan");
+  } catch (e) {
+    go(back, (e as Error).message);
+  }
   const supabase = await createClient();
-  const { error } = await supabase
+  const now = new Date().toISOString();
+  // Signed on paper counts as sent: it shows in their portal. First, because signing locks the rest.
+  await supabase.from("subcontracts").update({ sent_at: now }).eq("id", id).is("sent_at", null);
+  const { data: c, error } = await supabase
     .from("subcontracts")
-    .update({ signed_at: new Date().toISOString(), signed_name: name, signed_how: "paper" })
-    .eq("id", text(fd, "contract_id")!)
-    .is("signed_at", null);
-  // Signed on paper counts as sent: it shows in their portal.
-  if (!error) await supabase.from("subcontracts").update({ sent_at: new Date().toISOString() }).eq("id", text(fd, "contract_id")!).is("sent_at", null);
-  done(back, error?.message, "Marked signed.");
+    .update({ signed_at: now, signed_name: name, signed_title: text(fd, "signed_title"), signed_how: "paper" })
+    .eq("id", id)
+    .is("signed_at", null)
+    .select("project_id")
+    .maybeSingle();
+  if (error || !c) go(back, error?.message ?? "This contract is already signed.");
+  if (scan) {
+    try {
+      await attachContractScan(supabase, scan, { project_id: c!.project_id as string, subcontract_id: id });
+    } catch (e) {
+      go(back, `Marked signed, but the scan didn't upload: ${(e as Error).message}`);
+    }
+  }
+  done(back, null, scan ? "Marked signed, with the scan." : "Marked signed. Add a scan of the paper copy when you have it.");
+}
+
+/** Add the scan of a contract that was signed on paper. */
+export async function addContractScan(fd: FormData) {
+  await requireStaff();
+  const back = backTo(fd, "/subs");
+  const id = text(fd, "contract_id")!;
+  const supabase = await createClient();
+  const { data: c } = await supabase.from("subcontracts").select("project_id, signed_how").eq("id", id).maybeSingle();
+  if (c?.signed_how !== "paper") go(back, "Only a contract signed on paper takes a scan.");
+  let problem: string | null = null;
+  try {
+    const scan = pickedFile(fd, "scan");
+    if (!scan) throw new Error("Pick the scan first (PDF or photo).");
+    await attachContractScan(supabase, scan, { project_id: c!.project_id as string, subcontract_id: id });
+  } catch (e) {
+    problem = (e as Error).message;
+  }
+  done(back, problem, "Scan added.");
 }
 
 // ---------------------------------------------------------------------------

@@ -42,7 +42,8 @@ export default async function ChangeOrderPage({
       <input type="hidden" name="id" value={coId} />
     </>
   );
-  const open = co.status === "draft" || co.status === "sent";
+  const waitingOnSub = co.status === "draft" && !!co.sub_asked_at;
+  const open = (co.status === "draft" || co.status === "sent") && !waitingOnSub;
 
   return (
     <>
@@ -87,6 +88,11 @@ export default async function ChangeOrderPage({
           </p>
         )}
         {co.status === "declined" && <p className="error" style={{ margin: 0 }}>Declined{co.decline_reason ? `: ${co.decline_reason}` : ""}.</p>}
+        {waitingOnSub && contract && (
+          <p className="notice" style={{ margin: 0 }}>
+            Waiting for {subName.get(contract.sub_id as string) ?? "the sub"} to agree. Take it back or record their yes on <Link href={`/projects/${id}/contracts/${contract.id as string}#change-orders`}>their contract</Link>.
+          </p>
+        )}
         {co.status === "sent" && <p className="notice" style={{ margin: 0 }}>Sent {date(co.sent_at)}. The client sees it in their portal and can approve it there.</p>}
       </section>
 

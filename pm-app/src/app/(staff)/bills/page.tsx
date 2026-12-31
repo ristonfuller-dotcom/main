@@ -14,6 +14,8 @@ import { paysByAch, type SubPaySetup } from "@/lib/ach";
 import { enterInvoice } from "../subs/actions";
 import { markExportedAsSent, sendToQuickBooks } from "../settings/qbo-actions";
 
+const CLIENT_JOB_NOTE = "This is a client's job. The client isn't charged for this unless you also send them a change order.";
+
 export const metadata = { title: "Bills" };
 
 /** Every sub invoice in one place: 1. approve, 2. pay, 3. done. */
@@ -32,7 +34,7 @@ export default async function BillsPage({
     invQuery,
     supabase.from("subs").select("id, name, pay_method, ach_status"),
     supabase.from("subcontracts").select("id, sub_id, project_id, title, amount"),
-    supabase.from("projects").select("id, name"),
+    supabase.from("projects").select("id, name, client_id"),
     // The QuickBooks summary must not take the whole Bills page down if its read fails.
     gatherBills(supabase, true).catch(() => null),
     supabase.rpc("qbo_status"),
@@ -46,6 +48,8 @@ export default async function BillsPage({
   const achSubs = new Set((subs ?? []).filter((s) => paysByAch(s as unknown as SubPaySetup)).map((s) => s.id as string));
   const achAsked = (subs ?? []).filter((s) => s.pay_method === "ach" && s.ach_status === "asked");
   const jobName = new Map((projects ?? []).map((p) => [p.id as string, p.name as string]));
+  // On a client's job, extra work comes out of our pocket unless the client gets a change order.
+  const clientJobs = new Set((projects ?? []).filter((p) => p.client_id).map((p) => p.id as string));
   const contractTitle = new Map(cs.map((c) => [c.id, c.title]));
   const rows = inv.map((i) => ({ ...i, subName: subName.get(i.sub_id), jobName: jobName.get(i.project_id), contractTitle: contractTitle.get(i.subcontract_id) }));
   const byOldest = (a: SubInvoice, b: SubInvoice) => a.invoice_date.localeCompare(b.invoice_date);
@@ -84,7 +88,11 @@ export default async function BillsPage({
       added.length ? `${money(added.reduce((t, x) => t + Number(x.sub_change), 0))} already added in ${added.length} change order${added.length === 1 ? "" : "s"}` : "",
       asked.length ? `${money(asked.reduce((t, r) => t + Number(r.amount), 0))} more asked for above` : "",
     ].filter(Boolean);
-    if (parts.length) extraSoFar.set(cid, `On this contract: ${parts.join(", ")}. Check it isn't the same work.`);
+    const notes = [
+      parts.length ? `On this contract: ${parts.join(", ")}. Check it isn't the same work.` : "",
+      clientJobs.has(contractOf.get(cid)?.project_id ?? "") ? CLIENT_JOB_NOTE : "",
+    ].filter(Boolean);
+    if (notes.length) extraSoFar.set(cid, notes.join(" "));
   }
 
   return (
@@ -127,7 +135,7 @@ export default async function BillsPage({
         requests={asks}
         files={(askFiles ?? []) as ExtraFile[]}
         back={back}
-        who={(r) => ({ sub: subName.get(r.sub_id) ?? "A sub", work: `${jobName.get(r.project_id) ?? ""}: ${contractTitle.get(r.subcontract_id) ?? ""}`, contract: Number(contractOf.get(r.subcontract_id)?.amount ?? 0) })}
+        who={(r) => ({ sub: subName.get(r.sub_id) ?? "A sub", work: `${jobName.get(r.project_id) ?? ""}: ${contractTitle.get(r.subcontract_id) ?? ""}`, contract: Number(contractOf.get(r.subcontract_id)?.amount ?? 0), note: clientJobs.has(r.project_id) ? CLIENT_JOB_NOTE : undefined })}
       />
       <section className="card">
         {toApprove.length === 0 ? (

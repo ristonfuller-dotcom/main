@@ -15,6 +15,8 @@ function projectFields(fd: FormData) {
     client_id: text(fd, "client_id"),
     address: text(fd, "address"),
     property_owner: text(fd, "property_owner"),
+    signing_company: text(fd, "signing_company"),
+    signing_company_license: text(fd, "signing_company_license"),
     status: status && PROJECT_STATUSES.includes(status) ? status : "lead",
     contract_type: contractType === "cost_plus" ? "cost_plus" : "fixed_price",
     tax_rate: percentAsFraction(fd, "tax_rate_pct"),

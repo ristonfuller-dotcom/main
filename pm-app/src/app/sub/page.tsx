@@ -27,6 +27,16 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
       cta: "Update paperwork",
     });
   }
+  if (p.needsRegistration) {
+    steps.push({
+      key: "registration",
+      tone: "info",
+      title: "Add your legal name and contractor registration",
+      detail: "They go on your contracts. We only ask once.",
+      href: "/sub/paperwork#registration",
+      cta: "Add them",
+    });
+  }
   for (const c of p.toSign) {
     steps.push({
       key: `sign-${c.id}`,
@@ -35,6 +45,16 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
       detail: `${p.jobName.get(c.project_id) ?? ""} · ${money(c.amount)} · You got the work. Sign before you send invoices.`,
       href: `/sub/contracts/${c.id}#sign`,
       cta: "Read and sign",
+    });
+  }
+  for (const x of p.changes) {
+    steps.push({
+      key: `change-${x.id}`,
+      tone: "do",
+      title: `Change to your contract: ${x.title}`,
+      detail: `${p.contractTitle.get(x.subcontract_id) ?? ""} · ${Number(x.sub_change) > 0 ? "adds" : "takes off"} ${money(Math.abs(Number(x.sub_change)))}. It counts only if you agree.`,
+      href: `/sub/contracts/${x.subcontract_id}#changes`,
+      cta: "Say yes or no",
     });
   }
   if (p.waivers.length) {

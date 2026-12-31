@@ -5,6 +5,7 @@
 // and "Email subs" is on in Settings. On the PC they're logged as "not sent",
 // and they are never sent later, so nobody gets a pile of old news.
 import "server-only";
+import type { EmailFile } from "./local/online";
 
 export type SubEmail = {
   kind: string;
@@ -17,6 +18,8 @@ export type SubEmail = {
   linkPath?: string;
   /** The same key is never emailed twice (reminders, award notices). */
   dedupeKey?: string;
+  /** Files to attach, like the signed contract as a PDF. */
+  attachments?: EmailFile[];
 };
 
 type Result = { status: "sent" | "not_sent" | "failed" | "skipped"; detail?: string };
@@ -98,7 +101,7 @@ export async function emailSub(msg: SubEmail, origin?: string): Promise<Result> 
       const logged = link ? body.replace(link, "(sign-in link)") : body;
       try {
         const { sendEmail } = await import("./local/online");
-        await sendEmail(to, msg.subject, body, sub.co_email);
+        await sendEmail(to, msg.subject, body, sub.co_email, msg.attachments);
         await log("sent", null, logged);
         return { status: "sent" as const };
       } catch (e) {
@@ -120,6 +123,8 @@ export type StaffEmail = {
   body: string;
   /** The same key is never emailed twice. */
   dedupeKey?: string;
+  /** Files to attach, like the signed contract as a PDF. */
+  attachments?: EmailFile[];
 };
 
 /**
@@ -154,7 +159,7 @@ export async function emailStaff(msg: StaffEmail): Promise<Result> {
       }
       try {
         const { sendEmail } = await import("./local/online");
-        await sendEmail(to, msg.subject, msg.body);
+        await sendEmail(to, msg.subject, msg.body, null, msg.attachments);
         await log("sent", null);
         return { status: "sent" as const };
       } catch (e) {
@@ -177,6 +182,8 @@ export type OwnerEmail = {
   /** Where the sign-in link lands, e.g. /portal/change-orders/123. */
   linkPath?: string;
   dedupeKey?: string;
+  /** Files to attach, like the signed contract as a PDF. */
+  attachments?: EmailFile[];
 };
 
 /**
@@ -234,7 +241,7 @@ export async function emailOwner(msg: OwnerEmail, origin?: string): Promise<Resu
       const logged = link ? body.replace(link, "(sign-in link)") : body;
       try {
         const { sendEmail } = await import("./local/online");
-        await sendEmail(to, msg.subject, body);
+        await sendEmail(to, msg.subject, body, null, msg.attachments);
         await log("sent", null, logged);
         return { status: "sent" as const };
       } catch (e) {

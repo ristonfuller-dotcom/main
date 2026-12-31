@@ -79,7 +79,7 @@ export function AskExtra({ contracts, requests, files, back }: { contracts: { id
 }
 
 /** Bills: subs asking for a yes before they do or bill extra work. */
-export function ExtraToAnswer({ requests, files, back, who }: { requests: ExtraRequest[]; files: ExtraFile[]; back: string; who: (r: ExtraRequest) => { sub: string; work: string; contract: number } }) {
+export function ExtraToAnswer({ requests, files, back, who }: { requests: ExtraRequest[]; files: ExtraFile[]; back: string; who: (r: ExtraRequest) => { sub: string; work: string; contract: number; note?: string } }) {
   if (!requests.length) return null;
   return (
     <section className="card stack" id="extra">
@@ -92,6 +92,7 @@ export function ExtraToAnswer({ requests, files, back, who }: { requests: ExtraR
               <div>
                 <strong>{w.sub}</strong> asks for <strong>{money(r.amount)}</strong>: {r.reason}
                 <div className="small muted">{w.work} · asked {date(r.created_at)} · contract would go from {money(w.contract)} to {money(w.contract + Number(r.amount))}</div>
+                {w.note ? <div className="small"><strong>{w.note}</strong></div> : null}
                 <Files files={files} id={r.id} />
               </div>
               <div className="row" style={{ alignItems: "center" }}>

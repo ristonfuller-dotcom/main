@@ -1,6 +1,9 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { getProfile } from "@/lib/auth";
+import { companyName } from "@/lib/contract";
+import { lastSigner } from "@/lib/signature";
 import { ContractForm } from "@/components/ContractForm";
 
 export const metadata = { title: "New subcontract" };
@@ -16,15 +19,18 @@ export default async function NewContractPage({
   const { id } = await params;
   const { error, sub } = await searchParams;
   const supabase = await createClient();
-  const { data: project } = await supabase.from("projects").select("id, name").eq("id", id).maybeSingle();
+  const { data: project } = await supabase.from("projects").select("id, name, signing_company").eq("id", id).maybeSingle();
   if (!project) notFound();
-  const [{ data: subs }, { data: lines }, { data: tasks }] = await Promise.all([
+  const [{ data: subs }, { data: lines }, { data: tasks }, { data: company }, me] = await Promise.all([
     supabase.from("subs").select("id, name, trade").order("name"),
     supabase.from("budget_lines").select("id, name, category").eq("project_id", id).order("sort"),
     sub
       ? supabase.from("schedule_tasks").select("start_date, end_date").eq("project_id", id).eq("sub_id", sub).order("start_date")
       : Promise.resolve({ data: [] as { start_date: string; end_date: string }[] }),
+    supabase.from("company_settings").select("name").maybeSingle(),
+    getProfile(),
   ]);
+  const signer = await lastSigner(supabase, me?.full_name ?? null);
   const picked = (subs ?? []).find((s) => s.id === sub);
   const t = (tasks ?? []) as { start_date: string; end_date: string }[];
   return (
@@ -39,6 +45,8 @@ export default async function NewContractPage({
       {error && <p className="error">{error}</p>}
       <ContractForm
         projectId={id}
+        signer={signer}
+        company={(project.signing_company as string | null) || companyName(company as { name: string | null } | null)}
         subs={(subs ?? []).map((s) => ({ id: s.id as string, name: `${s.name as string}${s.trade ? ` (${s.trade as string})` : ""}` }))}
         lines={(lines ?? []).map((l) => ({ id: l.id as string, name: ((l.category as string) || (l.name as string)) }))}
         defaults={{

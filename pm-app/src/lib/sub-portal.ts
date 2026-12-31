@@ -4,7 +4,7 @@ import { requireSub } from "./auth";
 import { createClient } from "./supabase/server";
 import { paperworkStatus } from "./sub-paperwork";
 import { todayLocal } from "./format";
-import { ledger, needsSignature, waiversToSign, type ExtraRequest, type SubInvoice, type Subcontract } from "./subs";
+import { ledger, needsSignature, waiversToSign, type ChangeToAnswer, type ExtraRequest, type SubInvoice, type Subcontract } from "./subs";
 import type { SubPaySetup } from "./ach";
 
 export type PortalScope = { id: string; project_id: string; title: string; bid_due: string | null; status: string };
@@ -19,9 +19,9 @@ export type PortalTodo = { id: string; project_id: string; kind: string; title: 
 export const loadPortal = cache(async () => {
   const me = await requireSub();
   const supabase = await createClient();
-  const [{ data: sub }, paper, { data: scopes }, { data: bids }, { data: invites }, { data: contracts }, { data: invoices }, { data: jobs }, { data: tasks }, { data: todos }, { data: asks }, { data: askFiles }, { data: company }] =
+  const [{ data: sub }, paper, { data: scopes }, { data: bids }, { data: invites }, { data: contracts }, { data: invoices }, { data: jobs }, { data: tasks }, { data: todos }, { data: asks }, { data: askFiles }, { data: company }, { data: changes }] =
     await Promise.all([
-      supabase.from("subs").select("name, email, pay_method, pay_email, ach_status").eq("id", me.sub_id).maybeSingle(),
+      supabase.from("subs").select("name, legal_name, email, pay_method, pay_email, ach_status").eq("id", me.sub_id).maybeSingle(),
       paperworkStatus(supabase, me.sub_id),
       supabase.from("scopes").select("id, project_id, title, bid_due, status").order("bid_due"),
       supabase.from("sub_bids").select("scope_id, amount, status"),
@@ -34,6 +34,7 @@ export const loadPortal = cache(async () => {
       supabase.from("sub_extra_requests").select("*").neq("status", "withdrawn").order("created_at", { ascending: false }),
       supabase.from("documents").select("id, file_name, extra_request_id").not("extra_request_id", "is", null),
       supabase.from("company_settings").select("name, phone, email").maybeSingle(),
+      supabase.rpc("sub_changes_to_answer"),
     ]);
   const cs = (contracts ?? []) as Subcontract[];
   const inv = (invoices ?? []) as SubInvoice[];
@@ -93,6 +94,10 @@ export const loadPortal = cache(async () => {
     /** Extra work they asked about before billing it. */
     asks: (asks ?? []) as ExtraRequest[],
     askFiles: (askFiles ?? []) as { id: string; file_name: string; extra_request_id: string }[],
+    /** Changes to a signed contract that need their yes or no. */
+    changes: (changes ?? []) as ChangeToAnswer[],
+    /** They have work with us but never gave their legal name and registration. */
+    needsRegistration: cs.length > 0 && !sub?.legal_name,
     waivers,
     rejected,
     totals: ledger(cs, inv),

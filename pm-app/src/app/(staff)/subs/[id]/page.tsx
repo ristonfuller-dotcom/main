@@ -133,7 +133,9 @@ export default async function SubPage({ params, searchParams }: { params: Promis
               <label>Workers comp good until<input type="date" name="workers_comp_expires" defaultValue={wc ?? ""} /></label>
               <label>Separate workers comp certificate, if there is one<input type="file" name="workers_comp_file" accept="application/pdf,image/jpeg,image/png" /></label>
               <label className="row" style={{ flexDirection: "row", fontWeight: 400 }}><input type="checkbox" name="workers_comp_exempt" defaultChecked={!!sub.workers_comp_exempt} /> No employees (doesn&apos;t need workers comp)</label>
-              <label>Contractor license #<input name="license_no" defaultValue={(sub.license_no as string) ?? ""} /></label>
+              <label>Exact legal name, for contracts<input name="legal_name" defaultValue={(sub.legal_name as string) ?? ""} placeholder={sub.name as string} /></label>
+              <label>Alaska contractor registration #<input name="license_no" defaultValue={(sub.license_no as string) ?? ""} /></label>
+              <label className="row" style={{ flexDirection: "row", fontWeight: 400 }}><input type="checkbox" name="license_not_needed" defaultChecked={!!sub.license_not_needed} /> Registration not required for their work</label>
               <label>W-9 (PDF)<input type="file" name="w9_file" accept="application/pdf,image/jpeg,image/png" /></label>
               <label className="row" style={{ flexDirection: "row", fontWeight: 400 }}><input type="checkbox" name="w9_received" defaultChecked={!!sub.w9_received} /> W-9 received</label>
             </div>
