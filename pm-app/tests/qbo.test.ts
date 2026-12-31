@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { JOB_ACCOUNTS } from "@/lib/qbo-trades";
 import { billPayload, billsCsv, invoicePayload, invoicesCsv, saveConnection, toCsv } from "@/lib/qbo";
 import { seal, unseal } from "@/lib/qbo-secret";
 
@@ -153,10 +154,10 @@ describe("QuickBooks connect, check and disconnect", () => {
       methods.push(init.method!);
       const u = decodeURIComponent(url);
       if (u.includes("/companyinfo/1")) return new Response(JSON.stringify({ CompanyInfo: { CompanyName: "Example Co" } }));
-      return new Response(JSON.stringify({ QueryResponse: u.includes("from Account") ? { Account: [{ Id: "7" }] } : {} }));
+      return new Response(JSON.stringify({ QueryResponse: u.includes("from Account") ? { Account: [{ Id: "7", Name: "Plumbing" }] } : {} }));
     });
     const { checkConnection } = await import("@/lib/qbo");
-    expect(await checkConnection(db)).toEqual({ company: "Example Co", missing: ['product/service "Construction"'] });
+    expect(await checkConnection(db)).toEqual({ company: "Example Co", missing: ['product/service "Construction"'], tradesMissing: JOB_ACCOUNTS.length - 1 });
     expect(new Set(methods)).toEqual(new Set(["GET"]));
   });
 });

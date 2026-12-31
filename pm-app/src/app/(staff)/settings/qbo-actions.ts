@@ -2,10 +2,11 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { requireOwner } from "@/lib/auth";
+import { requireOwner, requireStaff } from "@/lib/auth";
 import { text } from "@/lib/form";
 import { gatherBills, gatherInvoices, sendAllToQuickBooks } from "@/lib/qbo-sync";
-import { checkConnection, qboConfig, removeConnection } from "@/lib/qbo";
+import { addTradeAccounts, checkConnection, qboConfig, removeConnection } from "@/lib/qbo";
+import { pullCosts } from "@/lib/qbo-costs";
 import { clearQboNote, leaveQboNote } from "@/lib/qbo-note";
 import { createClient } from "@/lib/supabase/server";
 
@@ -24,7 +25,7 @@ export async function saveQboSettings(fd: FormData) {
   const supabase = await createClient();
   const { error } = await supabase
     .from("qbo_connection")
-    .update({ expense_account: text(fd, "expense_account") ?? "", income_item: text(fd, "income_item") ?? "", auto_send_bills: fd.get("auto_send_bills") === "on" })
+    .update({ costs_from: text(fd, "costs_from"), expense_account: text(fd, "expense_account") ?? "", income_item: text(fd, "income_item") ?? "", auto_send_bills: fd.get("auto_send_bills") === "on" })
     .eq("id", true);
   if (error) await leaveQboNote({ error: error.message });
   back(error ? "qbo=problem" : "qbo=saved");
@@ -53,7 +54,26 @@ export async function checkQbo() {
   try {
     const r = await checkConnection(supabase);
     await leaveQboNote({ company: r.company, missing: r.missing.join(" and ") });
-    q = "qbo=checked";
+    q = `qbo=checked${r.tradesMissing ? `&qbo_trades_missing=${r.tradesMissing}` : ""}`;
+  } catch (e) {
+    await leaveQboNote({ error: (e as Error).message });
+    q = "qbo=problem";
+  }
+  back(q);
+}
+
+/** Adds the job cost accounts in QuickBooks. Only makes the ones that aren't there. */
+export async function setUpTradeAccounts() {
+  await requireOwner();
+  await clearQboNote();
+  const supabase = await createClient();
+  let q: string;
+  try {
+    const r = await addTradeAccounts(supabase);
+    if (r.wrongType.length) {
+      await leaveQboNote({ error: `Already in QuickBooks as a different type of account, so bills can't use them yet: ${r.wrongType.join(", ")}. Fix the type or rename them there.` });
+    }
+    q = `qbo_trades_made=${r.made}`;
   } catch (e) {
     await leaveQboNote({ error: (e as Error).message });
     q = "qbo=problem";
@@ -81,6 +101,50 @@ export async function sendToQuickBooks(fd?: FormData) {
     q = "qbo=problem";
   }
   back(q, to);
+}
+
+/** Reads costs recorded in QuickBooks into the jobs here. Changes nothing in QuickBooks. */
+export async function readQuickBooksCosts() {
+  await requireOwner();
+  await clearQboNote();
+  let q = "qbo=problem";
+  try {
+    const r = await pullCosts(await createClient());
+    if (r) q = `added=${r.added}&removed=${r.removed}`;
+    else await leaveQboNote({ error: "Pick the first day to bring in costs from, in Settings, QuickBooks Online." });
+  } catch (e) {
+    await leaveQboNote({ error: (e as Error).message });
+  }
+  revalidatePath("/", "layout");
+  redirect(`/quickbooks-costs?${q}`);
+}
+
+/** The same, when an owner opens a page that shows these costs. Quiet: true if something changed. */
+export async function freshenQuickBooksCosts(): Promise<boolean> {
+  await requireOwner();
+  try {
+    const r = await pullCosts(await createClient());
+    if (!r?.added && !r?.removed) return false;
+    revalidatePath("/", "layout");
+    return true;
+  } catch {
+    // The button on the QuickBooks costs page shows what's wrong. No QuickBooks data in the log.
+    console.error("[qbo] reading costs failed");
+    return false;
+  }
+}
+
+/** Office costs and the like: stop asking which job this one belongs to, or ask again. */
+export async function setNotJobCost(fd: FormData) {
+  await requireStaff();
+  await clearQboNote();
+  const { error } = await (await createClient())
+    .from("qbo_loose_costs")
+    .update({ not_job_cost: fd.get("undo") !== "1" })
+    .eq("qbo_key", text(fd, "key") ?? "");
+  if (error) await leaveQboNote({ error: error.message });
+  revalidatePath("/quickbooks-costs");
+  redirect(`/quickbooks-costs${error ? "?qbo=problem" : ""}`);
 }
 
 /** After importing the CSV into QuickBooks by hand: remember those as sent. */

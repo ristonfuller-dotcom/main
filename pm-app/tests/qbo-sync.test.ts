@@ -93,11 +93,12 @@ describe("QuickBooks never makes the same thing twice", () => {
 describe("Sending a bill when it's approved", () => {
   const world = (on: boolean) => {
     const posts: string[] = [];
+    const accounts: (string | null)[] = [];
     const links: Record<string, unknown>[] = [];
     const inv = (id: string) => ({ id, sub_id: "s1", project_id: "p1", amount: 100, invoice_date: "2026-12-01", status: "approved" });
     const db = fakeDb({
       sub_invoices: { data: [inv("a"), inv("older")], error: null },
-      subs: { data: [{ id: "s1", name: "Example Electric" }], error: null },
+      subs: { data: [{ id: "s1", name: "Example Electric", trade: "Electrical" }], error: null },
       projects: { data: [{ id: "p1", name: "Example job" }], error: null },
     }) as unknown as { from: (t: string) => Record<string, unknown>; rpc?: unknown };
     const from = db.from.bind(db);
@@ -106,12 +107,12 @@ describe("Sending a bill when it's approved", () => {
     vi.mocked(qboConfig).mockReturnValue({ sandbox: false } as never);
     vi.mocked(qboClient).mockResolvedValue({
       conn: { expense_account: "Subs" },
-      byName: async () => "7",
+      billAccount: async (t: string | null) => (accounts.push(t), "7"),
       findOrCreate: async () => "1",
       findOrCreateJob: async () => "2",
       call: async (_m: string, path: string) => (posts.push(path), { Bill: { Id: "55" } }),
     } as never);
-    return { db: db as never, posts, links };
+    return { db: db as never, posts, links, accounts };
   };
 
   it("sends only the bill just approved, and only when it's turned on", async () => {
@@ -121,6 +122,7 @@ describe("Sending a bill when it's approved", () => {
     const on = world(true);
     expect(await autoSendBills(on.db, ["a"], true)).toEqual({ ok: true, note: "Sent to QuickBooks." });
     expect(on.posts).toEqual(["/bill"]);
+    expect(on.accounts).toEqual(["Electrical"]);
     expect(on.links).toMatchObject([{ local_id: "a", qbo_id: "55" }]);
   });
 

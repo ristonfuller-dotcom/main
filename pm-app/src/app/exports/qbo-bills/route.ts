@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getProfile } from "@/lib/auth";
 import { billsCsv } from "@/lib/qbo";
+import { CATCH_ALL, CLIENT_JOB_ACCOUNT } from "@/lib/qbo-trades";
 import { gatherBills } from "@/lib/qbo-sync";
 import { createClient } from "@/lib/supabase/server";
 import { todayLocal } from "@/lib/format";
@@ -14,7 +15,7 @@ export async function GET(req: Request) {
   const { data: s } = await supabase.rpc("qbo_status");
   const st = (s ?? {}) as { expense_account?: string; income_item?: string };
   const rows = await gatherBills(supabase, !all);
-  const csv = billsCsv(rows.map((r) => ({ ...r, account: st.expense_account ?? "Job Materials & Subcontractors" })));
+  const csv = billsCsv(rows.map((r) => ({ ...r, account: r.client ? CLIENT_JOB_ACCOUNT : (r.tradeAccount ?? st.expense_account ?? CATCH_ALL) })));
   return new NextResponse(csv, {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",
