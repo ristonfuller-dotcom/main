@@ -10,6 +10,8 @@ import Anthropic from "@anthropic-ai/sdk";
 import { itemLine, needsLook, newLabels, packageText, readPlanResult } from "@/lib/plan-scopes";
 import { asAdmin, asUser } from "@/lib/local/db";
 import { clearStale, PLAN_HOLD_CENTS, runPlanRead, startPlanRead, type PlanClient } from "@/lib/plan-reader";
+import { summarizeJob } from "@/lib/cost-history";
+import { missingTrades, pastCosts, pastItems } from "@/lib/plan-history";
 import { makePackages, type PlanPick } from "@/lib/plan-make";
 
 const item = (o: Record<string, unknown> = {}) => ({ text: "New windows, type A", sheets: ["A2.01"], quantity: "", basis: "none", checklist: false, ...o });
@@ -54,6 +56,33 @@ describe("checking the drafts", () => {
     expect(packageText("Two walls.", ["One (A1)"], ["Paint color"])).toBe("Two walls.\n\nFrom the plans:\n- One (A1)\n\nNot shown on the plans:\n- Paint color");
     expect(packageText("", ["One (A1)"], [])).toBe("From the plans:\n- One (A1)");
     expect(newLabels(["Stairs"], ["stairs", "Set the beams", "Set the beams."])).toEqual(["Set the beams"]);
+  });
+});
+
+describe("past jobs", () => {
+  const job = (id: string, name: string, status: string, buildingType: string, rows: [string, number][], squareFeet: number | null = 1000) =>
+    summarizeJob({ id, name, status, buildingType, squareFeet, units: null, rows: rows.map(([label, amount]) => ({ label, amount })) });
+  const homes = job("a", "Lakeside", "done", "Multifamily", [["Plumbing & HVAC", 25_000], ["Paving", 4_000], ["Land & Closing", 9_000]]);
+  const shop = job("b", "Ridgeline", "active", "Shop / garage", [["Plumbing", 5_000], ["Rough Carpentry", 9_000], ["Lumber", 8_000], ["Contingency", 500]], null);
+
+  it("shows each past job's cost under its own name, the same kind of building first", () => {
+    expect(pastCosts("Plumbing", [homes, shop], "Commercial office")).toEqual([
+      { jobId: "b", job: "Ridgeline", buildingType: "Shop / garage", building: true, lines: [{ name: "Plumbing", amount: 5_000, perSf: null }] },
+      { jobId: "a", job: "Lakeside", buildingType: "Multifamily", building: false, lines: [{ name: "Plumbing and HVAC", amount: 25_000, perSf: 25 }] },
+    ]);
+    expect(pastCosts("framing", [shop])[0].lines.map((l) => l.name)).toEqual(["Rough Carpentry", "Lumber and materials"]);
+    expect(pastCosts("Demolition", [homes, shop])).toEqual([]);
+  });
+  it("names trades past jobs paid for that this job doesn't have", () => {
+    expect(missingTrades(["plumbing", "Framing"], [homes, shop]).map((t) => [t.trade, t.jobs])).toEqual([["Mechanical", ["Lakeside"]], ["Paving", ["Lakeside"]]]);
+  });
+  it("offers past checklist items the draft leaves out, once, without the usual ones", () => {
+    const pack = (j: string, labels: string[], trade = "Roofing") => ({ trade, title: "Roof", job: j, labels });
+    const past = [pack("Lakeside", ["Snow guards", "Flashings and vents", "Permits and inspections for this trade", "Roof hatch"]), pack("Ridgeline", ["snow guards.", "Heat cable"]), pack("Ridgeline", ["Dock seals"], "Siding")];
+    expect(pastItems("Roofing", ["New roof hatch over the stair"], past)).toEqual([{ label: "Snow guards", jobs: ["Lakeside", "Ridgeline"] }, { label: "Heat cable", jobs: ["Ridgeline"] }]);
+  });
+  it("puts ticked items in the package without saying where they came from", () => {
+    expect(packageText("", ["One (A1)"], [], ["Snow guards"])).toBe("From the plans:\n- One (A1)\n\nAlso include:\n- Snow guards");
   });
 });
 
