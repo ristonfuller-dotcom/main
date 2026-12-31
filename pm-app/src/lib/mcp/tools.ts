@@ -140,11 +140,15 @@ const NO_QBO_COSTS = "source <> 'quickbooks'";
 /** What the job totals would be without costs read from QuickBooks. */
 const spentHere = (jobId: string) =>
   `coalesce((select sum(c.amount) from public.cost_entries c where c.project_id = ${jobId} and c.${NO_QBO_COSTS} and public.cost_counts(c.category, c.cost_type)), 0) as spent`;
+/** The same for the budget: lines copied or priced from a job with QuickBooks costs don't count. */
+const budgetedHere = (jobId: string) =>
+  `coalesce((select sum(b.budgeted_cost) from public.budget_lines b where b.project_id = ${jobId} and not b.from_quickbooks and public.cost_counts(coalesce(nullif(b.category, ''), b.name), null)), 0) as budgeted`;
 const QBO_COSTS_NOTE =
-  "Some costs on these jobs came from QuickBooks and are left out of every number here, so spent is lower than the app's Budget page. Say so, and point to the Budget page for the full number.";
+  "Some numbers on these jobs came from QuickBooks and are left out of every number here, so spent, budget and drawn can be lower than on the app's Budget page. Say so, and point to the Budget page for the full number.";
 /** Only whether there are any: never how many or how much. */
 async function qboCostsNote(tx: Transaction, jobIds: unknown[]): Promise<{ left_out?: string }> {
-  const [r] = await rows(tx, "select exists (select 1 from public.cost_entries where source = 'quickbooks' and project_id = any($1::uuid[])) as yes", [jobIds]);
+  const [r] = await rows(tx, `select exists (select 1 from public.cost_entries where source = 'quickbooks' and project_id = any($1::uuid[]))
+         or exists (select 1 from public.budget_lines where from_quickbooks and project_id = any($1::uuid[])) as yes`, [jobIds]);
   return r?.yes ? { left_out: QBO_COSTS_NOTE } : {};
 }
 const inQuickBooks = (entity: "sub_invoice" | "client_invoice", id: string) =>
@@ -233,7 +237,7 @@ const listJobs: Tool = {
       const jobs = await rows(
         tx,
         `select p.id, p.number, p.name, p.status, p.address, c.name as client, p.contract_type, p.start_date, p.target_date,
-                p.contract_price, t.budgeted, ${spentHere("p.id")}, t.last_log
+                p.contract_price, ${budgetedHere("p.id")}, ${spentHere("p.id")}, t.last_log
            from public.projects p
            left join public.clients c on c.id = p.client_id
            left join public.project_totals t on t.project_id = p.id
@@ -281,7 +285,7 @@ const getJob: Tool = {
       const [job] = await rows(
         tx,
         `select p.id, p.number, p.name, p.status, p.address, c.name as client, p.contract_type, p.start_date, p.target_date,
-                p.contract_price, p.notes, t.budgeted, ${spentHere("p.id")}, t.last_log
+                p.contract_price, p.notes, ${budgetedHere("p.id")}, ${spentHere("p.id")}, t.last_log
            from public.projects p
            left join public.clients c on c.id = p.client_id
            left join public.project_totals t on t.project_id = p.id
@@ -1060,12 +1064,14 @@ const perSf = (amount: number, sf: number | null) => (sf && sf > 0 ? r2(amount /
 
 /** One job's budget rows, the same numbers as its Budget page. */
 async function jobBudget(tx: Transaction, projectId: string) {
-  const lines = await rows(tx, "select id, name, category, sort, budgeted_cost, committed_cost, source, finished from public.budget_lines where project_id = $1 order by sort, created_at", [projectId]);
+  const lines = await rows(tx, "select id, name, category, sort, case when from_quickbooks then 0 else budgeted_cost end as budgeted_cost, committed_cost, source, finished from public.budget_lines where project_id = $1 order by sort, created_at", [projectId]);
   const costs = await rows(tx, "select budget_line_id, category, cost_type, amount from public.cost_entries where project_id = $1 and source <> 'quickbooks'", [projectId]);
   const drawLines = await rows(
     tx,
     `select dl.budget_line_id, dl.amount from public.draw_lines dl join public.draws d on d.id = dl.draw_id
-      where d.project_id = $1 and d.status in ('submitted', 'funded')`,
+      where d.project_id = $1 and d.status in ('submitted', 'funded')
+        -- A draw is filled in from what's been spent, so it would give QuickBooks amounts away.
+        and not exists (select 1 from public.cost_entries where project_id = $1 and source = 'quickbooks')`,
     [projectId],
   );
   const contracts = await rows(tx, "select id, budget_line_id, amount from public.subcontracts where project_id = $1", [projectId]);

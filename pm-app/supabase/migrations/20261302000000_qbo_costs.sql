@@ -86,3 +86,31 @@ language sql stable security definer set search_path = public as $$
                      'costs_from', costs_from, 'costs_pulled_at', costs_pulled_at) from public.qbo_connection),
                   jsonb_build_object('connected', false)) end
 $$;
+
+-- A budget copied or priced from a job with QuickBooks costs carries those numbers
+-- along. The line is marked, so the AI tools leave its budget out too.
+alter table public.budget_lines add column from_quickbooks boolean not null default false;
+
+create or replace function public.mark_budget_from_quickbooks() returns trigger
+language plpgsql set search_path = public as $$
+begin
+  if not new.from_quickbooks then
+    new.from_quickbooks := exists (
+      select 1
+        from public.projects p
+        join (
+          select c.project_id, c.category as label from public.cost_entries c where c.source = 'quickbooks'
+          union all
+          select c.project_id, coalesce(nullif(b.category, ''), b.name)
+            from public.cost_entries c join public.budget_lines b on b.id = c.budget_line_id where c.source = 'quickbooks'
+          union all
+          select b.project_id, coalesce(nullif(b.category, ''), b.name) from public.budget_lines b where b.from_quickbooks
+        ) q on q.project_id = p.started_from_project_id
+       where p.id = new.project_id
+         and lower(trim(q.label)) = lower(trim(coalesce(nullif(new.category, ''), new.name))));
+  end if;
+  return new;
+end;
+$$;
+create trigger mark_budget_from_quickbooks before insert on public.budget_lines
+  for each row execute function public.mark_budget_from_quickbooks();

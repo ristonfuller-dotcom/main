@@ -43,6 +43,7 @@ export async function createProjectFromBid(fd: FormData) {
       budgeted_cost: l.amount,
       price: l.amount,
       source: "manual",
+      from_quickbooks: fd.get("from_quickbooks") !== "no", // keeps it out of the AI tools
       sort: i,
     })),
   );

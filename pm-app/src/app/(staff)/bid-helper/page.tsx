@@ -65,10 +65,14 @@ export default async function BidHelperPage({ searchParams }: { searchParams: Pr
   );
 
   // The write-up goes to an AI, which may not be given numbers read from QuickBooks.
-  const { data: fromQbo, error: qboReadError } = picked.length
-    ? await supabase.from("cost_entries").select("id").eq("source", "quickbooks").in("project_id", picked.map((p) => p.id as string)).limit(1)
-    : { data: [], error: null };
-  const noAi = !!qboReadError || !!fromQbo?.length;
+  const pickedIds = picked.map((p) => p.id as string);
+  const fromQbo = picked.length
+    ? await Promise.all([
+        supabase.from("cost_entries").select("id").eq("source", "quickbooks").in("project_id", pickedIds).limit(1),
+        supabase.from("budget_lines").select("id").eq("from_quickbooks", true).in("project_id", pickedIds).limit(1),
+      ])
+    : [];
+  const noAi = fromQbo.some((r) => r.error || r.data?.length);
 
   const sf = n(sp.sf);
   const units = n(sp.units);
@@ -300,6 +304,7 @@ export default async function BidHelperPage({ searchParams }: { searchParams: Pr
                 value={JSON.stringify(result.categories.map((c) => ({ category: c.category, amount: c.suggested })))}
               />
               <input type="hidden" name="square_feet" value={sf} />
+              <input type="hidden" name="from_quickbooks" value={noAi ? "yes" : "no"} />
               <input type="hidden" name="units" value={units} />
               <input type="hidden" name="project_type" value={sp.type ?? ""} />
               <div className="form-grid">

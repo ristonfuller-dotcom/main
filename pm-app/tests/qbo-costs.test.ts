@@ -116,4 +116,30 @@ describe("saving costs", () => {
       expect(text, name).not.toMatch(/88\.88|1088|Example Lumber/);
     }
   });
+  it("keeps those amounts away from AI tools when they were copied into another job's budget or a draw", async () => {
+    const budget = [{ category: "Paving", amount: 8888 }, { category: "Framing", amount: 4321 }];
+    const id = (await asUser(owner, (tx) => tx.query<{ id: string }>(
+      "select public.start_job_like($1, 'Copied job', null, null, false, false, null, '[]'::jsonb, $2::jsonb) as id", [job, budget]))).rows[0].id;
+    expect(await q("select category, from_quickbooks from public.budget_lines order by sort")).toEqual([
+      { category: "Paving", from_quickbooks: true }, { category: "Framing", from_quickbooks: false },
+    ]);
+    // A copy of the copy is marked too.
+    await asUser(owner, (tx) => tx.query("select public.start_job_like($1, 'Second copy', null, null, false, false, null, '[]'::jsonb, $2::jsonb)", [id, budget]));
+    expect(await q("select id from public.budget_lines where from_quickbooks")).toHaveLength(2);
+    // A draw on the first job, filled in from its spending.
+    await q(`with l as (insert into public.budget_lines (project_id, name, category, budgeted_cost, price) values ('${job}', 'Paving', 'Paving', 2000, 2000) returning id),
+      d as (insert into public.draws (project_id, number, status) values ('${job}', 1, 'draft') returning id)
+      insert into public.draw_lines (draw_id, budget_line_id, amount) select d.id, l.id, 7654 from l, d`);
+    await q("update public.draws set status = 'submitted'");
+
+    const ctx = { userId: owner, origin: "https://jobs.example.com" } as never;
+    const ask = async (name: string, args: object) => JSON.stringify(await TOOLS.find((t) => t.name === name)!.run(args as never, ctx));
+    for (const [name, args] of [["get_job", { job: "Copied job" }], ["get_job_costs", { job: "Copied job" }], ["list_jobs", { status: "all" }]] as const) {
+      const text = await ask(name, args);
+      expect(text, name).toMatch(/left out of every number/);
+      expect(text, name).toContain("4321");
+      expect(text, name).not.toMatch(/8888|13209/);
+    }
+    expect(await ask("get_job_costs", { job: "Example job" })).not.toContain("7654");
+  });
 });
