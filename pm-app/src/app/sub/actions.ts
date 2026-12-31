@@ -130,17 +130,20 @@ export async function sendPaperwork(fd: FormData) {
   const wcPick = text(fd, "workers_comp");
   const covered = wcPick === "same" || wcPick === "separate";
   try {
+    // Check everything first, so a missing date doesn't leave half of it saved.
+    const coi = pickedFile(fd, "insurance_file");
+    const wc = wcPick === "separate" ? pickedFile(fd, "workers_comp_file") : null;
+    const w9 = pickedFile(fd, "w9_file");
+    if (coi && !text(fd, "insurance_expires")) throw new Error("Enter the date your liability insurance is good until. It's on the certificate (policy expiration).");
+    if (covered && !text(fd, "workers_comp_expires")) throw new Error("Enter the date your workers comp is good until, or pick \"I have no employees\".");
     const { error } = await supabase.rpc("sub_update_paperwork", {
       p_insurance_expires: text(fd, "insurance_expires"),
       p_workers_comp_expires: covered ? text(fd, "workers_comp_expires") : null,
       p_workers_comp_exempt: wcPick ? wcPick === "none" : null, // not answered: leave it as it was,
     });
     if (error) throw new Error(error.message);
-    const coi = pickedFile(fd, "insurance_file");
     if (coi) await attachToSub(supabase, coi, me.sub_id, "insurance");
-    const wc = wcPick === "separate" ? pickedFile(fd, "workers_comp_file") : null;
     if (wc) await attachToSub(supabase, wc, me.sub_id, "workers_comp");
-    const w9 = pickedFile(fd, "w9_file");
     if (w9) await attachToSub(supabase, w9, me.sub_id, "w9");
   } catch (e) {
     msg = (e as Error).message;

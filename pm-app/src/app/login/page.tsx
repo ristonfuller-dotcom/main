@@ -58,7 +58,7 @@ export default async function LoginPage({
                 </label>
                 <button type="submit" className="btn primary">Sign in</button>
               </form>
-              <a className="small" href={"/login?forgot=1" + (email ? `&email=${encodeURIComponent(email)}` : "")}>
+              <a className="small" href={"/login?forgot=1" + (email ? `&email=${encodeURIComponent(email)}` : "") + (next ? `&next=${encodeURIComponent(next)}` : "")}>
                 First time here or forgot your password?
               </a>
             </>

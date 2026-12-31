@@ -160,7 +160,7 @@ export async function emailInvoiceStatus(invoiceId: string, origin?: string) {
   if (!i) return;
   const label = `invoice ${i.invoice_no ? `#${i.invoice_no} ` : ""}(${money(i.amount)}) for ${i.title} at ${i.job}`;
   const extra = i.extra_denied_amount
-    ? `\n\nThe extra work (${money(i.extra_denied_amount)}) wasn't approved: ${i.extra_denied_reason}\nYou billed ${money(Number(i.amount) + Number(i.extra_denied_amount))}, so this invoice is now ${money(i.amount)}. Questions? Reply or call us.`
+    ? `\n\nThe extra work (${money(i.extra_denied_amount)}) wasn't approved: ${i.extra_denied_reason}\nYou billed ${money(Number(i.amount) + Number(i.extra_denied_amount))}, so this invoice is now ${money(i.amount)}.`
     : Number(i.extra_amount) > 0
       ? `\n\nThat includes ${money(i.extra_amount)} of extra work. It's a change order on your contract now.`
       : "";
@@ -204,7 +204,7 @@ export async function emailExtraAnswer(requestId: string, origin?: string) {
       subject: `${yes ? "Approved" : "Not approved"}: ${money(r.amount)} of extra work for ${r.title} at ${r.job}`,
       body: yes
         ? `Your extra work was approved: ${r.reason} (${money(r.amount)}).\n\nYour contract is now ${money(r.contract)}. Bill it on an invoice like the rest of your work.`
-        : `Your extra work wasn't approved: ${r.reason} (${money(r.amount)}).\n\nReason: ${r.answer_note}\n\nYour contract stays at ${money(r.contract)}. Questions? Reply or call us.`,
+        : `Your extra work wasn't approved: ${r.reason} (${money(r.amount)}).\n\nReason: ${r.answer_note}\n\nYour contract stays at ${money(r.contract)}.`,
       linkPath: `/sub/contracts/${r.subcontract_id}`,
       dedupeKey: `extra_${r.status}:${requestId}`,
     },

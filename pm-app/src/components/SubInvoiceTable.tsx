@@ -49,7 +49,7 @@ export function SubInvoiceTable({
   // Extra work is a yes of its own, so it never rides along in "Approve ticked" unless it's ticked by hand.
   const hasExtra = (i: SubInvoice) => i.status === "submitted" && Number(i.extra_amount ?? 0) > 0;
   const payable = toPay.filter((i) => !blocked(i));
-  const cols = 7 + (bulk ? 1 : 0) + (showSub ? 1 : 0) + (showJob ? 1 : 0);
+  const cols = 7 + (bulk ? 1 : 0) + (showSub || showJob ? 1 : 0);
   const hidden = (id: string) => (
     <>
       <input type="hidden" name="invoice_id" value={id} />
@@ -59,13 +59,12 @@ export function SubInvoiceTable({
   return (
     <>
       <div className="table-wrap">
-        <table>
+        <table className="invoice-table">
           <thead>
             <tr>
               {bulk && <th aria-label="Select"></th>}
               <th>Date</th>
-              {showSub && <th>Sub</th>}
-              {showJob && <th>Job</th>}
+              {(showSub || showJob) && <th>{showSub && showJob ? "Sub and job" : showSub ? "Sub" : "Job"}</th>}
               <th>Invoice</th>
               <th>For</th>
               <th className="right">Amount</th>
@@ -93,13 +92,13 @@ export function SubInvoiceTable({
                     </div>
                   ) : null}
                 </td>
-                {showSub && (
+                {(showSub || showJob) && (
                   <td>
-                    {i.subName}
-                    {i.status === "approved" && achSubs?.has(i.sub_id) ? <div><span className="badge signed">ACH</span></div> : null}
+                    {showSub ? i.subName : i.jobName}
+                    {showSub && showJob ? <div className="small muted">{i.jobName}</div> : null}
+                    {showSub && i.status === "approved" && achSubs?.has(i.sub_id) ? <div><span className="badge signed">ACH</span></div> : null}
                   </td>
                 )}
-                {showJob && <td>{i.jobName}</td>}
                 <td>
                   {i.invoice_no ?? "—"}
                   <DocLinks docs={docs?.get(i.id)?.filter((d) => d.doc_kind !== "waiver")} />
@@ -193,7 +192,7 @@ export function SubInvoiceTable({
                     {i.status === "approved" && !blocked(i) && (
                       <details>
                         <summary className="btn small">Mark paid</summary>
-                        <form action={markInvoicePaid} className="stack" style={{ marginTop: 4, minWidth: 180 }}>
+                        <form action={markInvoicePaid} className="stack" style={{ marginTop: 4, width: 150 }}>
                           {hidden(i.id)}
                           <input name="paid_date" type="date" aria-label="Date paid" />
                           <select name="paid_method" defaultValue="" aria-label="How it was paid">
