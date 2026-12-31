@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { date, money } from "@/lib/format";
-import { CO_BADGE, CO_STATUS_LABEL, type ChangeOrder } from "@/lib/change-orders";
+import { CO_BADGE, CO_STATUS_LABEL, coTaskOption, type ChangeOrder, type CoTask } from "@/lib/change-orders";
 import { PrintButton } from "@/components/PrintButton";
 import { approveChangeOrderInHouse, askSubAgain, deleteChangeOrder, saveChangeOrder, sendChangeOrder, setChangeOrderStatus } from "../../../co-actions";
 import { ChangeOrderFields } from "../ChangeOrderFields";
@@ -26,12 +26,16 @@ export default async function ChangeOrderPage({
   ]);
   if (!project || !row) notFound();
   const co = row as ChangeOrder;
-  const [{ data: lines }, { data: contracts }, { data: subs }, { data: partRows }] = await Promise.all([
+  const [{ data: lines }, { data: contracts }, { data: subs }, { data: partRows }, { data: taskRows }] = await Promise.all([
     supabase.from("budget_lines").select("id, name, category").eq("project_id", id).order("sort"),
     supabase.from("subcontracts").select("id, title, sub_id, amount, signed_at").eq("project_id", id),
     supabase.from("subs").select("id, name"),
     supabase.from("change_orders").select("*").eq("from_change_order_id", coId).order("number"),
+    supabase.from("schedule_tasks").select("id, name, start_date, status").eq("project_id", id).order("start_date").order("sort"),
   ]);
+  const tasks = (taskRows ?? []) as CoTask[];
+  const work = tasks.find((t) => t.id === co.before_task_id);
+  const started = !!work && work.status !== "not_started";
   const subName = new Map((subs ?? []).map((s) => [s.id as string, s.name as string]));
   const lineLabel = (lines ?? []).find((l) => l.id === co.budget_line_id);
   const contract = (contracts ?? []).find((c) => c.id === co.subcontract_id);
@@ -78,6 +82,7 @@ export default async function ChangeOrderPage({
             <tr><td>Client price change</td><td className="right"><strong>{money(co.price_change)}</strong></td></tr>
             <tr className="no-print"><td>Our cost change</td><td className="right">{money(co.cost_change)}</td></tr>
             <tr className="no-print"><td>Budget line</td><td className="right">{lineLabel ? ((lineLabel.category as string) || (lineLabel.name as string)) : co.new_category || `New line: ${co.title}`}</td></tr>
+            {work && <tr className="no-print"><td>Work it changes</td><td className="right">{coTaskOption(work).label}</td></tr>}
             {contract && (
               <tr className="no-print"><td>Sub contract change ({subName.get(contract.sub_id as string)}: {contract.title as string})</td><td className="right">{money(co.sub_change)}</td></tr>
             )}
@@ -120,12 +125,18 @@ export default async function ChangeOrderPage({
             {contractSub(co.subcontract_id)} already signed their contract. Once this is approved, we ask them to agree to {money(co.sub_change)}. Their contract changes only if they do.
           </p>
         )}
-        {co.status === "sent" && <p className="notice" style={{ margin: 0 }}>Sent {date(co.sent_at)}. The client sees it in their portal and can approve it there.</p>}
+        {open && hasClient && !work && tasks.some((t) => t.status === "not_started") && (
+          <p className="notice no-print" style={{ margin: 0 }}>Pick the work it changes under Edit, so nobody can sign it after that work starts.</p>
+        )}
+        {open && hasClient && started && (
+          <p className="error no-print" style={{ margin: 0 }}>{work.name} has already started, so the client can&apos;t sign this in their portal. Record it only if they signed on paper before the work started.</p>
+        )}
+        {co.status === "sent" && !started && <p className="notice" style={{ margin: 0 }}>Sent {date(co.sent_at)}. The client sees it in their portal and can approve it there.</p>}
       </section>
 
       {open && (
         <div className="row no-print" style={{ marginBottom: "1rem" }}>
-          {hasClient && co.status === "draft" && (
+          {hasClient && co.status === "draft" && !started && (
             <form action={sendChangeOrder}>{hidden}<button className="btn primary">Send to client</button></form>
           )}
           <form action={approveChangeOrderInHouse}>
@@ -151,6 +162,7 @@ export default async function ChangeOrderPage({
               co={co}
               lines={(lines ?? []).map((l) => ({ id: l.id as string, label: ((l.category as string) || (l.name as string)) }))}
               contracts={(contracts ?? []).map((c) => ({ id: c.id as string, label: `${subName.get(c.sub_id as string) ?? "Sub"}: ${c.title} (${money(c.amount as number)})` }))}
+              tasks={tasks.filter((t) => t.status === "not_started" || t.id === co.before_task_id).map(coTaskOption)}
               hasClient={hasClient}
             />
             <div><button className="btn primary">Save</button></div>

@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { date, money } from "@/lib/format";
 import { round2 } from "@/lib/estimate-math";
-import { CO_BADGE, CO_STATUS_LABEL, type ChangeOrder } from "@/lib/change-orders";
+import { CO_BADGE, CO_STATUS_LABEL, coTaskOption, type ChangeOrder, type CoTask } from "@/lib/change-orders";
 import { saveChangeOrder } from "../../co-actions";
 import { ProjectTabs } from "../ProjectTabs";
 import { ChangeOrderFields } from "./ChangeOrderFields";
@@ -16,11 +16,12 @@ export default async function ChangeOrdersPage({ params, searchParams }: { param
   const supabase = await createClient();
   const { data: project } = await supabase.from("projects").select("id, name, client_id, contract_price").eq("id", id).maybeSingle();
   if (!project) notFound();
-  const [{ data: rows }, { data: lines }, { data: contracts }, { data: subs }] = await Promise.all([
+  const [{ data: rows }, { data: lines }, { data: contracts }, { data: subs }, { data: tasks }] = await Promise.all([
     supabase.from("change_orders").select("*").eq("project_id", id).order("number"),
     supabase.from("budget_lines").select("id, name, category").eq("project_id", id).order("sort"),
     supabase.from("subcontracts").select("id, title, sub_id, amount").eq("project_id", id),
     supabase.from("subs").select("id, name"),
+    supabase.from("schedule_tasks").select("id, name, start_date, status").eq("project_id", id).eq("status", "not_started").order("start_date").order("sort"),
   ]);
   const cos = (rows ?? []) as ChangeOrder[];
   const approved = cos.filter((c) => c.status === "approved");
@@ -77,6 +78,7 @@ export default async function ChangeOrdersPage({ params, searchParams }: { param
         <ChangeOrderFields
           lines={(lines ?? []).map((l) => ({ id: l.id as string, label: ((l.category as string) || (l.name as string)) }))}
           contracts={(contracts ?? []).map((c) => ({ id: c.id as string, label: `${subName.get(c.sub_id as string) ?? "Sub"}: ${c.title} (${money(c.amount as number)})` }))}
+          tasks={((tasks ?? []) as CoTask[]).map(coTaskOption)}
           hasClient={!!project.client_id}
         />
         <div><button className="btn primary">Save draft</button></div>

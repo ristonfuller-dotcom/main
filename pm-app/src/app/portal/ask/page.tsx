@@ -28,7 +28,7 @@ export default async function PortalAsk({ searchParams }: { searchParams: Promis
       {asked && (
         <p className="success">
           {asked === "change"
-            ? "Sent. If it changes the price or the schedule, you'll get a change order to approve before any changed work starts."
+            ? "Sent. If it changes the price or the schedule, you'll get a change order to sign before that work starts. Once the work has started, it can't be changed."
             : "Sent. Your answer will show up here."}
         </p>
       )}

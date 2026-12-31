@@ -35,7 +35,7 @@ export async function saveSale(fd: FormData) {
   const ends = text(fd, "ends_on");
   if (!closed) go(projectId, "Enter the closing date.");
   if (ends && ends < closed!) go(projectId, "The end date is before the closing date.");
-  const row = { unit: text(fd, "unit"), buyer: text(fd, "buyer"), closed_on: closed, ends_on: ends };
+  const row = { unit: text(fd, "unit"), buyer: text(fd, "buyer"), closed_on: closed, ends_on: ends, ...(fd.has("client_id") ? { client_id: text(fd, "client_id") } : {}) };
   const supabase = await createClient();
   const { error } = id
     ? await supabase.from("warranty_sales").update(row).eq("id", id).eq("project_id", projectId)

@@ -32,6 +32,9 @@ export function PortalNav({ brand, items, who }: { brand: string; items: Item[];
       </aside>
       <nav className="tabbar no-print">
         {tabs.map((m) => link(m, true))}
+        {rest.length === 0 ? (
+          <form action="/auth/signout" method="post" className="tab-out"><button type="submit">Sign out</button></form>
+        ) : (
         <details key={path} className={`tab-more${rest.some((m) => on(m.href)) ? " on" : ""}`}>
           <summary>
             <span>More</span>
@@ -43,6 +46,7 @@ export function PortalNav({ brand, items, who }: { brand: string; items: Item[];
             </form>
           </div>
         </details>
+        )}
       </nav>
     </>
   );
