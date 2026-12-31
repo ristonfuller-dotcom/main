@@ -1,14 +1,17 @@
 import Link from "next/link";
-import { answered, ballpark, closestJobs, COUNTED } from "@/lib/ballpark";
+import { answered, ballpark, closestJobs, COUNTED, QUESTIONS, quotePerSf } from "@/lib/ballpark";
 import { loadBallpark } from "@/lib/ballpark-load";
-import { roughDollars, wholeDollars } from "@/lib/format";
+import { date, roughDollars, wholeDollars } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
+import { saveCounterQuote } from "./actions";
 
 export const metadata = { title: "Ballpark a building" };
 
-export default async function BallparkPage({ searchParams }: { searchParams: Promise<{ deleted?: string }> }) {
+const materials = QUESTIONS.flatMap((q) => (q.key === "counter_top" && q.kind === "choice" ? q.options : []));
+
+export default async function BallparkPage({ searchParams }: { searchParams: Promise<{ deleted?: string; quote?: string; error?: string }> }) {
   const sp = await searchParams;
-  const { buildings, past } = await loadBallpark(await createClient());
+  const { buildings, past, quote } = await loadBallpark(await createClient());
   const pastIds = new Set(past.map((p) => p.job.id));
   const ideas = buildings.filter((b) => !b.projectId || !pastIds.has(b.projectId));
   const jobs = past.map((p) => p.job);
@@ -26,6 +29,8 @@ export default async function BallparkPage({ searchParams }: { searchParams: Pro
         </Link>
       </div>
       {sp.deleted ? <p className="success">Deleted.</p> : null}
+      {sp.quote ? <p className="success">Countertop price saved.</p> : null}
+      {sp.error ? <p className="error">{sp.error}</p> : null}
 
       {ideas.length ? (
         <div className="card table-wrap">
@@ -41,7 +46,7 @@ export default async function BallparkPage({ searchParams }: { searchParams: Pro
             <tbody>
               {ideas.map((b) => {
                 const from = closestJobs(jobs, b.facts.building_type).jobs;
-                const r = ballpark(b.facts, past.filter((p) => from.includes(p.job)));
+                const r = ballpark(b.facts, past.filter((p) => from.includes(p.job)), 0, quote);
                 return (
                   <tr key={b.id}>
                     <td>
@@ -108,6 +113,52 @@ export default async function BallparkPage({ searchParams }: { searchParams: Pro
           No past job has both costs and square feet yet. Add square feet on the <Link href="/cost-history#facts">Cost history</Link> page.
         </p>
       )}
+
+      <h2>Countertop price</h2>
+      <p className="muted small" style={{ marginTop: 0 }}>
+        {quote
+          ? `${quote.supplier}${quote.quotedOn ? `, ${date(quote.quotedOn)}` : ""}: ${wholeDollars(quotePerSf(quote))} a sq ft of kitchen top${quote.sinkPrice ? `, plus ${wholeDollars(quote.sinkPrice)} a sink` : ""}. This is used instead of what past jobs paid for countertops.`
+          : "Put in a supplier's quote for one kitchen and new buildings use it instead of what past jobs paid for countertops."}
+      </p>
+      <details className="card" open={!!sp.error}>
+        <summary>{quote ? "Change the quote" : "Add a quote"}</summary>
+        <form action={saveCounterQuote} className="stack" style={{ marginTop: "0.75rem" }}>
+          <div className="form-grid">
+            <label>
+              Who quoted it?
+              <input name="supplier" required maxLength={120} defaultValue={quote?.supplier ?? ""} />
+            </label>
+            <label>
+              Date of the quote
+              <input name="quoted_on" type="date" defaultValue={quote?.quotedOn ?? ""} />
+            </label>
+            <label>
+              Material
+              <select name="material" defaultValue={quote?.material ?? ""}>
+                <option value="">Not sure</option>
+                {materials.map((m) => (
+                  <option key={m}>{m}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Price for one kitchen
+              <input name="kitchen_price" inputMode="decimal" required defaultValue={quote?.kitchenPrice ?? ""} />
+            </label>
+            <label>
+              Square feet of top in that kitchen, island included
+              <input name="kitchen_sf" inputMode="decimal" required defaultValue={quote?.kitchenSf ?? ""} />
+            </label>
+            <label>
+              Each sink cutout
+              <input name="sink_price" inputMode="decimal" defaultValue={quote?.sinkPrice ?? ""} placeholder="0" />
+            </label>
+          </div>
+          <div>
+            <button className="btn primary">Save</button>
+          </div>
+        </form>
+      </details>
     </>
   );
 }
