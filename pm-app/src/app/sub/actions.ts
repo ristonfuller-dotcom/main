@@ -1,12 +1,16 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { requireSub } from "@/lib/auth";
 import { num, safePath, text } from "@/lib/form";
 import { createClient } from "@/lib/supabase/server";
 import { submitInvoiceFromForm } from "@/lib/sub-invoice";
-import { attachToBid, attachToExtraRequest, attachToSub, attachToSubInvoice, pickedFile } from "@/lib/files";
+import { attachToBid, attachToExtraRequest, attachToSub, pickedFile } from "@/lib/files";
+import { requestOrigin } from "@/lib/origin";
+import { emailWaiverCopy } from "@/lib/sub-emails";
+import { recordPaperWaiver, recordSupplierWaiver } from "@/lib/waiver-files";
 
 /** Back to a sub portal page, never anywhere else. */
 const subPath = (b: string | null) => {
@@ -172,32 +176,41 @@ export async function signContract(fd: FormData) {
   go(path, error ? `error=${encodeURIComponent(error.message)}` : "signed=1");
 }
 
-/** Upload a lien waiver for one of my invoices. */
-export async function sendWaiver(fd: FormData) {
-  await requireSub();
-  const back = subPath(text(fd, "back"));
-  const invoiceId = text(fd, "invoice_id")!;
-  const kind = text(fd, "kind") === "unconditional" ? "unconditional" : "conditional";
+/** The signed waiver from an upload form. Lands back on the page with a message if there isn't a good one. */
+function waiverFile(fd: FormData, back: string): File {
   let file: File | null = null;
   try {
     file = pickedFile(fd, "waiver_file");
   } catch (e) {
     go(back, `error=${encodeURIComponent((e as Error).message)}`);
   }
-  if (!file) go(back, `error=${encodeURIComponent("Pick the signed waiver (PDF or photo).")}`);
+  return file ?? go(back, `error=${encodeURIComponent("Pick the signed waiver (PDF or photo).")}`);
+}
+
+/** Upload a lien waiver I signed on paper for one of my invoices. */
+export async function sendWaiver(fd: FormData) {
+  await requireSub();
+  const back = subPath(text(fd, "back"));
+  const kind = text(fd, "kind") === "unconditional" ? "unconditional" : "conditional";
+  const file = waiverFile(fd, back);
   const supabase = await createClient();
-  const { data: inv } = await supabase.from("sub_invoices").select("id, project_id, status").eq("id", invoiceId).maybeSingle();
+  const { data: inv } = await supabase.from("sub_invoices").select("id, project_id, status").eq("id", text(fd, "invoice_id")!).maybeSingle();
   if (!inv) go(back, `error=${encodeURIComponent("Invoice not found.")}`);
   if (kind === "unconditional" && inv!.status !== "paid") {
     go(back, `error=${encodeURIComponent("Send the unconditional waiver only after you've been paid. Before that, send the conditional one.")}`);
   }
-  try {
-    await attachToSubInvoice(supabase, file!, inv as { id: string; project_id: string }, "waiver");
-  } catch (e) {
-    go(back, `error=${encodeURIComponent((e as Error).message)}`);
-  }
-  const { error } = await supabase.rpc("sub_set_waiver", { p_invoice_id: invoiceId, p_kind: kind });
-  go(back, error ? `error=${encodeURIComponent(error.message)}` : "waiver=1");
+  const error = await recordPaperWaiver(supabase, file, inv as { id: string; project_id: string }, kind);
+  go(back, error ? `error=${encodeURIComponent(error)}` : "waiver=1");
+}
+
+/** Upload a waiver signed by one of my suppliers or subs. */
+export async function sendSupplierWaiver(fd: FormData) {
+  await requireSub();
+  const back = subPath(text(fd, "back"));
+  const file = waiverFile(fd, back);
+  const supabase = await createClient();
+  const error = await recordSupplierWaiver(supabase, file, text(fd, "id")!);
+  go(back, error ? `error=${encodeURIComponent(error)}` : "waiver=1");
 }
 
 /** Sign the lien waiver the app filled in from my invoice. */
@@ -205,15 +218,30 @@ export async function signWaiver(fd: FormData) {
   await requireSub();
   const back = subPath(text(fd, "back"));
   const kind = text(fd, "kind") === "unconditional" ? "unconditional" : "conditional";
-  if (fd.get("agree") !== "on") go(back, `error=${encodeURIComponent("Tick the box to agree, then sign the waiver.")}`);
+  const fail = (m: string): never => go(back, `error=${encodeURIComponent(m)}#waivers`);
+  if (fd.get("agree") !== "on") fail("Tick the box to agree, then sign the waiver.");
+  const owe = text(fd, "owe");
+  if (owe !== "yes" && owe !== "no") fail("Answer whether you still owe a supplier or sub.");
+  const amounts = fd.getAll("owe_amount").map((v) => String(v).replace(/[$,\s]/g, ""));
+  const owed = owe === "yes" ? fd.getAll("owe_name").map((v, i) => ({ name: String(v).trim(), amount: amounts[i] ?? "" })).filter((r) => r.name || r.amount) : [];
+  if (owe === "yes" && !owed.length) fail("Enter who you still owe and how much.");
+  const h = await headers();
   const supabase = await createClient();
-  const { error } = await supabase.rpc("sign_lien_waiver", {
+  const { data: id, error } = await supabase.rpc("sign_lien_waiver", {
     p_invoice_id: text(fd, "invoice_id"),
     p_kind: kind,
     p_name: text(fd, "signed_name") ?? "",
     p_title: text(fd, "signed_title"),
+    p_cleared: fd.get("cleared") === "on",
+    p_kept: text(fd, "kept"),
+    p_owed: owed,
+    p_seen: text(fd, "seen"),
+    p_ip: h.get("x-forwarded-for")?.split(",")[0]?.trim() ?? h.get("x-real-ip"),
+    p_user_agent: h.get("user-agent"),
   });
-  go(back, error ? `error=${encodeURIComponent(error.message)}` : "waiver=1");
+  if (error) fail(error.message);
+  await emailWaiverCopy(id as string, await requestOrigin());
+  go(back, "waiver=1");
 }
 
 /** Pick direct deposit (ACH, through QuickBooks) or check. */
