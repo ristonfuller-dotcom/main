@@ -7,6 +7,7 @@ import "server-only";
 import Anthropic from "@anthropic-ai/sdk";
 import { TOOLS, ToolInputError, type Tool } from "@/lib/mcp/tools";
 import { todayLocal } from "@/lib/format";
+import { isStatusReport } from "./events";
 import { PERSONA } from "./persona";
 import { clip, MAX_SPOKEN_CHARS } from "./voice";
 
@@ -93,16 +94,7 @@ Reply with JSON, in this order:
 - "screen": the answer for the screen, no jokes. Plain text, short lines, grouped by job, exact figures and dates. For a simple question, one to three lines.
 - "open": a path, or "".`;
 
-/** Is this the "status report" code word ("Jarvis, status report", "give me a status report")? */
-export function isStatusReport(question: string): boolean {
-  const q = question
-    .toLowerCase()
-    .replace(/[‘’]/g, "'")
-    .replace(/[^a-z' ]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  return /^(?:(?:hey|ok|okay) )?(?:jarvis )?(?:(?:give me|let's have|let's get|i need|i'll take) (?:a |the |my )?)?status report(?: please)?(?: jarvis)?(?: please)?$/.test(q);
-}
+export { isStatusReport };
 
 /** A question that wants the long answer: more thought, normal speed. Everything else is kept quick. */
 export function isBigQuestion(question: string): boolean {

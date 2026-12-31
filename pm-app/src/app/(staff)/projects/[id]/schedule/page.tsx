@@ -56,6 +56,61 @@ export default async function SchedulePage({ params, searchParams }: { params: P
     </select>
   );
 
+  // Done tasks stay on the chart but leave the working list (they sit folded under it, to undo or fix one).
+  const open = dated.filter((t) => t.status !== "done");
+  const done = dated.filter((t) => t.status === "done");
+  const taskTable = (list: typeof dated) => (
+    <div className="table-wrap">
+      <table>
+        <thead><tr><th>Task</th><th>Sub</th><th>Start<br />End</th><th>% done</th><th></th></tr></thead>
+        <tbody>
+          {list.map((t) => (
+            <tr key={t.id} id={`task-${t.id}`} className={t.status === "done" ? "done-row" : ""}>
+              <td>
+                {t.name}
+                {t.after_task_id && taskName.get(t.after_task_id) ? <div className="small muted">Starts after {taskName.get(t.after_task_id)}</div> : null}
+                {slackText(t)}
+                {t.notes ? <div className="small muted">{t.notes}</div> : null}
+              </td>
+              <td className="small">{t.sub_id ? subName.get(t.sub_id) : <span className="muted">No sub yet</span>}</td>
+              <td className="nowrap">
+                <TaskDates key={`${t.id}-${t.start_date}-${t.end_date}`} projectId={id} id={t.id} start={t.start_date} end={t.end_date} />
+              </td>
+              <td>
+                <TaskPercent projectId={id} id={t.id} name={t.name} percent={t.percent_complete} />
+              </td>
+              <td>
+                <EditDetails>
+                  <form action={saveTask} className="stack" style={{ minWidth: 240, marginTop: 6 }}>
+                    {hidden(t.id)}
+                    <input name="name" defaultValue={t.name} aria-label="Task" />
+                    <label>Start<input name="start_date" type="date" defaultValue={t.start_date} /></label>
+                    <label>End<input name="end_date" type="date" defaultValue={t.end_date} /></label>
+                    <span className="small muted">Clear both dates to move it to Not scheduled yet.</span>
+                    {subSelect(t.sub_id)}
+                    {afterSelect(t)}
+                    <input name="notes" defaultValue={t.notes ?? ""} placeholder="Notes" />
+                    <button className="btn small primary">Save</button>
+                  </form>
+                  {t.status !== "done" && (
+                    <form action={delayTask} className="row" style={{ marginTop: 6 }}>
+                      {hidden(t.id)}
+                      <span className="small">Running late? Add</span>
+                      <input name="days" type="number" defaultValue={1} style={{ width: 60 }} aria-label="Days late" />
+                      <span className="small">days</span>
+                      <button className="btn small">Push</button>
+                    </form>
+                  )}
+                  <form action={deleteTask}>{hidden(t.id)}<button className="btn small danger">Delete</button></form>
+                </EditDetails>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+
   return (
     <>
       <ProjectHeader
@@ -90,59 +145,19 @@ export default async function SchedulePage({ params, searchParams }: { params: P
                 <span className="muted">Slack = days a task can slip without moving the finish</span>
               </div>
             )}
-            <Gantt tasks={dated.map((t) => ({ ...t, who: t.sub_id ? subName.get(t.sub_id) : null, critical: path.critical.has(t.id), slack: path.slack.get(t.id) ?? null }))} />
+            <Gantt jump tasks={dated.map((t) => ({ ...t, who: t.sub_id ? subName.get(t.sub_id) : null, critical: path.critical.has(t.id), slack: path.slack.get(t.id) ?? null }))} />
           </>
         )}
         {dated.length > 0 && (
-          <div className="table-wrap">
-            <table>
-              <thead><tr><th>Task</th><th>Sub</th><th>Start<br />End</th><th>% done</th><th></th></tr></thead>
-              <tbody>
-                {dated.map((t) => (
-                  <tr key={t.id} className={t.status === "done" ? "done-row" : ""}>
-                    <td>
-                      {t.name}
-                      {t.after_task_id && taskName.get(t.after_task_id) ? <div className="small muted">Starts after {taskName.get(t.after_task_id)}</div> : null}
-                      {slackText(t)}
-                      {t.notes ? <div className="small muted">{t.notes}</div> : null}
-                    </td>
-                    <td className="small">{t.sub_id ? subName.get(t.sub_id) : <span className="muted">No sub yet</span>}</td>
-                    <td className="nowrap">
-                      <TaskDates key={`${t.id}-${t.start_date}-${t.end_date}`} projectId={id} id={t.id} start={t.start_date} end={t.end_date} />
-                    </td>
-                    <td>
-                      <TaskPercent projectId={id} id={t.id} name={t.name} percent={t.percent_complete} />
-                    </td>
-                    <td>
-                      <EditDetails>
-                        <form action={saveTask} className="stack" style={{ minWidth: 240, marginTop: 6 }}>
-                          {hidden(t.id)}
-                          <input name="name" defaultValue={t.name} aria-label="Task" />
-                          <label>Start<input name="start_date" type="date" defaultValue={t.start_date} /></label>
-                          <label>End<input name="end_date" type="date" defaultValue={t.end_date} /></label>
-                          <span className="small muted">Clear both dates to move it to Not scheduled yet.</span>
-                          {subSelect(t.sub_id)}
-                          {afterSelect(t)}
-                          <input name="notes" defaultValue={t.notes ?? ""} placeholder="Notes" />
-                          <button className="btn small primary">Save</button>
-                        </form>
-                        {t.status !== "done" && (
-                          <form action={delayTask} className="row" style={{ marginTop: 6 }}>
-                            {hidden(t.id)}
-                            <span className="small">Running late? Add</span>
-                            <input name="days" type="number" defaultValue={1} style={{ width: 60 }} aria-label="Days late" />
-                            <span className="small">days</span>
-                            <button className="btn small">Push</button>
-                          </form>
-                        )}
-                        <form action={deleteTask}>{hidden(t.id)}<button className="btn small danger">Delete</button></form>
-                      </EditDetails>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <>
+            {open.length > 0 ? taskTable(open) : <p className="muted">Every task with dates is done.</p>}
+            {done.length > 0 && (
+              <details style={{ marginTop: "0.75rem" }}>
+                <summary className="small">Done ({done.length})</summary>
+                {taskTable(done)}
+              </details>
+            )}
+          </>
         )}
       </section>
       <aside className="card sched-cal no-print"><MiniCalendar today={today} marks={taskMarks(tasks)} /></aside>

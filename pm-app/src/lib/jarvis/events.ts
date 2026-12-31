@@ -37,3 +37,14 @@ export async function readEvents(body: ReadableStream<Uint8Array>, on: (e: Jarvi
     if (done) return;
   }
 }
+
+/** Is this the "status report" code word ("Jarvis, status report", "give me a status report")? */
+export function isStatusReport(question: string): boolean {
+  const q = question
+    .toLowerCase()
+    .replace(/[‘’]/g, "'")
+    .replace(/[^a-z' ]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return /^(?:(?:hey|ok|okay) )?(?:jarvis )?(?:(?:give me|let's have|let's get|i need|i'll take) (?:a |the |my )?)?status report(?: please)?(?: jarvis)?(?: please)?$/.test(q);
+}
