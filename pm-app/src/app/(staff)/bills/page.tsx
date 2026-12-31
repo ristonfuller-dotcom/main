@@ -12,7 +12,9 @@ import { getProfile } from "@/lib/auth";
 import { gatherBills } from "@/lib/qbo-sync";
 import { paysByAch, type SubPaySetup } from "@/lib/ach";
 import { enterInvoice } from "../subs/actions";
-import { markExportedAsSent, sendToQuickBooks } from "../settings/qbo-actions";
+import { CompareWithQuickBooks } from "@/components/CompareWithQuickBooks";
+import { QuickBooksMismatches } from "@/components/QuickBooksMismatches";
+import { checkMismatchesNow, hideMismatch, markExportedAsSent, sendToQuickBooks } from "../settings/qbo-actions";
 
 export const metadata = { title: "Bills" };
 
@@ -40,6 +42,9 @@ export default async function BillsPage({
     supabase.from("change_orders").select("subcontract_id, sub_change").eq("status", "approved"),
   ]);
   const qboConnected = !!(qboStatus as { connected?: boolean } | null)?.connected;
+  const { count: hidden } = isOwner && qboConnected
+    ? await supabase.from("qbo_mismatches").select("key", { count: "exact", head: true }).eq("hidden", true)
+    : { count: 0 };
   const inv = (invoices ?? []) as SubInvoice[];
   const cs = (contracts ?? []) as Subcontract[];
   const subName = new Map((subs ?? []).map((s) => [s.id as string, s.name as string]));
@@ -102,6 +107,9 @@ export default async function BillsPage({
       {sentCounts && <p className="success">Sent {sentCounts[0]} bill(s) to QuickBooks.{sentCounts[2] && sentCounts[2] !== "0" ? ` ${sentCounts[2]} paid in QuickBooks, now marked paid here.` : ""}</p>}
       {qbo_marked && <p className="success">Marked {qbo_marked} item(s) as entered in QuickBooks.</p>}
       {qbo_error && <p className="error">{qbo_error}</p>}
+
+      {isOwner && qboConnected && <CompareWithQuickBooks />}
+      {isOwner && qboConnected && <QuickBooksMismatches />}
 
       <div className="steps">
         <a className={`step${toApprove.length ? " hot" : ""}`} href="#approve">
@@ -176,6 +184,12 @@ export default async function BillsPage({
                 </>
               )}
             </div>
+            {qboConnected && (
+              <div className="row">
+                <form action={checkMismatchesNow}><button className="btn small">Check that bills match (sends nothing)</button></form>
+                {!!hidden && <form action={hideMismatch}><button className="btn small">Show {hidden} difference{hidden === 1 ? "" : "s"} you said {hidden === 1 ? "is" : "are"} fine</button></form>}
+              </div>
+            )}
             {!qboConnected && (
               <p className="small muted" style={{ margin: 0 }}>
                 In QuickBooks: Settings → Import data → Bills, then pick this file. Once QuickBooks is connected, payments made there get marked paid here by themselves.

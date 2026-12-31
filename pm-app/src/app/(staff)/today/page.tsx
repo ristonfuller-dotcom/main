@@ -2,6 +2,7 @@ import Link from "next/link";
 import { estCompletion, jobProgress, type ProgressTask } from "@/lib/schedule";
 import { requireStaff } from "@/lib/auth";
 import { OnNowStrip } from "@/components/OnNowStrip";
+import { CompareWithQuickBooks } from "@/components/CompareWithQuickBooks";
 import { JarvisTalk } from "@/components/JarvisTalk";
 import { createClient } from "@/lib/supabase/server";
 import { clientFeaturesOn } from "@/lib/settings";
@@ -101,6 +102,12 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
     bids: bids.data as R[] | null, contracts: contracts.data as R[] | null, changeOrders: cos.data as R[] | null,
     clientInvoices: cinv.data as R[] | null, ownerRequests: ownerReqs.data as R[] | null, draws: draws.data as R[] | null, subs: subs.data as R[] | null,
   });
+
+  // Bills that don't match QuickBooks. Only on this page: what's read from QuickBooks never goes to the AI.
+  const { count: offBooks } = me.role === "owner"
+    ? await supabase.from("qbo_mismatches").select("key", { count: "exact", head: true }).eq("hidden", false)
+    : { count: 0 };
+  if (offBooks) needs.unshift({ text: `${offBooks} QuickBooks mismatch${offBooks === 1 ? "" : "es"} to fix`, href: "/bills#quickbooks", tone: "bad" });
 
   // Every job at a glance.
   const totalRows = (totals.data ?? []) as R[];
@@ -230,6 +237,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
         </p>
       )}
       {error && <p className="error">{error}</p>}
+      {me.role === "owner" ? <CompareWithQuickBooks /> : null}
       {me.role === "owner" ? <OnNowStrip myId={me.id} /> : null}
       {me.role === "owner" ? <JarvisTalk ownerId={me.id} stats={deck} /> : null}
 

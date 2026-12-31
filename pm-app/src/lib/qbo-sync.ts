@@ -294,7 +294,11 @@ export async function pullPaymentsFromQuickBooks(supabase: DB, qb: Awaited<Retur
     const pending = billLinks.filter((l) => openRow.has(l.local_id as string));
     if (pending.length) {
       const bal = await qb.balances("Bill", pending.map((l) => l.qbo_id as string));
-      const paidLinks = pending.filter((l) => bal.get(l.qbo_id as string)?.balance === 0);
+      // A voided bill also shows nothing owed, but at a $0 total. That isn't paid.
+      const paidLinks = pending.filter((l) => {
+        const b = bal.get(l.qbo_id as string);
+        return !!b && b.balance === 0 && b.total > 0;
+      });
       if (paidLinks.length) {
         // The payment itself: its date, check # or direct deposit (Bill Pay ACH).
         // If QuickBooks doesn't answer, the bills stay unpaid here until next time
