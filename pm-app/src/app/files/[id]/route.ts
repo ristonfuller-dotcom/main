@@ -20,7 +20,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
         "Content-Type": doc.content_type as string,
         "Content-Disposition": contentDisposition(String(doc.file_name)),
         "X-Content-Type-Options": "nosniff",
-        "Cache-Control": "private, no-store",
+        "Cache-Control": "no-cache, no-store",
       },
     });
   } catch {

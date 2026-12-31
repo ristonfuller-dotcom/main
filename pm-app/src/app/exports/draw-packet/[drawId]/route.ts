@@ -97,7 +97,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ drawId:
     headers: {
       "Content-Type": "application/zip",
       "Content-Disposition": `attachment; filename="${fname}"`,
-      "Cache-Control": "private, no-store",
+      "Cache-Control": "no-cache, no-store",
     },
   });
 }
