@@ -987,6 +987,16 @@ d("database rules", () => {
       expect(await as(subUser, "select name from schedule_tasks where project_id = $1", [job])).toEqual([{ name: "Framing" }]);
     });
 
+    /** Upload a waiver signed on paper, then record it. */
+    const paper = async (user: string, invoiceId: string, kind: string) => {
+      const [d] = await admin<{ id: string }>(
+        "insert into documents (project_id, sub_invoice_id, doc_kind, file_name, content_type, size_bytes, storage_path) select project_id, id, 'waiver', 'w.pdf', 'application/pdf', 10, 'w/' || gen_random_uuid() from sub_invoices where id = $1 returning id",
+        [invoiceId],
+      );
+      return as(user, "select record_paper_waiver($1, $2, $3)", [invoiceId, kind, d.id]);
+    };
+    const sign = (user: string, id: string, kind: string, name = "Pat Framer") => as(user, "select sign_lien_waiver($1, $2, $3, 'Owner', true)", [id, kind, name]);
+
     it("won't mark a bill paid until the checklist is green, including the last payment's unconditional waiver", async () => {
       const [i1] = await admin<{ id: string }>("select id from sub_invoices where subcontract_id = $1 and invoice_no = 'F-1'", [contract]);
       const [{ sub_invoice_pay_blockers: b0 }] = await as<{ sub_invoice_pay_blockers: string[] }>(crew, "select sub_invoice_pay_blockers($1)", [i1.id]);
@@ -994,16 +1004,16 @@ d("database rules", () => {
       await as(crew, "select approve_sub_invoice($1)", [i1.id]);
       const pay = "update sub_invoices set status = 'paid', paid_date = current_date where id = $1";
       await expect(as(crew, pay, [i1.id])).rejects.toThrow(/Not ready to pay Mat-Su Framing invoice F-1: Lien waiver for this invoice/);
-      await as(subUser, "select sub_set_waiver($1, 'conditional')", [i1.id]);
+      await paper(subUser, i1.id, "conditional");
       // An earlier payment (bills paid the same day count as one check, see pay-together.test.ts).
       await as(crew, "update sub_invoices set status = 'paid', paid_date = current_date - 3 where id = $1", [i1.id]);
 
       await as(subUser, "select submit_sub_invoice($1, 'F-2', current_date, 40000, 'Roof framing')", [contract]);
       const [i2] = await admin<{ id: string }>("select id from sub_invoices where subcontract_id = $1 and invoice_no = 'F-2'", [contract]);
       await as(crew, "select approve_sub_invoice($1)", [i2.id]);
-      await as(subUser, "select sub_set_waiver($1, 'conditional')", [i2.id]);
+      await paper(subUser, i2.id, "conditional");
       await expect(as(crew, pay, [i2.id])).rejects.toThrow(/Unconditional waiver for the last payment \(#F-1\)/);
-      await as(subUser, "select sub_set_waiver($1, 'unconditional')", [i1.id]);
+      await paper(subUser, i1.id, "unconditional");
       // Expired insurance blocks payment too.
       await admin("update subs set insurance_expires = current_date - 1 where id = $1", [sub]);
       await expect(as(crew, pay, [i2.id])).rejects.toThrow(/Paperwork: Liability insurance \(expired/);
@@ -1011,15 +1021,19 @@ d("database rules", () => {
       const [{ sub_invoice_pay_blockers: b2 }] = await as<{ sub_invoice_pay_blockers: string[] }>(crew, "select sub_invoice_pay_blockers($1)", [i2.id]);
       expect(b2).toEqual([]);
       await as(crew, "update sub_invoices set status = 'paid', paid_date = current_date - 1 where id = $1", [i2.id]);
-      await expect(as(otherUser, "select sub_set_waiver($1, 'unconditional')", [i2.id])).rejects.toThrow(/Invoice not found/);
+      await expect(paper(otherUser, i2.id, "unconditional")).rejects.toThrow(/Invoice not found/);
     });
 
-    it("takes an uploaded unconditional waiver only after payment, and never steps back to conditional", async () => {
+    it("takes a paper waiver only with its file, and an unconditional one only after payment", async () => {
       await as(subUser, "select submit_sub_invoice($1, 'F-U', current_date, 100, 'Blocking')", [contract]);
       const [iu] = await admin<{ id: string }>("select id from sub_invoices where subcontract_id = $1 and invoice_no = 'F-U'", [contract]);
-      await expect(as(subUser, "select sub_set_waiver($1, 'unconditional')", [iu.id])).rejects.toThrow(/only after you've been paid/);
+      await expect(paper(subUser, iu.id, "unconditional")).rejects.toThrow(/only after you've been paid/);
       const [i1] = await admin<{ id: string }>("select id from sub_invoices where subcontract_id = $1 and invoice_no = 'F-1'", [contract]);
-      await as(subUser, "select sub_set_waiver($1, 'conditional')", [i1.id]);
+      await expect(paper(subUser, i1.id, "conditional")).rejects.toThrow(/isn't waiting on a conditional/);
+      await expect(as(subUser, "select record_paper_waiver($1, 'unconditional', null)", [i1.id])).rejects.toThrow(/Add the signed waiver/);
+      // The newer file replaces the older one, which stays on record as void.
+      await paper(subUser, i1.id, "unconditional");
+      expect(await admin("select 1 from lien_waivers where sub_invoice_id = $1 and kind = 'unconditional'", [i1.id])).toHaveLength(2);
       const [st] = await admin<{ waiver_status: string }>("select waiver_status from sub_invoices where id = $1", [i1.id]);
       expect(st.waiver_status).toBe("unconditional");
       await admin("delete from sub_invoices where id = $1", [iu.id]);
@@ -1030,30 +1044,30 @@ d("database rules", () => {
       await as(crew, "update projects set address = '123 Spur Rd, Wasilla AK' where id = $1", [job]);
       await as(subUser, "select submit_sub_invoice($1, 'F-3', current_date, 12500, 'Decks', null, current_date - 10, current_date + 5)", [contract]);
       const [i3] = await admin<{ id: string }>("select id from sub_invoices where subcontract_id = $1 and invoice_no = 'F-3'", [contract]);
+      // Nothing to sign until the job says who owns the property.
+      await expect(as(subUser, "select lien_waiver_text($1, 'conditional')", [i3.id])).rejects.toThrow(/office still has to add the property owner/);
+      await as(crew, "update projects set property_owner = 'Spur Holdings LLC' where id = $1", [job]);
       const [{ lien_waiver_text: cond }] = await as<{ lien_waiver_text: string }>(subUser, "select lien_waiver_text($1, 'conditional')", [i3.id]);
-      expect(cond).toMatch(/^CONDITIONAL WAIVER AND RELEASE ON PROGRESS PAYMENT/);
-      expect(cond).toContain("Claimant: Mat-Su Framing");
-      expect(cond).toContain("Owner: MARS Investments LLC");
+      expect(cond).toMatch(/^CONDITIONAL WAIVER, PROGRESS PAYMENT/);
+      expect(cond).toContain("Signed by: Mat-Su Framing");
+      expect(cond).toContain("Paid by: MARS Investments LLC");
       expect(cond).toContain("Property: 123 Spur Rd, Wasilla AK");
       expect(cond).toContain("Invoice: #F-3");
-      expect(cond).toContain("payment of $12,500.00");
+      expect(cond).toContain("Once we receive $12,500.00 and it clears");
       // Alaska: never past the signing day, even if the invoice runs ahead.
       const [{ today }] = await admin<{ today: string }>("select to_char(current_date, 'FMMonth FMDD, YYYY') as today");
       expect(cond).toContain(`Work through: ${today}`);
-      // A job owned by its own LLC shows that owner instead.
-      await as(crew, "update projects set property_owner = 'Spur Holdings LLC' where id = $1", [job]);
-      const [{ lien_waiver_text: cond2 }] = await as<{ lien_waiver_text: string }>(crew, "select lien_waiver_text($1, 'conditional')", [i3.id]);
-      expect(cond2).toContain("Owner: Spur Holdings LLC");
+      expect(cond).toContain("Property owner: Spur Holdings LLC");
       await expect(as(otherUser, "select lien_waiver_text($1, 'conditional')", [i3.id])).rejects.toThrow(/Invoice not found/);
 
-      await expect(as(subUser, "select sign_lien_waiver($1, 'unconditional', 'Pat Framer')", [i3.id])).rejects.toThrow(/only after you've been paid/);
-      await expect(as(subUser, "select sign_lien_waiver($1, 'conditional', ' ')", [i3.id])).rejects.toThrow(/Type your full name/);
-      await expect(as(otherUser, "select sign_lien_waiver($1, 'conditional', 'Kenai Guy')", [i3.id])).rejects.toThrow(/Invoice not found/);
-      await as(subUser, "select sign_lien_waiver($1, 'conditional', 'Pat Framer', 'Owner')", [i3.id]);
-      await expect(as(subUser, "select sign_lien_waiver($1, 'conditional', 'Pat Framer')", [i3.id])).rejects.toThrow(/already signed/);
+      await expect(sign(subUser, i3.id, "unconditional", "Pat Framer")).rejects.toThrow(/only after you've been paid/);
+      await expect(sign(subUser, i3.id, "conditional", " ")).rejects.toThrow(/Type your full name/);
+      await expect(sign(otherUser, i3.id, "conditional", "Kenai Guy")).rejects.toThrow(/Invoice not found/);
+      await sign(subUser, i3.id, "conditional", "Pat Framer");
+      await expect(sign(subUser, i3.id, "conditional", "Pat Framer")).rejects.toThrow(/already signed/);
       const [w] = await as<{ body: string; signed_name: string; amount: string }>(crew, "select body, signed_name, amount from lien_waivers where sub_invoice_id = $1", [i3.id]);
       expect(w).toMatchObject({ signed_name: "Pat Framer", amount: "12500.00" });
-      expect(w.body).toContain("Owner: Spur Holdings LLC");
+      expect(w.body).toContain("Property owner: Spur Holdings LLC");
       expect(await as(otherUser, "select id from lien_waivers")).toHaveLength(0);
       await expect(as(subUser, "update lien_waivers set amount = 1")).resolves.toEqual([]); // no rows writable
       // The signed wording stays as signed even if the settings change.
@@ -1069,12 +1083,12 @@ d("database rules", () => {
       await expect(as(crew, pay, [i3.id])).rejects.toThrow(/Unconditional waiver for the last payment \(#F-2\)/);
       const [{ lien_waiver_text: uncond }] = await as<{ lien_waiver_text: string }>(subUser, "select lien_waiver_text($1, 'unconditional')", [i2.id]);
       expect(uncond).toMatch(/^UNCONDITIONAL WAIVER/);
-      expect(uncond).toContain("has been paid $40,000.00 (check #1043, paid");
-      await as(subUser, "select sign_lien_waiver($1, 'unconditional', 'Pat Framer')", [i2.id]);
+      expect(uncond).toContain("We received $40,000.00 by check #1043 on");
+      await sign(subUser, i2.id, "unconditional", "Pat Framer");
       await as(crew, pay, [i3.id]);
       const [{ lien_waiver_text: u3 }] = await as<{ lien_waiver_text: string }>(subUser, "select lien_waiver_text($1, 'unconditional')", [i3.id]);
-      expect(u3).toContain("(Check #1050, paid");
-      await as(subUser, "select sign_lien_waiver($1, 'unconditional', 'Pat Framer')", [i3.id]);
+      expect(u3).toContain("by Check #1050 on");
+      await sign(subUser, i3.id, "unconditional", "Pat Framer");
       const [st] = await admin<{ waiver_status: string }>("select waiver_status from sub_invoices where id = $1", [i3.id]);
       expect(st.waiver_status).toBe("unconditional");
       await admin("update company_settings set waiver_conditional_text = default");
@@ -1083,12 +1097,13 @@ d("database rules", () => {
     it("asks for a new waiver when the office changes an invoice amount", async () => {
       await as(subUser, "select submit_sub_invoice($1, 'F-4', current_date, 5000, 'Stairs')", [contract]);
       const [i4] = await admin<{ id: string }>("select id from sub_invoices where subcontract_id = $1 and invoice_no = 'F-4'", [contract]);
-      await as(subUser, "select sign_lien_waiver($1, 'conditional', 'Pat Framer')", [i4.id]);
+      await sign(subUser, i4.id, "conditional", "Pat Framer");
       await as(crew, "update sub_invoices set amount = 4500 where id = $1", [i4.id]);
       const [st] = await admin<{ waiver_status: string }>("select waiver_status from sub_invoices where id = $1", [i4.id]);
       expect(st.waiver_status).toBe("none");
-      expect(await admin("select id from lien_waivers where sub_invoice_id = $1", [i4.id])).toHaveLength(0);
-      await as(subUser, "select sign_lien_waiver($1, 'conditional', 'Pat Framer')", [i4.id]);
+      // The old one is void, not gone.
+      expect(await admin("select void_reason from lien_waivers where sub_invoice_id = $1", [i4.id])).toEqual([{ void_reason: "Replaced: the payment amount changed" }]);
+      await sign(subUser, i4.id, "conditional", "Pat Framer");
     });
 
     it("keeps the email log for staff only", async () => {

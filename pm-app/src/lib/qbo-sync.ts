@@ -4,7 +4,7 @@ import { billPayload, invoicePayload, qboClient, qboConfig, type BillInput, type
 import type { createClient } from "./supabase/server";
 import { tradeAccount } from "./qbo-trades";
 import type { SplitPart } from "./bill-split";
-import { todayLocal } from "./format";
+import { localDate, todayLocal } from "./format";
 import { paymentFromQbo, paymentsByBill, type QboBillPayment, type SubPaySetup } from "./ach";
 import { emailInvoiceStatus } from "./sub-emails";
 
@@ -285,12 +285,12 @@ export async function pullPaymentsFromQuickBooks(supabase: DB, qb: Awaited<Retur
     const open = must(
       await supabase
         .from("sub_invoices")
-        .select("id, sub_id, invoice_date")
+        .select("id, sub_id, invoice_date, invoice_no, payment_returned_at")
         .eq("status", "approved")
         .in("id", billLinks.map((l) => l.local_id as string)),
       "approved sub invoices",
     );
-    const openRow = new Map(open.map((r) => [r.id as string, r as { id: string; sub_id: string; invoice_date: string }]));
+    const openRow = new Map(open.map((r) => [r.id as string, r as { id: string; sub_id: string; invoice_date: string; invoice_no: string | null; payment_returned_at: string | null }]));
     const pending = billLinks.filter((l) => openRow.has(l.local_id as string));
     if (pending.length) {
       const bal = await qb.balances("Bill", pending.map((l) => l.qbo_id as string));
@@ -312,6 +312,11 @@ export async function pullPaymentsFromQuickBooks(supabase: DB, qb: Awaited<Retur
         for (const l of paidLinks) {
           const row = openRow.get(l.local_id as string)!;
           const pay = paymentFromQbo(byBill.get(l.qbo_id as string), setup.get(row.sub_id), today);
+          // The payment that came back is still in QuickBooks: don't call the bill paid because of it.
+          if (row.payment_returned_at && pay.paid_date <= localDate(row.payment_returned_at)) {
+            errors.push(`Invoice ${row.invoice_no ?? "(no number)"} was marked "payment came back" here, but QuickBooks still shows it paid. Void that payment in QuickBooks.`);
+            continue;
+          }
           const { data: done, error } = await supabase
             .from("sub_invoices")
             .update({ status: "paid", ...pay })

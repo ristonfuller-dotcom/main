@@ -10,6 +10,7 @@ export function SendInvoiceForm({ contracts, back }: { contracts: BillContract[]
       <div className="form-grid">
         <label className="wide">Your invoice (PDF or photo)<input name="file" type="file" accept="application/pdf,image/jpeg,image/png" required /></label>
       </div>
+      <label className="check"><input type="checkbox" name="is_final" /> This is my last invoice on this contract. My work is finished.</label>
       <details>
         <summary className="small">Add dates or a note (optional)</summary>
         <div className="form-grid" style={{ marginTop: 8 }}>

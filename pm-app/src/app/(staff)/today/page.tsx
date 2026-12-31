@@ -20,6 +20,7 @@ import { dueBy, myList, needsAttention } from "@/lib/today";
 import { loadBudget } from "@/lib/budget";
 import { barParts, isOver, type JobForecast } from "@/lib/forecast";
 import { payBlockers } from "@/lib/pay-check";
+import { waiverJobMissing } from "@/lib/waivers";
 import { carryAll, deleteItem, moveItem, quickAdd, setDone, setJob } from "./actions";
 
 export const metadata = { title: "Today" };
@@ -43,11 +44,11 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   // Open items, plus ones finished since yesterday (for "Done today").
   const since = new Date(Date.now() - 2 * 86400000).toISOString();
   const [projects, openTodos, doneTodos, tasks, subInv, sels, scopes, bids, cos, cinv, draws, subs, contracts, totals, waitQ, profiles, ownerReqs, extraAsks] = await Promise.all([
-    supabase.from("projects").select("id, name, status, target_date").order("name"),
+    supabase.from("projects").select("id, name, status, target_date, property_owner, address, legal_description").order("name"),
     supabase.from("todos").select("*").is("done_at", null).order("created_at"),
     supabase.from("todos").select("*").gte("done_at", since).order("created_at"),
     supabase.from("schedule_tasks").select("id, project_id, name, start_date, end_date, status, sub_id, percent_complete").order("start_date"),
-    supabase.from("sub_invoices").select("id, amount, status").in("status", ["submitted", "approved"]),
+    supabase.from("sub_invoices").select("id, project_id, amount, status, waiver_status").in("status", ["submitted", "approved"]),
     supabase.from("selections").select("id, project_id, item, status, due_date").neq("status", "approved"),
     supabase.from("scopes").select("id, project_id, title, bid_due, status").eq("status", "bidding"),
     supabase.from("sub_bids").select("scope_id, status").eq("status", "submitted"),
@@ -95,8 +96,11 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   const notReadyToPay = new Set([...blockers].filter(([, b]) => b.length > 0).map(([id]) => id));
 
   // Things waiting on you, built from the jobs themselves (src/lib/today.ts).
+  // Jobs whose lien waivers can't be filled in yet.
+  const waitingWaiver = new Set(((subInv.data ?? []) as R[]).filter((v) => v.waiver_status === "none").map((v) => v.project_id));
+  const waiverDetails = ((projects.data ?? []) as unknown as { id: string; name: string; property_owner: string | null; address: string | null; legal_description: string | null }[]).filter((p) => waitingWaiver.has(p.id) && waiverJobMissing(p).length).map((p) => p.name);
   const needs = needsAttention({
-    notReadyToPay,
+    notReadyToPay, waiverDetails,
     today, in3, in30, jobName, subName, subsLate,
     clientsOn: await clientFeaturesOn(),
     subInvoices: subInv.data as R[] | null, extraAsks: extraAsks.data as R[] | null, selections: sels.data as R[] | null, scopes: scopes.data as R[] | null,

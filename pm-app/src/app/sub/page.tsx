@@ -43,7 +43,7 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
       key: "waivers",
       tone: "do",
       title: `Sign ${n} lien waiver${n === 1 ? "" : "s"}`,
-      detail: `We filled ${n === 1 ? "it" : "them"} in for you. ${p.waivers.map(({ i }) => `#${i.invoice_no ?? "?"} ${money(i.amount)}`).join(", ")}. Your next payment waits until they're signed.`,
+      detail: `We filled ${n === 1 ? "it" : "them"} in for you. ${p.waivers.map(({ i }) => `${i.is_retainage_release ? "Retainage" : `#${i.invoice_no ?? "?"}`} ${money(Number(i.amount) - Number(i.retainage_held ?? 0))}`).join(", ")}. Your next payment waits until they're signed.`,
       href: "/sub/money#waivers",
       cta: "Sign waivers",
     });

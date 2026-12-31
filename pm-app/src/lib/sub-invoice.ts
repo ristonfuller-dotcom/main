@@ -1,6 +1,7 @@
 import "server-only";
 import { num, text } from "./form";
 import { attachToSubInvoice, pickedFile } from "./files";
+import { recordPaperWaiver } from "./waiver-files";
 import type { createClient } from "./supabase/server";
 
 type DB = Awaited<ReturnType<typeof createClient>>;
@@ -39,13 +40,18 @@ export async function submitInvoiceFromForm(supabase: DB, fd: FormData): Promise
     p_extra_reason: extra > 0 ? text(fd, "extra_reason") : null,
   });
   if (error) return error.message;
+  if (fd.get("is_final") === "on") {
+    const { error: finalError } = await supabase.rpc("set_invoice_final", { p_invoice_id: id, p_final: true });
+    if (finalError) return `The invoice was sent, but it isn't marked as the last one: ${finalError.message}`;
+  }
   if (!file && !waiver && !extraFile) return null;
   const { data: inv } = await supabase.from("sub_invoices").select("id, project_id").eq("id", id as string).maybeSingle();
   try {
     if (!inv) throw new Error("invoice not found");
     if (file) await attachToSubInvoice(supabase, file, inv as { id: string; project_id: string });
     if (extraFile) await attachToSubInvoice(supabase, extraFile, inv as { id: string; project_id: string });
-    if (waiver) await attachToSubInvoice(supabase, waiver, inv as { id: string; project_id: string }, "waiver");
+    const waiverError = waiver ? await recordPaperWaiver(supabase, waiver, inv as { id: string; project_id: string }, "conditional") : null;
+    if (waiverError) throw new Error(waiverError);
   } catch (e) {
     return `The invoice was sent, but a file didn't attach (${(e as Error).message}).`;
   }

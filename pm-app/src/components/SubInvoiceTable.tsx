@@ -1,5 +1,5 @@
-import { Fragment } from "react";
-import { approveInvoice, approveInvoices, markInvoicePaid, payInvoices, rejectInvoice, saveInvoiceDetails, saveInvoiceSplit, saveWaiver } from "@/app/(staff)/subs/actions";
+import { Fragment, type ReactNode } from "react";
+import { approveInvoice, approveInvoices, markInvoicePaid, payInvoices, paymentCameBack, rejectInvoice, saveInvoiceDetails, saveInvoiceSplit, saveWaiver, supplierWaiver } from "@/app/(staff)/subs/actions";
 import { date, money, todayLocal } from "@/lib/format";
 import type { DocLink } from "@/lib/files";
 import { ExtraNote } from "./ExtraNote";
@@ -7,6 +7,7 @@ import { DocLinks } from "./DocLinks";
 import { INVOICE_BADGE, INVOICE_STATUS_LABEL, WAIVER_LABEL, type SubInvoice } from "@/lib/subs";
 import { PAY_STEPS } from "@/lib/pay-check";
 import { BILL_GROUPS } from "@/lib/qbo-trades";
+import type { SupplierWaiver } from "@/lib/waivers";
 
 type Row = SubInvoice & { subName?: string; jobName?: string; contractTitle?: string };
 
@@ -25,6 +26,7 @@ export function SubInvoiceTable({
   blockers,
   achSubs,
   extraSoFar,
+  suppliers,
 }: {
   invoices: Row[];
   back: string;
@@ -40,6 +42,8 @@ export function SubInvoiceTable({
   achSubs?: Set<string>;
   /** Extra work already on the contract or asked about, for bills with more of it. */
   extraSoFar?: Map<string, string>;
+  /** Waivers needed from the subs' own suppliers, by bill. */
+  suppliers?: Map<string, SupplierWaiver[]>;
 }) {
   if (!invoices.length) return <p className="muted">No invoices here.</p>;
   const formId = `bulk-${back.replace(/\W/g, "")}${formKey ?? ""}`;
@@ -50,6 +54,7 @@ export function SubInvoiceTable({
   // Extra work is a yes of its own, so it never rides along in "Approve ticked" unless it's ticked by hand.
   const hasExtra = (i: SubInvoice) => i.status === "submitted" && Number(i.extra_amount ?? 0) > 0;
   const payable = toPay.filter((i) => !blocked(i));
+  const billFiles = (id: string) => docs?.get(id)?.filter((d) => d.doc_kind !== "waiver" && d.doc_kind !== "supplier_waiver");
   const cols = 7 + (bulk ? 1 : 0) + (showSub || showJob ? 1 : 0);
   const hidden = (id: string) => (
     <>
@@ -102,8 +107,8 @@ export function SubInvoiceTable({
                 )}
                 <td>
                   {i.invoice_no ?? "—"}
-                  <DocLinks docs={docs?.get(i.id)?.filter((d) => d.doc_kind !== "waiver")} />
-                  {!docs?.get(i.id)?.filter((d) => d.doc_kind !== "waiver").length && docs && !i.is_retainage_release ? <div className="small muted">No PDF</div> : null}
+                  <DocLinks docs={billFiles(i.id)} />
+                  {docs && !billFiles(i.id)?.length && !i.is_retainage_release ? <div className="small muted">No PDF</div> : null}
                 </td>
                 <td>
                   {i.contractTitle}
@@ -126,6 +131,12 @@ export function SubInvoiceTable({
                       <label className="small">Work to<input name="period_to" type="date" defaultValue={i.period_to ?? ""} /></label>
                       <label className="small">What it covers<input name="description" defaultValue={i.description ?? ""} /></label>
                       <label className="small">Your notes (not shown to the sub)<textarea name="notes" rows={2} defaultValue={i.notes ?? ""} /></label>
+                      {(i.status === "submitted" || i.status === "approved") && !i.is_retainage_release && (
+                        <>
+                          <input type="hidden" name="has_final" value="1" />
+                          <label className="check small"><input type="checkbox" name="is_final" defaultChecked={!!i.is_final} /> Last payment on this contract (uses the final waiver)</label>
+                        </>
+                      )}
                       <button className="btn small">Save</button>
                     </form>
                   </details>
@@ -161,33 +172,28 @@ export function SubInvoiceTable({
                   {i.is_retainage_release && <div className="small muted">Retainage release</div>}
                 </td>
                 <td>
-                  {(() => {
-                    const files = docs?.get(i.id)?.filter((d) => d.doc_kind === "waiver") ?? [];
-                    const has = files.length > 0 || (i.waiver_status && i.waiver_status !== "none");
-                    return (
-                      <>
-                        <span className={`badge ${has ? "signed" : i.status === "rejected" ? "draft" : "punch_list"}`}>
-                          {i.waiver_status && i.waiver_status !== "none" ? WAIVER_LABEL[i.waiver_status] : files.length ? "Waiver on file" : "No waiver"}
-                        </span>
-                        <DocLinks docs={files} />
-                        {i.status !== "rejected" && (
-                          <details className="no-print">
-                            <summary className="small">{has ? "Change" : "Add"}</summary>
-                            <form action={saveWaiver} className="stack" style={{ marginTop: 4, minWidth: 200 }}>
-                              {hidden(i.id)}
-                              <select name="waiver_status" defaultValue={i.waiver_status && i.waiver_status !== "none" ? i.waiver_status : "conditional"} aria-label="Waiver type">
-                                <option value="conditional">Conditional (before payment)</option>
-                                <option value="unconditional">Unconditional (after payment)</option>
-                                <option value="none">None</option>
-                              </select>
-                              <input type="file" name="waiver_file" accept="application/pdf,image/jpeg,image/png" aria-label="Waiver file" />
-                              <button className="btn small">Save waiver</button>
-                            </form>
-                          </details>
-                        )}
-                      </>
-                    );
-                  })()}
+                  <span className={`badge ${i.waiver_status && i.waiver_status !== "none" ? "signed" : i.status === "rejected" ? "draft" : "punch_list"}`}>
+                    {WAIVER_LABEL[i.waiver_status ?? "none"]}
+                  </span>
+                  {i.is_final && <div className="small muted">Final payment</div>}
+                  {docs?.get(i.id)?.filter((d) => d.doc_kind === "waiver").map((d) => (
+                    <div key={d.id}>
+                      <DocLinks docs={[d]} />
+                      {d.note ? <div className="small"><strong>Sub kept:</strong> {d.note}</div> : null}
+                    </div>
+                  ))}
+                  <SupplierList suppliers={suppliers?.get(i.id)} hidden={hidden(i.id)} open={i.status === "approved" || i.status === "submitted"} />
+                  {i.status !== "rejected" && (
+                    <details className="no-print">
+                      <summary className="small">Add a paper one</summary>
+                      <form action={saveWaiver} className="stack" style={{ marginTop: 4, minWidth: 200 }}>
+                        {hidden(i.id)}
+                        <div className="small muted">{i.status === "paid" ? "Unconditional, signed after the money cleared" : `Conditional${i.is_final ? ", final payment" : ""}, signed before payment`}</div>
+                        <input type="file" name="waiver_file" accept="application/pdf,image/jpeg,image/png" required aria-label="Signed waiver file" />
+                        <button className="btn small">Save waiver</button>
+                      </form>
+                    </details>
+                  )}
                 </td>
                 <td>
                   <span className={`badge ${INVOICE_BADGE[i.status]}`}>{INVOICE_STATUS_LABEL[i.status]}</span>
@@ -196,15 +202,19 @@ export function SubInvoiceTable({
                       {blocked(i) ? <strong style={{ color: "var(--bad)" }}>Not ready to pay</strong> : <strong style={{ color: "var(--good)" }}>Ready to pay</strong>}
                       {PAY_STEPS.map((step) => {
                         const miss = blockers.get(i.id)!.find((b) => step.match.test(b));
+                        if (step.onlyIfMissing && !miss) return null;
                         return (
                           <div key={step.label} style={{ color: miss ? "var(--bad)" : undefined }}>
-                            {miss ? "✗" : "✓"} {miss && step.label === "Paperwork current" ? miss : step.label}
+                            {miss ? "✗" : "✓"} {miss && (step.label === "Paperwork current" || step.onlyIfMissing) ? miss : step.label}
                           </div>
                         );
                       })}
                     </div>
                   )}
                   {i.status === "paid" && i.paid_date ? <div className="small muted">{date(i.paid_date)}{i.paid_ref ? ` · ${i.paid_ref}` : i.paid_method === "ach" ? " · ACH" : ""}</div> : null}
+                  {i.status === "approved" && i.payment_returned_at ? (
+                    <div className="small error">Payment came back {date(i.payment_returned_at)}{i.payment_returned_note ? `: ${i.payment_returned_note}` : ""}. Pay it again.</div>
+                  ) : null}
                 </td>
                 <td className="no-print">
                   <div className="row">
@@ -227,6 +237,17 @@ export function SubInvoiceTable({
                           </select>
                           <input name="paid_ref" placeholder="Check # (optional)" aria-label="Check number" />
                           <button className="btn small primary">Paid</button>
+                        </form>
+                      </details>
+                    )}
+                    {i.status === "paid" && (
+                      <details>
+                        <summary className="small">Payment came back</summary>
+                        <form action={paymentCameBack} className="stack" style={{ marginTop: 4, width: 220 }}>
+                          {hidden(i.id)}
+                          <div className="small">For a bounced check or a returned deposit. Every bill on that payment goes back to unpaid, the unconditional waiver is void, and the sub gets an email.</div>
+                          <input name="note" maxLength={200} placeholder="What happened (the sub will see it)" aria-label="What happened" />
+                          <button className="btn small danger">Yes, it came back</button>
                         </form>
                       </details>
                     )}
@@ -298,6 +319,48 @@ export function SubInvoiceTable({
           )}
           {toApprove.length > 0 && <span className="small muted">Approving adds each invoice to its job&apos;s costs.</span>}
         </form>
+      )}
+    </>
+  );
+}
+
+/** Under the lien waiver: the sub's suppliers who sign one too. */
+function SupplierList({ suppliers, hidden, open }: { suppliers?: SupplierWaiver[]; hidden: ReactNode; open: boolean }) {
+  if (!suppliers) return null;
+  return (
+    <>
+      {suppliers.map((s) => (
+        <div key={s.id} className="small" style={{ marginTop: 4 }}>
+          {s.document_id ? "✓ " : ""}{s.name}{Number(s.amount) > 0 ? ` ${money(s.amount)}` : ""}:{" "}
+          {s.document_id ? (
+            <a href={`/files/${s.document_id}`} target="_blank" rel="noopener noreferrer">supplier&apos;s waiver</a>
+          ) : s.not_needed_at ? (
+            <span className="muted">waiver not needed</span>
+          ) : (
+            <details className="no-print">
+              <summary>no waiver yet</summary>
+              <form action={supplierWaiver} className="stack" style={{ marginTop: 4, minWidth: 200 }}>
+                {hidden}
+                <input type="hidden" name="id" value={s.id} />
+                <input type="file" name="waiver_file" accept="application/pdf,image/jpeg,image/png" aria-label={`Waiver from ${s.name}`} />
+                <div className="row">
+                  <button className="btn small">Save</button>
+                  <button className="btn small" name="skip" value="1">Not needed</button>
+                </div>
+              </form>
+            </details>
+          )}
+        </div>
+      ))}
+      {open && (
+        <details className="no-print">
+          <summary className="small">Ask for a supplier&apos;s waiver</summary>
+          <form action={supplierWaiver} className="stack" style={{ marginTop: 4, minWidth: 200 }}>
+            {hidden}
+            <input name="name" required maxLength={80} placeholder="Supplier's name" aria-label="Supplier's name" />
+            <button className="btn small">Ask for it</button>
+          </form>
+        </details>
       )}
     </>
   );

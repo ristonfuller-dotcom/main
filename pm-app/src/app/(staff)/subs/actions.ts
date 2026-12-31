@@ -10,8 +10,9 @@ import { todayLocal } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
 import { readSplit } from "@/lib/bill-split";
 import { submitInvoiceFromForm } from "@/lib/sub-invoice";
-import { attachToSub, attachToSubInvoice, pickedFile } from "@/lib/files";
-import { emailAwardResults, emailExtraAnswer, emailInvites, emailInvoiceStatus } from "@/lib/sub-emails";
+import { attachToSub, pickedFile } from "@/lib/files";
+import { recordPaperWaiver, recordSupplierWaiver } from "@/lib/waiver-files";
+import { emailAwardResults, emailExtraAnswer, emailInvites, emailInvoiceStatus, emailPaymentCameBack, emailWaiversReady } from "@/lib/sub-emails";
 import { requestOrigin } from "@/lib/origin";
 import { autoSendBills, sentToQuickBooks } from "@/lib/qbo-sync";
 import { paidRef, resolvePaidMethod, type SubPaySetup } from "@/lib/ach";
@@ -270,7 +271,12 @@ export async function saveInvoiceDetails(fd: FormData) {
       notes: text(fd, "notes"),
     })
     .eq("id", text(fd, "invoice_id")!);
-  done(back, error?.message, "Invoice details saved.");
+  if (error) go(back, error.message);
+  if (fd.has("has_final")) {
+    const { error: finalError } = await supabase.rpc("set_invoice_final", { p_invoice_id: text(fd, "invoice_id"), p_final: fd.get("is_final") === "on" });
+    if (finalError) go(back, finalError.message);
+  }
+  done(back, null, "Invoice details saved.");
 }
 
 /** One bill, several trades: how much of it is each trade's. All rows blank takes the split off. */
@@ -387,38 +393,88 @@ export async function savePaperwork(fd: FormData) {
   go(back);
 }
 
-/** Record a lien waiver on an invoice: paper (pick the type) or a file. */
-export async function saveWaiver(fd: FormData) {
-  await requireStaff();
-  const back = backTo(fd, "/subs");
-  const invoiceId = text(fd, "invoice_id")!;
+/** The file from a waiver upload form, or back to the page with a message. */
+function waiverFile(fd: FormData, back: string): File {
   let file: File | null = null;
   try {
     file = pickedFile(fd, "waiver_file");
   } catch (e) {
     go(back, (e as Error).message);
   }
-  const status = text(fd, "waiver_status") ?? (file ? "conditional" : "none");
+  return file ?? go(back, "Pick the signed waiver (PDF or photo). A paper waiver only counts with its file.");
+}
+
+/** Record a waiver signed on paper. Before payment it's the conditional one, after payment the unconditional one. */
+export async function saveWaiver(fd: FormData) {
+  await requireStaff();
+  const back = backTo(fd, "/subs");
+  const file = waiverFile(fd, back);
   const supabase = await createClient();
-  const { data: inv, error } = await supabase.from("sub_invoices").update({ waiver_status: status }).eq("id", invoiceId).select("id, project_id").single();
-  if (error) go(back, error.message);
-  if (file) {
-    try {
-      await attachToSubInvoice(supabase, file, inv as { id: string; project_id: string }, "waiver");
-    } catch (e) {
-      go(back, (e as Error).message);
-    }
+  const { data: inv } = await supabase.from("sub_invoices").select("id, project_id, status").eq("id", text(fd, "invoice_id")!).maybeSingle();
+  if (!inv) go(back, "Invoice not found.");
+  const kind = inv!.status === "paid" ? "unconditional" : "conditional";
+  const error = await recordPaperWaiver(supabase, file, inv as { id: string; project_id: string }, kind);
+  done(back, error, `Paper ${kind} waiver saved.`);
+}
+
+/** Ask for a waiver from one of a sub's suppliers, upload it, or say it isn't needed. */
+export async function supplierWaiver(fd: FormData) {
+  await requireStaff();
+  const back = backTo(fd, "/bills");
+  const id = text(fd, "id");
+  const supabase = await createClient();
+  if (fd.get("skip") === "1") {
+    const { error } = await supabase.rpc("skip_supplier_waiver", { p_id: id });
+    done(back, error?.message, "OK, that supplier's waiver isn't needed.");
   }
-  go(back);
+  if (id) done(back, await recordSupplierWaiver(supabase, waiverFile(fd, back), id), "Supplier's waiver saved.");
+  const { error } = await supabase.rpc("ask_supplier_waiver", { p_invoice_id: text(fd, "invoice_id"), p_name: text(fd, "name") ?? "" });
+  done(back, error?.message, "Added. The bill can't be paid until that waiver is in, and the sub sees it in their portal.");
+}
+
+/** A check bounced or a direct deposit was returned: the bill is owed again. */
+export async function paymentCameBack(fd: FormData) {
+  await requireStaff();
+  const back = backTo(fd, "/bills");
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("payment_came_back", { p_invoice_id: text(fd, "invoice_id"), p_note: text(fd, "note") });
+  if (error) go(back, error.message);
+  const ids = (data ?? []) as string[];
+  const origin = await requestOrigin();
+  for (const id of ids) await emailPaymentCameBack(id, origin);
+  const { data: links } = await supabase.from("qbo_links").select("qbo_id").in("local_id", ids).not("qbo_id", "is", null);
+  done(
+    back,
+    null,
+    `${ids.length === 1 ? "The bill is" : `All ${ids.length} bills on that payment are`} back under Pay these, and the sub was told.${links?.length ? " Now void the payment in QuickBooks too." : ""}`,
+  );
+}
+
+/** The property owner and address a job's lien waivers need. */
+export async function saveWaiverDetails(fd: FormData) {
+  await requireStaff();
+  const back = backTo(fd, "/bills");
+  const id = text(fd, "project_id")!;
+  // Only what was typed: a blank box never wipes what's there.
+  const typed = Object.fromEntries(["property_owner", "address", "legal_description"].map((k) => [k, text(fd, k)]).filter(([, v]) => v));
+  if (!Object.keys(typed).length) go(back, "Enter the property owner and the address.");
+  const supabase = await createClient();
+  const { error } = await supabase.from("projects").update(typed).eq("id", id);
+  if (error) go(back, error.message);
+  await emailWaiversReady(id, await requestOrigin());
+  done(back, null, "Saved. It goes on every lien waiver for this job.");
 }
 
 export async function releaseRetainage(fd: FormData) {
   await requireStaff();
   const supabase = await createClient();
   const { data, error } = await supabase.rpc("release_retainage", { p_subcontract_id: text(fd, "subcontract_id") });
+  if (error || !data) go(backTo(fd, "/subs"), error?.message ?? "Couldn't release the retainage.");
+  // The sub signs the final waiver before it's paid.
+  await emailInvoiceStatus(data as string, await requestOrigin());
   // The release is a bill that's approved from the start, so it goes over like any other.
-  const sent = error || !data ? null : await autoSend(supabase, [data as string]);
-  go(backTo(fd, "/subs"), error?.message ?? (sent && !sent.ok ? sent.note : undefined));
+  const sent = await autoSend(supabase, [data as string]);
+  done(backTo(fd, "/subs"), sent && !sent.ok ? sent.note : null, "Released. It's on Bills under Pay these, and the sub was asked to sign the final lien waiver.");
 }
 
 export async function setRetainage(fd: FormData) {

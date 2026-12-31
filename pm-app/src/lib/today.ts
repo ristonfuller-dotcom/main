@@ -40,6 +40,8 @@ export type NeedsInput = {
   extraAsks?: R[] | null;
   /** Approved bills that can't be paid yet (waiver, paperwork or contract missing). Unknown = all ready. */
   notReadyToPay?: Set<string>;
+  /** Jobs missing the owner or address their lien waivers need. */
+  waiverDetails?: string[];
   selections?: R[] | null;
   scopes?: R[] | null;
   bids?: R[] | null;
@@ -60,6 +62,7 @@ export function needsAttention(i: NeedsInput): Need[] {
   const toApprove = invs.filter((v) => v.status === "submitted");
   const toPay = invs.filter((v) => v.status === "approved");
   if (toApprove.length) needs.push({ text: `${toApprove.length} sub invoice${toApprove.length > 1 ? "s" : ""} to approve (${money(toApprove.reduce((s, v) => s + Number(v.amount), 0))})`, href: "/bills#approve" });
+  if (i.waiverDetails?.length) needs.push({ text: `Lien waivers for ${i.waiverDetails.join(" and ")} need the property owner and address before the sub can sign`, href: "/bills#waiver-details" });
   const asks = (i.extraAsks ?? []) as R[];
   if (asks.length) needs.push({ text: `${asks.length} sub${asks.length > 1 ? " requests" : " request"} for extra work to answer (${money(asks.reduce((s, v) => s + Number(v.amount), 0))})`, href: "/bills#extra" });
   const held = toPay.filter((v) => i.notReadyToPay?.has(v.id as string));

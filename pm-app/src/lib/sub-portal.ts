@@ -53,7 +53,15 @@ export const loadPortal = cache(async () => {
     .map((c) => ({ c, left: ledger([c], invOf(c)).remaining }))
     .sort((a, b) => Number(b.left > 0) - Number(a.left > 0));
   const billable = signed.filter((x) => x.left > 0);
-  const waivers = waiversToSign(inv);
+  // Only what they can do today: the money has landed, and the office has the job's details in.
+  const owedWaivers = waiversToSign(inv, todayLocal()).filter((w) => w.due);
+  const waiverJobs = [...new Set(owedWaivers.map((w) => w.i.project_id))];
+  const notReady = new Set(
+    (await Promise.all(waiverJobs.map(async (id) => [id, ((await supabase.rpc("waiver_job_missing", { p_project_id: id })).data as string[] | null) ?? []] as const)))
+      .filter(([, missing]) => missing.length)
+      .map(([id]) => id),
+  );
+  const waivers = owedWaivers.filter((w) => !notReady.has(w.i.project_id));
   // Bills sent back that the sub hasn't replaced yet (a newer bill on the same contract counts).
   const rejected = inv.filter(
     (i) => i.status === "rejected" && !inv.some((n) => n.subcontract_id === i.subcontract_id && n.status !== "rejected" && n.created_at > i.created_at),
