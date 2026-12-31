@@ -39,7 +39,7 @@ async function synced(supabase: DB, entity: string): Promise<Set<string>> {
  * Every job goes to QuickBooks, new ones too. Left out: test jobs, the owner's Test Sub,
  * and any job the owner left out in Settings.
  */
-async function goesToQuickBooks(supabase: DB): Promise<(projectId: unknown, subId?: unknown) => boolean> {
+export async function goesToQuickBooks(supabase: DB): Promise<(projectId: unknown, subId?: unknown) => boolean> {
   const { data, error } = await supabase.rpc("qbo_status");
   const st = data as { left_out_job_ids?: string[]; test_job_ids?: string[]; test_sub_ids?: string[] } | null;
   // Without the full list a test bill could reach the real books, so stop.

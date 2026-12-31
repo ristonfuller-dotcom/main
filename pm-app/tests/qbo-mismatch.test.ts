@@ -128,11 +128,11 @@ describe("reading, saving and showing it", () => {
       return { p, id };
     };
     const a = await add("Example job");
-    const b = await add("Yardi job");
+    const b = await add("Left out job");
     sent = a.id;
     elsewhere = b.id;
     await q("insert into public.qbo_links (entity, local_id, qbo_id) values ('sub_invoice', $1, '9'), ('sub_invoice', $2, '404')", [sent, elsewhere]);
-    await q("insert into public.qbo_connection (realm_id, access_token, refresh_token, access_expires_at, job_ids) values ($1, $1, $1, now() + interval '1 hour', array[$2::uuid])", [seal("1", "secret"), a.p]);
+    await q("insert into public.qbo_connection (realm_id, access_token, refresh_token, access_expires_at, left_out_job_ids) values ($1, $1, $1, now() + interval '1 hour', array[$2::uuid])", [seal("1", "secret"), b.p]);
   }, 60000);
   beforeEach(() => {
     books = [bill()];
@@ -140,7 +140,7 @@ describe("reading, saving and showing it", () => {
     down = false;
   });
 
-  it("compares the amount less retainage, skips a job that isn't picked, and only ever reads", async () => {
+  it("compares the amount less retainage, skips a job left out in Settings, and only ever reads", async () => {
     expect(await checkMismatches(await as("owner@example.com"))).toBe(0);
     expect(calls.length).toBeGreaterThan(0);
     expect(calls.every((c) => c.method === "GET")).toBe(true);

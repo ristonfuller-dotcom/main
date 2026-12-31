@@ -4,7 +4,7 @@
 import "server-only";
 import { money } from "./format";
 import { SENT_NOTE, qboClient, qboConfig } from "./qbo";
-import { must } from "./qbo-sync";
+import { goesToQuickBooks, must } from "./qbo-sync";
 import type { createClient } from "./supabase/server";
 
 type DB = Awaited<ReturnType<typeof createClient>>;
@@ -184,9 +184,9 @@ export async function checkMismatches(supabase: DB): Promise<number | null> {
   if (!qboConfig() || qboConfig()?.sandbox) return null;
   const { data: status, error } = await supabase.rpc("qbo_status");
   if (error) throw new Error(`Couldn't read the QuickBooks settings: ${error.message}`);
-  const st = status as { connected?: boolean; job_ids?: string[]; auto_send_bills?: boolean } | null;
+  const st = status as { connected?: boolean; auto_send_bills?: boolean } | null;
   if (!st?.connected) return null;
-  const picked = new Set(st.job_ids ?? []);
+  const goes = await goesToQuickBooks(supabase);
 
   const [invRes, subRes, jobRes, linkRes] = await Promise.all([
     supabase.from("sub_invoices").select("id, sub_id, project_id, invoice_no, invoice_date, amount, retainage_held, status, payment_returned_at"),
@@ -201,8 +201,8 @@ export async function checkMismatches(supabase: DB): Promise<number | null> {
   const links = new Map(must(linkRes, "what was sent to QuickBooks").map((l) => [l.local_id as string, l as { qbo_id: string | null; error: string | null }]));
 
   const ours: OurBill[] = invoices
-    // A job that isn't picked keeps its books somewhere else. "csv" bills were typed in by hand, with no id to look up.
-    .filter((i) => picked.has(i.project_id as string) && links.get(i.id as string)?.qbo_id !== "csv")
+    // Tests and jobs left out in Settings never go there. "csv" bills were typed in by hand, with no id to look up.
+    .filter((i) => goes(i.project_id, i.sub_id) && links.get(i.id as string)?.qbo_id !== "csv")
     .map((i) => {
       const link = links.get(i.id as string);
       return {
