@@ -410,6 +410,7 @@ d("database rules", () => {
       expect(roles).toEqual([{ role: "sub", sub_id: subA }, { role: "sub", sub_id: subB }]);
       // Paperwork on file, so these subs can bill (the rule itself is tested below).
       await admin("update subs set insurance_expires = current_date + 365, workers_comp_exempt = true, w9_received = true where id in ($1, $2)", [subA, subB]);
+      await admin("insert into documents (sub_id, doc_kind, file_name, content_type, size_bytes, storage_path) select id, 'insurance', 'coi.pdf', 'application/pdf', 10, 'subs/' || id || '/coi.pdf' from subs where id in ($1, $2)", [subA, subB]);
     });
 
     it("shows a sub only scopes they were invited to, without job prices", async () => {
@@ -472,8 +473,8 @@ d("database rules", () => {
       const doc = "insert into documents (project_id, sub_invoice_id, file_name, content_type, size_bytes, storage_path) values ($1, $2, 'inv.pdf', 'application/pdf', 10, $3)";
       await expect(as(subUserB, doc, [jobId, inv, "b/x.pdf"])).rejects.toThrow(/row-level security/);
       await as(subUserA, doc, [jobId, inv, "a/x.pdf"]);
-      expect(await as(subUserB, "select id from documents")).toHaveLength(0);
-      expect(await as(subUserA, "select file_name from documents")).toEqual([{ file_name: "inv.pdf" }]);
+      expect(await as(subUserB, "select id from documents where sub_invoice_id is not null")).toHaveLength(0);
+      expect(await as(subUserA, "select file_name from documents where sub_invoice_id is not null")).toEqual([{ file_name: "inv.pdf" }]);
       await as(crew, "select approve_sub_invoice($1)", [inv]);
       const [d] = await admin<{ linked: boolean }>("select cost_entry_id is not null as linked from documents where sub_invoice_id = $1", [inv]);
       expect(d.linked).toBe(true);
@@ -658,6 +659,9 @@ d("database rules", () => {
       await expect(as(n, "update subs set name = 'Hacked' where id = $1 returning id", [s.id])).resolves.toHaveLength(0);
       await expect(bill()).rejects.toThrow(/Still needed: W-9\./);
       await as(n, "insert into documents (sub_id, doc_kind, file_name, content_type, size_bytes, storage_path) values ($1, 'w9', 'w9.pdf', 'application/pdf', 10, 'subs/n/w9.pdf')", [s.id]);
+      // A typed date isn't enough: the certificate itself has to be in.
+      await expect(bill()).rejects.toThrow(/we have the date, send the file/);
+      await as(n, "insert into documents (sub_id, doc_kind, file_name, content_type, size_bytes, storage_path) values ($1, 'insurance', 'coi.pdf', 'application/pdf', 10, 'subs/n/coi.pdf')", [s.id]);
       await bill();
       // Expired insurance blocks again; turning the rule off lets it through.
       await admin("update subs set insurance_expires = current_date - 1 where id = $1", [s.id]);
@@ -890,6 +894,7 @@ d("database rules", () => {
     it("tracks each invite: sent when the package goes out, opened, won't bid", async () => {
       [{ id: job }] = await as<{ id: string }>(crew, "insert into projects (name) values ('Follow-up job') returning id");
       [{ id: sub }] = await as<{ id: string }>(crew, "insert into subs (name, trade, email, insurance_expires, workers_comp_exempt, w9_received) values ('Mat-Su Framing', 'Framing', 'f@frame.com', current_date + 200, true, true) returning id");
+      await admin("insert into documents (sub_id, doc_kind, file_name, content_type, size_bytes, storage_path) select id, 'insurance', 'coi.pdf', 'application/pdf', 10, 'subs/' || id || '/coi.pdf' from subs where id in ($1)", [sub]);
       const [other] = await as<{ id: string }>(crew, "insert into subs (name, trade, email) values ('Kenai Framing', 'Framing', 'k@frame.com') returning id");
       subUser = await signUp("f@frame.com");
       otherUser = await signUp("k@frame.com");

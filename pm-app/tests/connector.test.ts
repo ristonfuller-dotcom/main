@@ -204,6 +204,7 @@ describe("the MCP server", () => {
         [hv],
       );
       const good = await one("insert into public.subs (name, trade, w9_received, insurance_expires, workers_comp_exempt) values ('Glacier Drywall', 'Drywall', true, current_date + 400, true) returning id");
+      await db.query("insert into public.documents (sub_id, doc_kind, file_name, content_type, size_bytes, storage_path) values ($1, 'insurance', 'coi.pdf', 'application/pdf', 10, 'subs/g/coi.pdf')", [good]);
       const bad = await one("insert into public.subs (name, trade, w9_received, insurance_expires, workers_comp_exempt) values ('Late Paper Drywall', 'Drywall', false, current_date - 3, true) returning id");
       const sc = await one("insert into public.scopes (project_id, title, trade, status) values ($1, 'Drywall hang and finish', 'Drywall', 'awarded') returning id", [hv]);
       const item = await one("insert into public.scope_items (scope_id, label) values ($1, 'Texture') returning id", [sc]);

@@ -157,6 +157,9 @@ try {
       // A file with nothing to read: what they typed stays, and they can still save.
       await s.page.check("input[name=workers_comp][value=none]");
       await s.page.fill("input[name=insurance_expires]", "2030-12-31");
+      // The date alone isn't enough: the page asks for the certificate itself.
+      await s.submit('button:has-text("Save paperwork")');
+      check(/send the file/.test(await s.page.innerText("main")), "a date without a certificate should still ask for the file");
       await s.page.setInputFiles("input[name=insurance_file]", pdf);
       await s.page.waitForSelector("text=Please type them in");
       check((await s.page.inputValue("input[name=insurance_expires]")) === "2030-12-31", "an unreadable certificate changed the typed date");

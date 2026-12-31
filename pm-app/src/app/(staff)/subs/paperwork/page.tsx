@@ -32,6 +32,12 @@ export default async function PaperworkReport({ searchParams }: { searchParams: 
   const list = ((subs ?? []) as Sub[]).filter((s) => all === "1" || working.has(s.id));
   const latest = (subId: string, kind: string) => (docs ?? []).find((d) => d.sub_id === subId && d.doc_kind === kind) as { id: string; file_name: string } | undefined;
 
+  // A good date with no certificate behind it: the sub can't send invoices until the file is in.
+  const noFile = new Map(
+    await Promise.all(list.map(async (s) => [s.id, ((await supabase.rpc("sub_certificates_missing", { p_sub_id: s.id })).data ?? []) as string[]] as const)),
+  );
+  const lacks = (id: string, what: string) => !!noFile.get(id)?.some((m) => m.startsWith(what));
+
   // 0 = expired or missing, 1 = due within 30 days, 2 = fine
   const level = (d: string | null) => (!d || d < today ? 0 : d <= in30 ? 1 : 2);
   const cell = (d: string | null) => {
@@ -41,7 +47,7 @@ export default async function PaperworkReport({ searchParams }: { searchParams: 
   const rows = list
     .map((s) => {
       const wcLevel = s.workers_comp_exempt ? 2 : level(s.workers_comp_expires);
-      const worst = Math.min(level(s.insurance_expires), wcLevel, s.w9_received ? 2 : 0);
+      const worst = Math.min(level(s.insurance_expires), wcLevel, s.w9_received ? 2 : 0, noFile.get(s.id)?.length ? 0 : 2);
       const next = [s.insurance_expires, s.workers_comp_exempt ? null : s.workers_comp_expires].filter(Boolean).sort()[0] ?? "";
       return { s, worst, next };
     })
@@ -85,8 +91,8 @@ export default async function PaperworkReport({ searchParams }: { searchParams: 
                 return (
                   <tr key={s.id}>
                     <td><Link href={`/subs/${s.id}`}>{s.name}</Link>{s.trade ? <div className="small muted">{s.trade}</div> : null}</td>
-                    <td>{cell(s.insurance_expires)}</td>
-                    <td>{s.workers_comp_exempt ? <span className="badge signed">No employees</span> : cell(s.workers_comp_expires)}</td>
+                    <td>{cell(s.insurance_expires)}{lacks(s.id, "Liability insurance") ? <div className="small late">No certificate file</div> : null}</td>
+                    <td>{s.workers_comp_exempt ? <span className="badge signed">No employees</span> : cell(s.workers_comp_expires)}{lacks(s.id, "Workers comp") ? <div className="small late">No new certificate file</div> : null}</td>
                     <td><span className={`badge ${s.w9_received ? "signed" : "declined"}`}>{s.w9_received ? "On file" : "Missing"}</span></td>
                     <td className="small no-print">
                       {coi ? <div><a href={`/files/${coi.id}`} target="_blank" rel="noopener noreferrer">Certificate</a></div> : null}

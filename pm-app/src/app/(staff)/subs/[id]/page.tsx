@@ -37,6 +37,7 @@ export default async function SubPage({ params, searchParams }: { params: Promis
     loadScorecardData(supabase),
   ]);
   const card = scorecards(scData, todayLocal(), todayLocal(30)).find((c) => c.sub.id === id);
+  const { data: noFile } = await supabase.rpc("sub_certificates_missing", { p_sub_id: id });
   const retainageOn = !!settings?.retainage_enabled;
   const today = todayLocal();
   const ins = (sub.insurance_expires as string | null) ?? null;
@@ -113,6 +114,9 @@ export default async function SubPage({ params, searchParams }: { params: Promis
           {sub.workers_comp_exempt ? <span className="badge signed">Workers comp: no employees</span> : <span className={`badge ${flag(wc)}`}>Workers comp {wc ? `${wc < today ? "expired" : "good until"} ${date(wc)}` : "not on file"}</span>}
           <span className={`badge ${sub.w9_received ? "signed" : "punch_list"}`}>{sub.w9_received ? "W-9 on file" : "No W-9"}</span>
         </div>
+        {((noFile as string[] | null) ?? []).length > 0 && (
+          <div className="small late">We have a date but no certificate file for it. They can&apos;t send invoices until it&apos;s in. They can add it in their portal, or you can under Update paperwork.</div>
+        )}
         {(coiFiles.length > 0 || wcFiles.length > 0 || w9Files.length > 0) && (
           <div className="small">
             {coiFiles.map((d) => <a key={d.id} href={`/files/${d.id}`} target="_blank" rel="noopener noreferrer" style={{ marginRight: 8 }}>📄 Insurance: {d.file_name}</a>)}

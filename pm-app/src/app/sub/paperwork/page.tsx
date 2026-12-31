@@ -19,19 +19,21 @@ export default async function SubPaperworkPage({ searchParams }: { searchParams:
   // What they told us last time; nothing picked until they've answered once.
   const wcPick = mine?.workers_comp_exempt ? "none" : !mine?.workers_comp_expires ? null : docs.some((d) => d.doc_kind === "workers_comp") ? "separate" : "same";
   const expired = (d: unknown) => typeof d === "string" && d < p.today;
+  // Good date, but the certificate itself never came in.
+  const noFile = (what: string) => p.paper.missing.some((m) => m.startsWith(what) && m.includes("send the file"));
   const rows = [
     {
       what: "Liability insurance",
-      ok: !!mine?.insurance_expires && !expired(mine.insurance_expires),
-      note: mine?.insurance_expires ? `${expired(mine.insurance_expires) ? "Expired" : "Good until"} ${date(mine.insurance_expires as string)}` : "Not on file",
+      ok: !!mine?.insurance_expires && !expired(mine.insurance_expires) && !noFile("Liability insurance"),
+      note: mine?.insurance_expires ? `${expired(mine.insurance_expires) ? "Expired" : "Good until"} ${date(mine.insurance_expires as string)}${noFile("Liability insurance") ? ". Send the certificate." : ""}` : "Not on file",
     },
     {
       what: "Workers comp",
-      ok: !!mine?.workers_comp_exempt || (!!mine?.workers_comp_expires && !expired(mine.workers_comp_expires)),
+      ok: !!mine?.workers_comp_exempt || (!!mine?.workers_comp_expires && !expired(mine.workers_comp_expires) && !noFile("Workers comp")),
       note: mine?.workers_comp_exempt
         ? "Not needed: no employees"
         : mine?.workers_comp_expires
-          ? `${expired(mine.workers_comp_expires) ? "Expired" : "Good until"} ${date(mine.workers_comp_expires as string)}`
+          ? `${expired(mine.workers_comp_expires) ? "Expired" : "Good until"} ${date(mine.workers_comp_expires as string)}${noFile("Workers comp") ? ". Send the certificate." : ""}`
           : "Not on file",
     },
     { what: "W-9", ok: !!mine?.w9_received, note: mine?.w9_received ? "On file" : "Not on file" },
@@ -66,7 +68,7 @@ export default async function SubPaperworkPage({ searchParams }: { searchParams:
         <h2 style={{ margin: 0 }}>Update it</h2>
         <p className="small muted" style={{ margin: 0 }}>
           Your insurance agent can email you a certificate of insurance (COI). Send that PDF and we fill in the dates for you. A photo works too, but
-          you type the dates in.
+          you type the dates in. We need the certificate itself, not just the date.
         </p>
         <h3 style={{ margin: 0 }}>1. Liability insurance</h3>
         <div className="form-grid">

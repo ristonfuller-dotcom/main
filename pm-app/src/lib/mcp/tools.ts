@@ -1352,7 +1352,7 @@ const getSubs: Tool = {
         tx,
         `select s.id, s.name, s.trade, s.contact_name, s.email, s.phone, s.insurance_expires::text as insurance_expires,
                 s.workers_comp_expires::text as workers_comp_expires, s.workers_comp_exempt, s.w9_received,
-                coalesce(public.sub_paperwork_missing(s.id), '{}') as missing
+                coalesce(public.sub_paperwork_missing(s.id), '{}') || coalesce(public.sub_certificates_missing(s.id), '{}') as missing
            from public.subs s ${where.length ? "where " + where.join(" and ") : ""} order by s.name limit ${MAX_ROWS}`,
         params,
       );

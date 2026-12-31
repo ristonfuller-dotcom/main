@@ -143,6 +143,10 @@ export async function sendPaperwork(fd: FormData) {
     const w9 = pickedFile(fd, "w9_file");
     if (coi && !text(fd, "insurance_expires")) throw new Error("Enter the date your liability insurance is good until. It's on the certificate (policy expiration).");
     if (covered && !text(fd, "workers_comp_expires")) throw new Error("Enter the date your workers comp is good until, or pick \"I have no employees\".");
+    if (wcPick === "separate" && !wc) {
+      const { data: had } = await supabase.from("documents").select("id").eq("sub_id", me.sub_id).eq("doc_kind", "workers_comp").limit(1);
+      if (!had?.length) throw new Error("Add your workers comp certificate, or pick the answer that says it's on the certificate above.");
+    }
     const { error } = await supabase.rpc("sub_update_paperwork", {
       p_insurance_expires: text(fd, "insurance_expires"),
       p_workers_comp_expires: covered ? text(fd, "workers_comp_expires") : null,
