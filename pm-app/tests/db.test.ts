@@ -1324,10 +1324,10 @@ d("database rules", () => {
     await as(owner, "insert into qbo_connection (realm_id, access_token, refresh_token, access_expires_at) values ('1', 't', 'r', now())");
     const status = "select qbo_status() as s";
     const seen = (await as<{ s: Record<string, unknown> }>(crew, status))[0].s;
-    expect(seen).toMatchObject({ connected: true, auto_send_bills: false, job_ids: [] });
+    expect(seen).toMatchObject({ connected: true, auto_send_bills: false, job_ids: [], use_locations: false });
     expect(JSON.stringify(seen)).not.toContain("token");
-    await as(crew, "update qbo_connection set auto_send_bills = true, job_ids = array[gen_random_uuid()]");
-    expect((await as<{ s: Record<string, unknown> }>(owner, status))[0].s).toMatchObject({ auto_send_bills: false, job_ids: [] });
+    await as(crew, "update qbo_connection set auto_send_bills = true, use_locations = true, job_ids = array[gen_random_uuid()]");
+    expect((await as<{ s: Record<string, unknown> }>(owner, status))[0].s).toMatchObject({ auto_send_bills: false, job_ids: [], use_locations: false });
     expect((await as<{ s: unknown }>(clientUser, status))[0].s).toBeNull();
     await admin("delete from qbo_connection");
   });
