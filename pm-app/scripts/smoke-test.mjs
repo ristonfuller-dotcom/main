@@ -13,6 +13,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { sampleCertificate } from "./sample-certificate.mjs";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
@@ -21,6 +22,9 @@ const BASE = `http://localhost:${PORT}`;
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "jm-smoke-"));
 const pdf = path.join(dataDir, "plan.pdf");
 fs.writeFileSync(pdf, "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF");
+
+const certificate = path.join(dataDir, "certificate.pdf");
+fs.writeFileSync(certificate, sampleCertificate({ gl: ["10/15/2029", "10/15/2030"], wc: ["3/1/2030", "3/1/2031"] }));
 
 const problems = [];
 const step = (msg) => console.log(`- ${msg}`);
@@ -140,10 +144,20 @@ try {
     await s.go("/sub/paperwork");
     // North has no employees: one certificate and no workers comp must be enough to bill (step 4).
     const solo = email.startsWith("north");
-    await s.page.check(`input[name=workers_comp][value=${solo ? "none" : "same"}]`);
-    await s.page.fill("input[name=insurance_expires]", "2030-12-31");
-    if (!solo) await s.page.fill("input[name=workers_comp_expires]", "2030-12-31");
-    await s.page.setInputFiles("input[name=insurance_file]", pdf);
+    if (solo) {
+      // A file with nothing to read: what they typed stays, and they can still save.
+      await s.page.check("input[name=workers_comp][value=none]");
+      await s.page.fill("input[name=insurance_expires]", "2030-12-31");
+      await s.page.setInputFiles("input[name=insurance_file]", pdf);
+      await s.page.waitForSelector("text=Please type them in");
+      check((await s.page.inputValue("input[name=insurance_expires]")) === "2030-12-31", "an unreadable certificate changed the typed date");
+    } else {
+      // A real certificate fills in both dates and picks "on the certificate above" by itself.
+      await s.page.setInputFiles("input[name=insurance_file]", certificate);
+      await s.page.waitForSelector("text=Read off the certificate");
+      const read = [await s.page.inputValue("input[name=insurance_expires]"), await s.page.inputValue("input[name=workers_comp_expires]"), await s.page.inputValue("input[name=workers_comp]:checked")];
+      check(read.join() === "2030-10-15,2031-03-01,same", `certificate dates read as ${read.join()}`);
+    }
     await s.page.setInputFiles("input[name=w9_file]", pdf);
     await s.submit('button:has-text("Save paperwork")');
     check(/You can send invoices/.test(await s.page.innerText("main")), `${email} should be clear to bill after paperwork`);

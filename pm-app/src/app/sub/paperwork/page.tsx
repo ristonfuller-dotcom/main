@@ -1,5 +1,6 @@
 import { date } from "@/lib/format";
 import { loadPortal } from "@/lib/sub-portal";
+import { CertificateFile } from "@/components/CertificateFile";
 import { sendPaperwork } from "../actions";
 
 export const metadata = { title: "Paperwork" };
@@ -61,11 +62,12 @@ export default async function SubPaperworkPage({ searchParams }: { searchParams:
       <form action={sendPaperwork} className="card stack" id="paperwork">
         <h2 style={{ margin: 0 }}>Update it</h2>
         <p className="small muted" style={{ margin: 0 }}>
-          Your insurance agent can send you a certificate of insurance (COI). On a phone you can take a photo of it.
+          Your insurance agent can email you a certificate of insurance (COI). Send that PDF and we fill in the dates for you. A photo works too, but
+          you type the dates in.
         </p>
         <h3 style={{ margin: 0 }}>1. Liability insurance</h3>
         <div className="form-grid">
-          <label>Certificate of insurance (PDF or photo)<input type="file" name="insurance_file" accept="application/pdf,image/jpeg,image/png" /></label>
+          <CertificateFile name="insurance_file" kind="insurance" label="Certificate of insurance (PDF or photo)" />
           <label>Liability insurance good until<input type="date" name="insurance_expires" defaultValue={(mine?.insurance_expires as string) ?? ""} /></label>
         </div>
         <h3 style={{ margin: 0 }}>2. Workers comp</h3>
@@ -84,8 +86,8 @@ export default async function SubPaperworkPage({ searchParams }: { searchParams:
             <span><strong>It&apos;s on a separate certificate.</strong></span>
           </label>
           <div className="form-grid wc-more">
+            <CertificateFile className="wc-file" name="workers_comp_file" kind="workers_comp" label="Workers comp certificate (PDF or photo)" />
             <label>Workers comp good until<input type="date" name="workers_comp_expires" defaultValue={(mine?.workers_comp_expires as string) ?? ""} /></label>
-            <label className="wc-file">Workers comp certificate (PDF or photo)<input type="file" name="workers_comp_file" accept="application/pdf,image/jpeg,image/png" /></label>
           </div>
         </fieldset>
         <h3 style={{ margin: 0 }}>3. W-9</h3>
