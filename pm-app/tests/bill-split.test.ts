@@ -1,6 +1,7 @@
 // One sub bill split across trades: job costs, retainage, rejecting, and who may do it.
 import { beforeAll, describe, expect, it } from "vitest";
-import { readSplit } from "@/lib/bill-split";
+import { readSplit, shareOut, tradesLeft, type SplitPart } from "@/lib/bill-split";
+import { tradesNamed } from "@/lib/qbo-trades";
 
 process.env.PM_LOCAL = "1";
 process.env.PM_LOCAL_DATA_DIR = "memory";
@@ -22,6 +23,28 @@ describe("reading the split form", () => {
     expect(bad(row("Framing", "500"), row("Framing", "500"))).toMatch(/twice/);
     expect(bad(row("", "500"))).toMatch(/Pick a trade/);
     expect(bad(row("Framing", "-5"))).toMatch(/isn't an amount/);
+  });
+});
+
+describe("a contract with a price for each trade", () => {
+  const prices: SplitPart[] = [{ account: "Framing", category: "Framing", amount: 600 }, { account: "Siding", category: "Siding", amount: 300 }, { account: "Roofing", category: "Roofing", amount: 100 }];
+  const part = (account: string, amount: number) => ({ account, category: account, amount });
+  it("knows what's left on each, with extra work waiting for a yes left out", () => {
+    const left = tradesLeft(prices, [
+      { status: "approved", split: [part("Framing", 400)] },
+      { status: "submitted", split: [part("Framing", 100), part("Siding", 150)], extra_account: "Siding", extra_amount: 50 },
+      { status: "rejected", split: [part("Roofing", 100)] },
+    ])!;
+    expect(left.map((t) => t.left)).toEqual([100, 200, 100]);
+    expect(tradesLeft(null, [])).toBeUndefined();
+    // One lump total goes where there's money left, and always adds up.
+    expect(shareOut(200, left)).toEqual([50, 100, 50]);
+    expect(shareOut(100.01, left).reduce((a, b) => a + b, 0)).toBeCloseTo(100.01, 5);
+    expect(shareOut(100, left.map((t) => ({ ...t, left: 0 })))).toEqual([60, 30, 10]);
+  });
+  it("spots the trades a title names", () => {
+    expect(tradesNamed("Framing, siding and roofing")).toEqual(["Framing", "Siding", "Roofing"]);
+    expect(tradesNamed("Building 5")).toEqual([]);
   });
 });
 
@@ -86,6 +109,55 @@ describe("a split bill in the database", () => {
     await expect(approve(id, "Not agreed")).rejects.toThrow(/doesn't add up to the \$800\.00/);
     await split(id, [part("Framing", 500), part("Siding", 300)]);
     await approve(id, "Not agreed");
+  });
+
+  it("takes the split read from the PDF once, and keeps extra work on its own trade", async () => {
+    contract = (await one<{ id: string }>("insert into public.subcontracts (project_id, sub_id, title, amount, sent_at, signed_at) values ($1, $2, 'Framing, siding and roofing', 1000, now(), now()) returning id", [job, sub])).id;
+    const price = (parts: unknown[], uid = owner) => run("select public.set_contract_trade_prices($1, $2::jsonb)", [contract, parts], uid);
+    const suggest = (id: string, parts: unknown[] | null, account: string | null = null, uid = subUser) =>
+      run("select public.suggest_invoice_split($1, $2::jsonb, $3::jsonb, $4)", [id, parts, { from: "pdf", check: ["Look"] }, account], uid);
+    const prices = async () => (await one<{ trade_prices: { account: string; amount: number }[] }>("select trade_prices from public.subcontracts where id = $1", [contract])).trade_prices.map((p) => Number(p.amount));
+    const amounts = async (id: string) => (await parts(id)).map((p) => [p.account, Number(p.amount)]);
+    const note = async (id: string) => (await one<{ split_note: unknown }>("select split_note from public.sub_invoices where id = $1", [id])).split_note;
+
+    await expect(price([part("Framing", 600), part("Siding", 300)])).rejects.toThrow(/add up to the contract, \$1,000\.00/);
+    await expect(price([part("Framing", 1000)], subUser)).rejects.toThrow(/not found/);
+    await price([part("Framing", 600), part("Siding", 300), part("Roofing", 100)]);
+
+    const lines = [part("Framing", 200), part("Siding", 150)];
+    const send = async () => {
+      const id = await bill(350);
+      await one("update public.sub_invoices set extra_amount = 50, extra_reason = 'More' where id = $1", [id]);
+      await suggest(id, lines, "Siding");
+      return id;
+    };
+    // Extra work in the siding, approved: that trade's price goes up, and back down if it's rejected.
+    const yes = await send();
+    expect(await amounts(yes)).toEqual([["Framing", 200], ["Siding", 150]]);
+    await expect(suggest(yes, [part("Framing", 350)])).rejects.toThrow(/already split/);
+    await approve(yes);
+    expect(await prices()).toEqual([600, 350, 100]);
+    await run("select public.reject_sub_invoice($1, 'Wrong')", [yes]);
+    expect(await prices()).toEqual([600, 300, 100]);
+
+    // Turned down: it comes off its own trade, with nothing to fix by hand.
+    const no = await send();
+    await approve(no, "Not agreed");
+    expect(await amounts(no)).toEqual([["Framing", 200], ["Siding", 100]]);
+    expect(await prices()).toEqual([600, 300, 100]);
+
+    // It has to add up, be the sub's own bill, and still be new. The office's split clears the note.
+    const id = await bill(100);
+    await expect(suggest(id, [part("Framing", 90)])).rejects.toThrow(/add up/);
+    await expect(suggest(id, [part("Framing", 150), part("Siding", -50)])).rejects.toThrow(/add up/);
+    const other = (await one<{ id: string }>("insert into auth.users (email) values ('other@sub.test') returning id")).id;
+    await expect(suggest(id, null, null, other)).rejects.toThrow(/not found/);
+    await suggest(id, null);
+    expect(await note(id)).toMatchObject({ check: ["Look"] });
+    await split(id, [part("Framing", 100)]);
+    expect(await note(id)).toBeNull();
+    await approve(id);
+    await expect(suggest(id, null)).rejects.toThrow(/already split/);
   });
 
   it("is for staff, and stops once the bill is in QuickBooks", async () => {

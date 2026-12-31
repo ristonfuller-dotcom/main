@@ -12,7 +12,10 @@ import { ContractForm } from "@/components/ContractForm";
 import { CompanyMissing } from "@/components/CompanyMissing";
 import { PrintButton } from "@/components/PrintButton";
 import { ContractChanges, type ContractChange } from "@/components/ContractChanges";
-import { addSubChangeOrder, closeSubChange, sendContract, signForCompany } from "../../../contract-actions";
+import { TradeRows } from "@/components/TradeRows";
+import { tradesNamed } from "@/lib/qbo-trades";
+import type { SplitPart } from "@/lib/bill-split";
+import { addSubChangeOrder, closeSubChange, saveTradePrices, sendContract, signForCompany } from "../../../contract-actions";
 
 export const metadata = { title: "Subcontract" };
 
@@ -33,7 +36,7 @@ export default async function StaffContractPage({
   const d = c.doc;
   const tasks = d.schedule;
   const subName = d.sub?.name ?? "the sub";
-  const [{ data: changeRows }, { data: asked }, { data: scans }, me] = await Promise.all([
+  const [{ data: changeRows }, { data: asked }, { data: scans }, me, { data: priced }] = await Promise.all([
     supabase.rpc("sub_contract_changes", { p_contract: contractId }),
     supabase
       .from("change_orders")
@@ -44,7 +47,12 @@ export default async function StaffContractPage({
       .order("number"),
     supabase.from("documents").select("id, file_name").eq("subcontract_id", contractId).order("created_at"),
     getProfile(),
+    supabase.from("subcontracts").select("trade_prices").eq("id", contractId).maybeSingle(),
   ]);
+  const prices = (priced?.trade_prices as SplitPart[] | null) ?? null;
+  const named = tradesNamed(d.title ?? "");
+  // A change order or a new price moved the contract, and nobody said which trade it was.
+  const off = prices ? Math.round((Number(c.amount) - prices.reduce((t, p) => t + Number(p.amount), 0)) * 100) / 100 : 0;
   const signer = await lastSigner(supabase, me?.full_name ?? null);
   const us = companyName(d.company);
   const changes = (changeRows ?? []) as ContractChange[];
@@ -165,6 +173,20 @@ export default async function StaffContractPage({
           </details>
         </ContractChanges>
       )}
+      <details className="card no-print" open={off !== 0 || (!prices && named.length > 1)} id="trades">
+        <summary><strong>Prices by trade</strong>{prices ? `: ${prices.map((p) => `${p.account} ${money(p.amount)}`).join(", ")}` : ""}</summary>
+        <form action={saveTradePrices} className="stack" style={{ marginTop: 8, maxWidth: 420 }}>
+          <input type="hidden" name="project_id" value={id} />
+          <input type="hidden" name="contract_id" value={contractId} />
+          {off !== 0 && <p className="error" style={{ margin: 0 }}>The contract is now {money(c.amount)}, {money(Math.abs(off))} {off > 0 ? "more" : "less"} than these add up to. Put the difference on the right trade.</p>}
+          <div className="small muted">
+            For a contract that covers more than one trade, like framing, siding and roofing. A typed invoice with a price on each line splits itself.
+            Set these once for a sub whose invoices don&apos;t, like handwritten ones: their bills are then shared by what&apos;s left on each trade, for you to check. Leave one amount blank and it gets the rest of {money(c.amount)}. The contract&apos;s wording doesn&apos;t change.
+          </div>
+          <TradeRows parts={prices} suggest={named.length > 1 ? named : []} />
+          <div><button className="btn">Save prices</button></div>
+        </form>
+      </details>
       <ContractDoc c={c} />
       <KeepForm />
     </>

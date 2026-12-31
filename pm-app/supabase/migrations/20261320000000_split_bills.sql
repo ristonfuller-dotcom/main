@@ -2,7 +2,95 @@
 --   [{account, category, amount, held, cost_entry_id}]
 -- account = the QuickBooks account, category = the job cost category, held = its
 -- share of the retainage. Empty = the whole bill is the contract's own trade.
-alter table public.sub_invoices add column split jsonb;
+alter table public.sub_invoices
+  add column split jsonb,
+  -- Which part the extra work on the bill is in.
+  add column extra_account text,
+  -- Where the split came from and what to check: {from, check: [...]}. Cleared when the office saves its own split.
+  add column split_note jsonb;
+-- A contract that covers several trades (framing, siding and roofing): each
+-- trade's price, set once by the office. [{account, category, amount}]. It isn't
+-- contract wording, so it can be set after signing.
+alter table public.subcontracts add column trade_prices jsonb;
+
+create function public.set_contract_trade_prices(p_subcontract_id uuid, p_prices jsonb) returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  v_c public.subcontracts;
+  v_prices jsonb;
+begin
+  if not public.is_staff() then
+    raise exception 'Contract not found';
+  end if;
+  select * into v_c from public.subcontracts where id = p_subcontract_id for update;
+  if not found then
+    raise exception 'Contract not found';
+  end if;
+  if jsonb_array_length(coalesce(p_prices, '[]')) > 0 then
+    select jsonb_agg(jsonb_build_object('account', p->>'account', 'category', p->>'category', 'amount', round((p->>'amount')::numeric, 2)) order by n)
+      into v_prices from jsonb_array_elements(p_prices) with ordinality as t(p, n);
+    if jsonb_array_length(v_prices) < 2
+       or (select count(distinct p->>'account') from jsonb_array_elements(v_prices) p) <> jsonb_array_length(v_prices)
+       or exists (select 1 from jsonb_array_elements(v_prices) p where p->>'category' is null or coalesce((p->>'amount')::numeric, 0) <= 0) then
+      raise exception 'Give at least two different trades, each with a price.';
+    end if;
+    if (select sum((p->>'amount')::numeric) from jsonb_array_elements(v_prices) p) <> v_c.amount then
+      raise exception 'The trades have to add up to the contract, %.', to_char(v_c.amount, 'FM$999,999,990.00');
+    end if;
+  end if;
+  update public.subcontracts set trade_prices = v_prices where id = p_subcontract_id;
+end;
+$$;
+revoke execute on function public.set_contract_trade_prices(uuid, jsonb) from public, anon;
+grant execute on function public.set_contract_trade_prices(uuid, jsonb) to authenticated;
+
+-- Adds to (or takes from) one part of a split or price list. A part at zero drops off.
+create function public.add_to_part(p_parts jsonb, p_account text, p_amount numeric) returns jsonb
+language sql immutable set search_path = public as $$
+  select jsonb_agg(q order by n) from (
+    select case when p->>'account' = p_account then p || jsonb_build_object('amount', (p->>'amount')::numeric + p_amount) else p end as q, n
+      from jsonb_array_elements(p_parts) with ordinality as t(p, n)) x
+   where (q->>'amount')::numeric > 0
+$$;
+
+-- Right after a bill is sent, the app reads its PDF and fills in the split, so the
+-- sub types nothing. Only once, and only on a new bill: from then on it's the
+-- office's. `p_note` says where the split came from and what to check.
+create function public.suggest_invoice_split(p_invoice_id uuid, p_split jsonb, p_note jsonb, p_extra_account text default null) returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  v_inv public.sub_invoices;
+begin
+  select * into v_inv from public.sub_invoices where id = p_invoice_id for update;
+  if not found or (v_inv.sub_id is distinct from public.my_sub_id() and not public.is_staff()) then
+    raise exception 'Invoice not found';
+  end if;
+  if v_inv.status <> 'submitted' or v_inv.split is not null or v_inv.split_note is not null then
+    raise exception 'This bill was already split.';
+  end if;
+  if length(p_note::text) > 5000 or length(p_split::text) > 5000 then
+    raise exception 'That split is too long.';
+  end if;
+  if p_split is not null then
+    if exists (select 1 from jsonb_array_elements(p_split) p
+                where nullif(trim(p->>'account'), '') is null or nullif(trim(p->>'category'), '') is null
+                   or coalesce((p->>'amount')::numeric, 0) <= 0 or (p->>'amount')::numeric <> round((p->>'amount')::numeric, 2))
+       or (select sum((p->>'amount')::numeric) from jsonb_array_elements(p_split) p) is distinct from v_inv.amount then
+      raise exception 'The parts don''t add up to the bill.';
+    end if;
+    -- Only what a split holds: nothing else can ride along.
+    select jsonb_agg(jsonb_build_object('account', trim(p->>'account'), 'category', trim(p->>'category'), 'amount', (p->>'amount')::numeric) order by n)
+      into p_split from jsonb_array_elements(p_split) with ordinality as t(p, n);
+  end if;
+  update public.sub_invoices
+     set split = p_split, split_note = p_note,
+         extra_account = case when extra_amount > 0 and exists (
+           select 1 from jsonb_array_elements(p_split) p where p->>'account' = p_extra_account and (p->>'amount')::numeric >= extra_amount) then p_extra_account end
+   where id = p_invoice_id;
+end;
+$$;
+revoke execute on function public.suggest_invoice_split(uuid, jsonb, jsonb, text) from public, anon;
+grant execute on function public.suggest_invoice_split(uuid, jsonb, jsonb, text) to authenticated;
 
 -- Puts an approved bill in the job's costs: one row, or one per part of its split.
 -- Safe to run again after the split changes; it replaces the rows it made before.
@@ -106,7 +194,7 @@ begin
      where id = v_inv.cost_entry_id
         or id in (select (p->>'cost_entry_id')::uuid from jsonb_array_elements(coalesce(v_inv.split, '[]')) p);
   end if;
-  update public.sub_invoices set split = v_split where id = p_invoice_id;
+  update public.sub_invoices set split = v_split, split_note = null where id = p_invoice_id;
   if v_inv.status = 'approved' then
     perform public.record_sub_invoice_cost(p_invoice_id);
   end if;
@@ -160,12 +248,19 @@ begin
     update public.documents set doc_kind = 'file' where sub_invoice_id = p_invoice_id and doc_kind = 'waiver';
     update public.sub_invoices
        set amount = amount - extra_amount, extra_amount = 0, waiver_status = 'none',
+           -- The extra comes off its own trade, unless the office already split the bill without it.
+           split = case when extra_account is not null
+                         and (select sum((p->>'amount')::numeric) from jsonb_array_elements(split) p) = amount
+                         and exists (select 1 from jsonb_array_elements(split) p where p->>'account' = extra_account and (p->>'amount')::numeric >= extra_amount)
+                        then public.add_to_part(split, extra_account, -extra_amount) else split end,
            extra_denied_amount = extra_amount, extra_denied_reason = trim(p_deny_extra_reason)
      where id = p_invoice_id
      returning * into v_inv;
   elsif v_inv.extra_amount > 0 then
     v_co := public.add_sub_extra(v_c.id, v_inv.extra_amount, v_inv.extra_reason,
       'Billed on invoice ' || coalesce('#' || v_inv.invoice_no, 'dated ' || to_char(v_inv.invoice_date, 'FMMon FMDD, YYYY')));
+    update public.subcontracts set trade_prices = public.add_to_part(trade_prices, v_inv.extra_account, v_inv.extra_amount)
+     where id = v_c.id and trade_prices is not null and v_inv.extra_account is not null;
   end if;
 
   if v_inv.split is not null and (select sum((p->>'amount')::numeric) from jsonb_array_elements(v_inv.split) p) <> v_inv.amount then
@@ -202,7 +297,11 @@ begin
   if v_inv.extra_change_order_id is not null then
     select * into v_co from public.change_orders where id = v_inv.extra_change_order_id for update;
     if v_co.status = 'approved' then
-      update public.subcontracts set amount = amount - v_co.sub_change where id = v_co.subcontract_id;
+      update public.subcontracts
+         set amount = amount - v_co.sub_change,
+             trade_prices = case when trade_prices is null or v_inv.extra_account is null then trade_prices
+                                 else public.add_to_part(trade_prices, v_inv.extra_account, -v_co.sub_change) end
+       where id = v_co.subcontract_id;
       update public.budget_lines
          set budgeted_cost = budgeted_cost - v_co.cost_change, committed_cost = committed_cost - v_co.sub_change
        where id = v_co.budget_line_id;

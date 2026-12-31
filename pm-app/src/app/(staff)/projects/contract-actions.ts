@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { pendingExtra } from "@/lib/subs";
 import { requireStaff } from "@/lib/auth";
+import { readSplit, splitRows } from "@/lib/bill-split";
 import { bool, num, text } from "@/lib/form";
 import { createClient } from "@/lib/supabase/server";
 import { emailChangeToAgree, emailContractChanged, emailContractSent } from "@/lib/sub-emails";
@@ -231,4 +232,20 @@ export async function closeSubChange(fd: FormData) {
   const { error } = await supabase.rpc("close_sub_change", { p_id: text(fd, "change_id"), p_agreed_name: agreed ? name : null });
   revalidatePath(path);
   redirect(`${path}?${error ? `error=${encodeURIComponent(error.message)}` : `ok=${encodeURIComponent(agreed ? "Change order added. The contract is now updated." : "Taken back. Nothing changed on the contract.")}`}#change-orders`);
+}
+
+/** A contract that covers several trades: each one's price, once, so its bills arrive split. All rows blank takes it off. */
+export async function saveTradePrices(fd: FormData) {
+  await requireStaff();
+  const id = text(fd, "contract_id")!;
+  const back = `/projects/${text(fd, "project_id")!}/contracts/${id}`;
+  const supabase = await createClient();
+  const { data: c, error: missing } = await supabase.from("subcontracts").select("amount").eq("id", id).maybeSingle();
+  if (missing || !c) return fail(back, missing?.message ?? "Contract not found");
+  const read = readSplit(Number(c.amount), splitRows(fd), "contract");
+  if ("error" in read) return fail(back, read.error);
+  const { error } = await supabase.rpc("set_contract_trade_prices", { p_subcontract_id: id, p_prices: read.parts });
+  if (error) return fail(back, error.message);
+  revalidatePath(back);
+  redirect(`${back}?ok=${encodeURIComponent(read.parts.length ? "Saved. New bills on this contract are split by trade." : "Prices by trade taken off. New bills go to the contract's own trade.")}`);
 }
