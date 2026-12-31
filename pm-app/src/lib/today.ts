@@ -1,6 +1,7 @@
 // What the Today page shows, as plain functions over rows, so the page and the
 // Claude connector (src/app/mcp) always agree on "My list" and "Needs you".
 import { date, money } from "./format";
+import { endingSoon, type WarrantyJob } from "./warranty";
 
 type R = Record<string, unknown>;
 
@@ -34,7 +35,9 @@ export type NeedsInput = {
   clientsOn: boolean;
   jobName: Map<string, string>;
   subName: Map<string, string>;
-  subsLate: { project_id: string | null }[];
+  subsLate: { project_id: string | null; kind?: string }[];
+  /** Jobs with the dates of the subs' one-year warranty. */
+  warranties?: WarrantyJob[];
   subInvoices?: R[] | null;
   /** Extra work subs asked about before billing it, not answered yet. */
   extraAsks?: R[] | null;
@@ -106,6 +109,13 @@ export function needsAttention(i: NeedsInput): Need[] {
     if (!s.workers_comp_exempt && wc && wc <= in30) needs.push({ text: `${s.name}: workers comp ${wc < today ? "expired" : "expires"} ${date(wc)}`, href: `/subs/${s.id}`, tone: wc < today ? "bad" : undefined });
     if (!s.w9_received) needs.push({ text: `${s.name}: no W-9 on file`, href: `/subs/${s.id}` });
   }
-  if (subsLate.length) needs.push({ text: `${subsLate.length} punch item${subsLate.length > 1 ? "s" : ""} past due with subs`, href: `/projects/${subsLate[0].project_id}/todos` });
+  const lateRepairs = subsLate.filter((t) => t.kind === "warranty");
+  const latePunch = subsLate.filter((t) => t.kind !== "warranty");
+  if (latePunch.length) needs.push({ text: `${latePunch.length} punch item${latePunch.length > 1 ? "s" : ""} past due with subs`, href: `/projects/${latePunch[0].project_id}/todos` });
+  if (lateRepairs.length) needs.push({ text: `${lateRepairs.length} warranty repair${lateRepairs.length > 1 ? "s" : ""} past due with subs`, href: `/projects/${lateRepairs[0].project_id}/warranty` });
+  // While the subs still owe the fixes: one line per building, for its last 30 days.
+  for (const w of endingSoon(i.warranties ?? [], today, in30)) {
+    needs.push({ text: `${w.name}: the subs' one-year warranty ends ${date(w.ends)}. Walk the building and list what they should fix`, href: `/projects/${w.id}/warranty` });
+  }
   return needs;
 }

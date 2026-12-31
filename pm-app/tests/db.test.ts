@@ -1268,8 +1268,29 @@ d("database rules", () => {
       await expect(as(crew, "insert into change_orders (project_id, title, before_task_id) values ($1, 'Wrong job', $2)", [projectId, t.id])).rejects.toThrow(/isn't on this job/);
     });
 
+    it("shows a buyer only their own sale's warranty, and takes their reports until it ends", async () => {
+      const [s] = await as<{ id: string }>(crew, "insert into warranty_sales (project_id, unit, buyer, closed_on, client_id) values ($1, 'Unit 2', 'Jane', current_date - 30, $2) returning id", [projectId, clientId]);
+      const [other] = await as<{ id: string }>(crew, "insert into warranty_sales (project_id, unit, closed_on) values ($1, 'Unit 3', current_date) returning id", [projectId]);
+      await as(crew, "insert into todos (project_id, kind, title, warranty_sale_id) values ($1, 'warranty', 'SECRET ours', $2)", [projectId, s.id]);
+      const report = (who: string, sale: string) => as<{ p: string }>(who, "select owner_report_problem($1, ' Faucet drips ', 'Kitchen', '') as p", [sale]);
+      expect((await as<{ unit: string }>(clientUser, "select * from owner_warranties()")).map((r) => r.unit)).toEqual(["Unit 2"]);
+      expect(await as(otherClientUser, "select * from owner_warranties()")).toEqual([]);
+      expect(await as(clientUser, "select id from warranty_sales")).toEqual([]);
+      expect((await report(clientUser, s.id))[0].p).toBe(projectId);
+      expect((await as<{ title: string; done: boolean }>(clientUser, "select * from owner_warranty_reports()")).map((r) => [r.title, r.done])).toEqual([["Faucet drips", false]]);
+      expect(await as(otherClientUser, "select * from owner_warranty_reports()")).toEqual([]);
+      await expect(report(clientUser, other.id)).rejects.toThrow(/not found/);
+      await expect(report(otherClientUser, s.id)).rejects.toThrow(/not found/);
+      await as(crew, "update warranty_sales set ends_on = current_date - 3 where id = $1", [s.id]);
+      await expect(report(clientUser, s.id)).rejects.toThrow(/has ended/);
+      await admin("delete from todos where kind = 'warranty'");
+      await admin("delete from warranty_sales");
+    });
+
     it("runs the walk-through list: the owner sees it once open, adds, sends back, then signs", async () => {
-      const [item] = await as<{ id: string }>(crew, "insert into todos (project_id, kind, title, notes, owner_shown, assigned_sub_id) values ($1, 'punch', 'Touch up paint', 'SECRET', true, (select sub_id from profiles where id = $2)) returning id", [job, subUser]);
+      const [walkSub] = await as<{ id: string }>(owner, "insert into subs (name, email) values ('Walk Sub', 'walk@sub.com') returning id");
+      const walkSubUser = await signUp("walk@sub.com");
+      const [item] = await as<{ id: string }>(crew, "insert into todos (project_id, kind, title, notes, owner_shown, assigned_sub_id) values ($1, 'punch', 'Touch up paint', 'SECRET', true, $2) returning id", [job, walkSub.id]);
       await as(crew, "insert into todos (project_id, kind, title) values ($1, 'punch', 'Not for them')", [job]);
       const view = (who: string) => as<Record<string, unknown>>(who, "select * from owner_walkthrough_view()");
       const sign = (who: string) => as(who, "select sign_owner_walkthrough($1, 'Jane Smith', '1.1.1.1', 'phone')", [job]);
@@ -1283,7 +1304,7 @@ d("database rules", () => {
       expect(Object.keys((await view(clientUser))[0])).not.toContain("assigned_sub_id");
       expect(await as(clientUser, "select id from todos")).toEqual([]);
       // Nobody else's owner, and no sub.
-      for (const who of [otherClientUser, subUser]) {
+      for (const who of [otherClientUser, walkSubUser]) {
         expect(await view(who)).toEqual([]);
         expect(await as(who, "select * from owner_walkthrough_view($1)", [job])).toEqual([]);
         expect(await as(who, "select project_id from owner_walkthroughs")).toEqual([]);

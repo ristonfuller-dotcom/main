@@ -1,6 +1,7 @@
 -- Owner portal, round 3: for someone buying a building.
 -- 1. A change order can name the work it changes. It has to be signed before that work starts.
 -- 2. The walk-through list: what's left, worked through together before closing.
+-- 3. After closing: a buyer sees their own warranty and reports a problem.
 
 -- ---------------------------------------------------------------------------
 -- 1. Change orders are signed before the work they change starts
@@ -203,3 +204,58 @@ revoke execute on function public.owner_walkthrough_view(uuid), public.owner_add
   public.owner_reopen_walkthrough_item(uuid, text), public.sign_owner_walkthrough(uuid, text, text, text) from public, anon;
 grant execute on function public.owner_walkthrough_view(uuid), public.owner_add_walkthrough(uuid, text[], text),
   public.owner_reopen_walkthrough_item(uuid, text), public.sign_owner_walkthrough(uuid, text, text, text) to authenticated;
+
+-- ---------------------------------------------------------------------------
+-- 3. A sale can name the buyer's client record. That login then sees that one sale's
+--    warranty and what they reported on it, and nothing else about the job.
+-- ---------------------------------------------------------------------------
+alter table public.warranty_sales add column client_id uuid references public.clients(id) on delete set null;
+create index warranty_sales_client_idx on public.warranty_sales (client_id) where client_id is not null;
+
+create function public.owner_warranties()
+returns table (id uuid, job text, address text, unit text, closed_on date, ends_on date)
+language sql stable security definer set search_path = public as $$
+  select s.id, p.name, p.address, s.unit, s.closed_on, coalesce(s.ends_on, (s.closed_on + interval '1 year')::date)
+  from public.warranty_sales s join public.projects p on p.id = s.project_id
+  where s.client_id is not null and s.client_id = public.my_client_id()
+  order by s.closed_on desc, s.unit
+$$;
+
+create function public.owner_warranty_reports()
+returns table (id uuid, sale_id uuid, title text, location text, reported_on date, done boolean)
+language sql stable security definer set search_path = public as $$
+  select t.id, s.id, t.title, t.location, t.reported_on, t.done_at is not null
+  from public.todos t join public.warranty_sales s on s.id = t.warranty_sale_id
+  where t.kind = 'warranty' and t.owner_added
+    and s.client_id is not null and s.client_id = public.my_client_id()
+  order by t.created_at desc
+$$;
+
+-- Returns the job, for the email to staff.
+create function public.owner_report_problem(p_sale uuid, p_title text, p_location text, p_details text) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare
+  v public.warranty_sales;
+  v_today date := (now() at time zone 'America/Anchorage')::date;
+begin
+  select * into v from public.warranty_sales
+   where id = p_sale and client_id is not null and client_id = public.my_client_id();
+  if not found then
+    raise exception 'Warranty not found';
+  end if;
+  if v_today > coalesce(v.ends_on, (v.closed_on + interval '1 year')::date) then
+    raise exception 'This warranty has ended.';
+  end if;
+  if coalesce(trim(p_title), '') = '' then
+    raise exception 'Say in a few words what''s wrong.';
+  end if;
+  insert into public.todos (project_id, kind, title, location, notes, reported_on, warranty_sale_id, owner_added)
+  values (v.project_id, 'warranty', left(trim(p_title), 300), nullif(left(trim(coalesce(p_location, '')), 200), ''),
+          nullif(left(trim(coalesce(p_details, '')), 4000), ''), v_today, v.id, true);
+  return v.project_id;
+end;
+$$;
+revoke execute on function public.owner_warranties(), public.owner_warranty_reports(),
+  public.owner_report_problem(uuid, text, text, text) from public, anon;
+grant execute on function public.owner_warranties(), public.owner_warranty_reports(),
+  public.owner_report_problem(uuid, text, text, text) to authenticated;

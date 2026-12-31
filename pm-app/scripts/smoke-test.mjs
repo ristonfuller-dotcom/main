@@ -332,6 +332,28 @@ try {
   check(((await o.page.innerText("main")).match(/The payment came back/g) ?? []).length === 2, "both unconditional waivers should show as void");
   step("signed papers page and zip, bounced payment");
 
+  // Warranty: the date, a repair for the sub, and the sub marks it done.
+  await o.go(`/projects/${job}/warranty`);
+  await o.page.fill("input[name=warranty_start]", new Date().toISOString().slice(0, 8) + "01");
+  await o.submit('form:has(input[name=warranty_start]) button:has-text("Save")');
+  await o.page.click('summary:has-text("Add a sale")');
+  await o.page.fill('form:has(button:has-text("Add sale")) input[name=closed_on]', new Date(Date.now() + 40 * 86400000).toISOString().slice(0, 10));
+  await o.submit('button:has-text("Add sale")');
+  check(/before this buyer/.test(await o.page.innerText("main")), "a later closing should show the gap after the subs' year");
+  check(/Ends .* days left/i.test(await o.page.innerText("main")), "the warranty should show when it ends");
+  await o.page.fill("textarea[name=titles]", "Faucet drips\nSlow drain");
+  await o.page.locator("form:has(textarea[name=titles]) select[name=assigned_sub_id]").selectOption({ label: "North Plumbing (Plumbing, rough and finish)" });
+  await o.submit('form:has(textarea[name=titles]) button:has-text("Add")');
+  check(/Added 2 repairs\. The sub was emailed/.test(o.url()), "adding warranty repairs: " + o.url());
+  const w = await as("north@smoke.test");
+  await w.go("/sub");
+  await w.submit('li:has-text("Faucet drips") button:has-text("Done")');
+  check(/done=1/.test(w.url()), "the sub marking a repair done: " + w.url());
+  await w.ctx.close();
+  await o.go(`/projects/${job}/warranty`);
+  check(/Fixed \(1\)/.test(await o.page.innerText("main")), "a repair the sub fixed should move to Fixed");
+  step("warranty date set, sub given 2 repairs and fixed one");
+
   // A double click saves once.
   await o.go(`/projects/${job}/budget`);
   const cost = o.page.locator('form:has(button:has-text("Add cost"))');

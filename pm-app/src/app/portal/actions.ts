@@ -10,6 +10,7 @@ import { createClient } from "@/lib/supabase/server";
 import { emailOwner, emailStaffOwners } from "@/lib/notify";
 import { ownerContractPdf, pdfName } from "@/lib/contract-pdf";
 import { requestOrigin } from "@/lib/origin";
+import { loadOwnerWarranties } from "@/lib/owner-warranty";
 import { loadOwnerContract } from "@/lib/owner-contract";
 import type { OwnerContract } from "@/lib/owner-portal";
 import { emailSubPart } from "@/lib/sub-emails";
@@ -249,4 +250,26 @@ export async function clientSignWalkthrough(fd: FormData) {
     body: `${name} signed off on the walk-through list for ${p?.name ?? "the job"}. Everything on it is finished.`,
   });
   walkBack("done=signed");
+}
+
+/** A buyer reports a warranty problem. It lands on the job's Warranty tab as a repair. */
+export async function clientReportProblem(fd: FormData) {
+  await requireClient();
+  const title = text(fd, "title");
+  const location = text(fd, "location");
+  const details = text(fd, "details");
+  const saleId = text(fd, "sale_id");
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("owner_report_problem", { p_sale: saleId, p_title: title, p_location: location, p_details: details });
+  if (error) redirect(`/portal/warranty?error=${encodeURIComponent(error.message)}`);
+  const w = (await loadOwnerWarranties()).find((x) => x.id === saleId);
+  const where = [w?.job, w?.unit].filter(Boolean).join(", ") || "a building you sold";
+  await emailStaffOwners({
+    kind: "owner_warranty_report",
+    projectId: data as unknown as string,
+    subject: `${where} - warranty problem: ${title}`,
+    body: `The buyer reported a problem at ${where}:\n\n${title}${location ? `\nWhere: ${location}` : ""}${details ? `\n\n${details}` : ""}\n\nIt's on the job's Warranty tab. Pick who fixes it there.`,
+  });
+  revalidatePath("/portal/warranty");
+  redirect("/portal/warranty?sent=1");
 }
