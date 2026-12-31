@@ -1255,6 +1255,18 @@ d("database rules", () => {
     expect(await admin("select 1 from building_facts")).toEqual([]);
   });
 
+  it("keeps the QuickBooks sign-in and automatic sending to the owner, off to start", async () => {
+    await as(owner, "insert into qbo_connection (realm_id, access_token, refresh_token, access_expires_at) values ('1', 't', 'r', now())");
+    const status = "select qbo_status() as s";
+    const seen = (await as<{ s: Record<string, unknown> }>(crew, status))[0].s;
+    expect(seen).toMatchObject({ connected: true, auto_send_bills: false });
+    expect(JSON.stringify(seen)).not.toContain("token");
+    await as(crew, "update qbo_connection set auto_send_bills = true");
+    expect((await as<{ s: Record<string, unknown> }>(owner, status))[0].s.auto_send_bills).toBe(false);
+    expect((await as<{ s: unknown }>(clientUser, status))[0].s).toBeNull();
+    await admin("delete from qbo_connection");
+  });
+
   it("records a QuickBooks payment once, only the new money, and only for staff", async () => {
     const [p] = await as<{ id: string }>(crew, "insert into projects (name) values ('QBO pay job') returning id");
     const [inv] = await as<{ id: string }>(crew, "insert into client_invoices (project_id) values ($1) returning id", [p.id]);

@@ -4,7 +4,7 @@ import { gatherBills, gatherInvoices } from "@/lib/qbo-sync";
 import { date } from "@/lib/format";
 import { checkQbo, disconnectQbo, markExportedAsSent, saveQboSettings, sendToQuickBooks } from "./qbo-actions";
 
-type Status = { connected: boolean; realm_id?: string; connected_at?: string; expense_account?: string; income_item?: string; refresh_expires_at?: string };
+type Status = { connected: boolean; realm_id?: string; connected_at?: string; expense_account?: string; income_item?: string; refresh_expires_at?: string; auto_send_bills?: boolean };
 
 export async function QuickBooksSection({ isOwner, params }: { isOwner: boolean; params: Record<string, string | undefined> }) {
   const supabase = await createClient();
@@ -54,7 +54,7 @@ export async function QuickBooksSection({ isOwner, params }: { isOwner: boolean;
       {st.connected ? (
         <>
           <p className="small muted" style={{ margin: 0 }}>
-            Connected {date(st.connected_at)} (company {st.realm_id}).
+            Connected {date(st.connected_at)} (company {st.realm_id}). Automatic sending is {st.auto_send_bills ? "on" : "off"}.
             {st.refresh_expires_at ? ` Reconnect before ${date(st.refresh_expires_at)}.` : ""}
           </p>
           {isOwner && (
@@ -71,6 +71,10 @@ export async function QuickBooksSection({ isOwner, params }: { isOwner: boolean;
               <form action={saveQboSettings} className="row">
                 <label>Expense account for sub bills<input name="expense_account" defaultValue={st.expense_account} /></label>
                 <label>Product/service for client invoices<input name="income_item" defaultValue={st.income_item} /></label>
+                <label className="check">
+                  <input type="checkbox" name="auto_send_bills" defaultChecked={!!st.auto_send_bills} />
+                  Send each sub bill to QuickBooks when I approve it (turn on after a test bill looks right)
+                </label>
                 <button className="btn">Save</button>
               </form>
               <form action={disconnectQbo}><button className="btn danger small">Disconnect</button></form>

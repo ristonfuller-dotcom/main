@@ -1,6 +1,6 @@
 import "server-only";
 import crypto from "crypto";
-import { billPayload, invoicePayload, qboClient, type BillInput, type InvoiceInput } from "./qbo";
+import { billPayload, invoicePayload, qboClient, qboConfig, type BillInput, type InvoiceInput } from "./qbo";
 import type { createClient } from "./supabase/server";
 import { todayLocal } from "./format";
 import { paymentFromQbo, paymentsByBill, type QboBillPayment, type SubPaySetup } from "./ach";
@@ -103,23 +103,23 @@ export async function gatherInvoices(supabase: DB, onlyUnsent: boolean): Promise
   });
 }
 
-/** Sends everything not sent yet. Returns counts and the first error, if any. */
-export async function sendAllToQuickBooks(supabase: DB): Promise<{ bills: number; invoices: number; errors: string[]; paidBills: number; paidInvoices: number }> {
-  const qb = await qboClient(supabase);
-  const errors: string[] = [];
-  const record = async (entity: string, localId: string, qboId: string | null, error: string | null) => {
-    const res = await supabase.from("qbo_links").upsert(
-      { entity, local_id: localId, qbo_id: qboId, synced_at: new Date().toISOString(), error },
-      { onConflict: "entity,local_id" },
-    );
-    return res.error?.message ?? null;
-  };
-  // Made in QuickBooks but not marked sent here: the next send would make it again. Stop and say so.
-  const unlinked = (what: string, qboId: string, why: string) =>
-    `${what} was made in QuickBooks (#${qboId}) but Job Manager couldn't mark it sent (${why}). Sending stopped so nothing is made twice. Check QuickBooks before sending again.`;
+async function record(supabase: DB, entity: string, localId: string, qboId: string | null, error: string | null) {
+  const res = await supabase.from("qbo_links").upsert(
+    { entity, local_id: localId, qbo_id: qboId, synced_at: new Date().toISOString(), error },
+    { onConflict: "entity,local_id" },
+  );
+  return res.error?.message ?? null;
+}
 
+// Made in QuickBooks but not marked sent here: the next send would make it again. Stop and say so.
+const unlinked = (what: string, qboId: string, why: string) =>
+  `${what} was made in QuickBooks (#${qboId}) but Job Manager couldn't mark it sent (${why}). Sending stopped so nothing is made twice. Check QuickBooks before sending again.`;
+
+/** Sends approved bills not sent yet: all of them, or only the ones in `only`. `stopped` means don't send anything more. */
+async function sendBills(supabase: DB, qb: Awaited<ReturnType<typeof qboClient>>, only?: string[]): Promise<{ bills: number; errors: string[]; stopped: boolean }> {
+  const errors: string[] = [];
   let bills = 0;
-  const billList = await gatherBills(supabase, true);
+  const billList = (await gatherBills(supabase, true)).filter((b) => !only || only.includes(b.id));
   if (billList.length) {
     const accountId = await qb.byName("Account", qb.conn.expense_account);
     for (const b of billList) {
@@ -135,17 +135,54 @@ export async function sendAllToQuickBooks(supabase: DB): Promise<{ bills: number
         qboId = r.Bill.Id;
       } catch (e) {
         errors.push(`${b.vendor} ${b.docNumber ?? ""}: ${(e as Error).message}`);
-        await record("sub_invoice", b.id, null, (e as Error).message);
+        await record(supabase, "sub_invoice", b.id, null, (e as Error).message);
         continue;
       }
       bills++;
-      const failed = await record("sub_invoice", b.id, qboId, null);
+      const failed = await record(supabase, "sub_invoice", b.id, qboId, null);
       if (failed) {
         errors.push(unlinked(`${b.vendor} ${b.docNumber ?? ""}`.trim(), qboId, failed));
-        return { bills, invoices: 0, errors, paidBills: 0, paidInvoices: 0 };
+        return { bills, errors, stopped: true };
       }
     }
   }
+  return { bills, errors, stopped: false };
+}
+
+/**
+ * Right after the owner approves bills: send just those, if automatic sending is on.
+ * Returns a short line to show, or null when it's off. Never throws: the approval
+ * already happened, and a bill that didn't go stays in the waiting list to send again.
+ */
+export async function autoSendBills(supabase: DB, ids: string[], isOwner: boolean): Promise<{ note: string; ok: boolean } | null> {
+  try {
+    const config = qboConfig();
+    if (!config || config.sandbox || !ids.length) return null;
+    const { data } = await supabase.rpc("qbo_status");
+    if (!(data as { auto_send_bills?: boolean } | null)?.auto_send_bills) return null;
+    // Only an owner may use the saved QuickBooks sign-in.
+    if (!isOwner) return { ok: true, note: "An owner still needs to send it to QuickBooks from Bills." };
+    const r = await sendBills(supabase, await qboClient(supabase), ids);
+    if (r.errors.length) return { ok: false, note: `Approved, but it didn't all reach QuickBooks: ${r.errors.slice(0, 2).join(" · ")}` };
+    return { ok: true, note: r.bills === 1 ? "Sent to QuickBooks." : `Sent ${r.bills} bills to QuickBooks.` };
+  } catch (e) {
+    return { ok: false, note: `Approved, but it didn't reach QuickBooks: ${(e as Error).message} You can send it again from Bills.` };
+  }
+}
+
+/** For a bill rejected after approval: what to do about the copy in QuickBooks, or null if it never went. */
+export async function sentToQuickBooks(supabase: DB, id: string): Promise<string | null> {
+  const { data, error } = await supabase.from("qbo_links").select("qbo_id").eq("entity", "sub_invoice").eq("local_id", id);
+  if (error) return "Couldn't check whether it's in QuickBooks. Look there, and delete the bill if you find it.";
+  return data?.some((r) => r.qbo_id) ? "This bill is already in QuickBooks. Delete it there so it doesn't get paid." : null;
+}
+
+/** Sends everything not sent yet. Returns counts and the first error, if any. */
+export async function sendAllToQuickBooks(supabase: DB): Promise<{ bills: number; invoices: number; errors: string[]; paidBills: number; paidInvoices: number }> {
+  const qb = await qboClient(supabase);
+  const sent = await sendBills(supabase, qb);
+  const { bills, errors } = sent;
+  if (sent.stopped) return { bills, invoices: 0, errors, paidBills: 0, paidInvoices: 0 };
 
   let invoices = 0;
   const invList = await gatherInvoices(supabase, true);
@@ -163,11 +200,11 @@ export async function sendAllToQuickBooks(supabase: DB): Promise<{ bills: number
         qboId = r.Invoice.Id;
       } catch (e) {
         errors.push(`Invoice ${i.docNumber}: ${(e as Error).message}`);
-        await record("client_invoice", i.id, null, (e as Error).message);
+        await record(supabase, "client_invoice", i.id, null, (e as Error).message);
         continue;
       }
       invoices++;
-      const failed = await record("client_invoice", i.id, qboId, null);
+      const failed = await record(supabase, "client_invoice", i.id, qboId, null);
       if (failed) {
         errors.push(unlinked(`Invoice ${i.docNumber}`, qboId, failed));
         return { bills, invoices, errors, paidBills: 0, paidInvoices: 0 };

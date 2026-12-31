@@ -86,9 +86,15 @@ export async function saveConnection(supabase: DB, code: string, realmId: string
   const c = qboConfig();
   if (!c) throw new Error("QuickBooks is not set up yet.");
   const t = await tokenRequest({ grant_type: "authorization_code", code, redirect_uri: c.redirectUri });
+  // A different company starts with automatic sending off, until a test bill is checked there.
+  const { data: before } = await supabase.from("qbo_connection").select("realm_id").maybeSingle();
+  const sameCompany = before?.realm_id === realmId;
   const { error } = await supabase
     .from("qbo_connection")
-    .upsert({ id: true, realm_id: realmId, ...tokenRow(t), connected_at: new Date().toISOString() }, { onConflict: "id" });
+    .upsert(
+      { id: true, realm_id: realmId, ...tokenRow(t), connected_at: new Date().toISOString(), ...(sameCompany ? {} : { auto_send_bills: false }) },
+      { onConflict: "id" },
+    );
   if (error) throw new Error(error.message);
 }
 

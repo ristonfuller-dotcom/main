@@ -22,7 +22,7 @@ export async function saveQboSettings(fd: FormData) {
   const supabase = await createClient();
   const { error } = await supabase
     .from("qbo_connection")
-    .update({ expense_account: text(fd, "expense_account") ?? "", income_item: text(fd, "income_item") ?? "" })
+    .update({ expense_account: text(fd, "expense_account") ?? "", income_item: text(fd, "income_item") ?? "", auto_send_bills: fd.get("auto_send_bills") === "on" })
     .eq("id", true);
   back(error ? `qbo_error=${encodeURIComponent(error.message)}` : "qbo=saved");
 }
