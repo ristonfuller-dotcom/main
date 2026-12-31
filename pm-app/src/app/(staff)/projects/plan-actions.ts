@@ -55,7 +55,8 @@ export async function makeFromPlans(fd: FormData) {
   const supabase = await createClient();
   const { data: read } = await supabase.from("plan_reads").select("result").eq("id", readId).eq("project_id", projectId).eq("status", "ready").maybeSingle();
   if (!read) go(path, { error: "Those drafts are gone. Read the plans again." });
-  const line = (k: string) => (text(fd, k) ?? "").replace(/\s+/g, " ").slice(0, 600);
+  const line = (k: string) => (text(fd, k) ?? "").replace(/\s+/g, " ").slice(0, 1000);
+  const sizes = line("sizes");
   const picks: PlanPick[] = [];
   (read!.result as PlanResult).trades.forEach((t, ti) => {
     if (fd.get(`t_${ti}`) !== "on") return;
@@ -70,7 +71,7 @@ export async function makeFromPlans(fd: FormData) {
     });
     const gaps = t.gaps.flatMap((_, i) => (fd.get(`g_${ti}_${i}`) === "on" ? [line(`y_${ti}_${i}`)] : [])).filter(Boolean);
     const past = Array.from({ length: MAX_PAST_ITEMS }, (_, i) => (fd.get(`p_${ti}_${i}`) === "on" ? line(`q_${ti}_${i}`) : "")).filter(Boolean);
-    picks.push({ trade: t.trade, title: t.title, summary: line(`s_${ti}`), items, gaps, checklist, past });
+    picks.push({ trade: t.trade, title: t.title, summary: line(`s_${ti}`), items, gaps, checklist, past, notes: line(`n_${ti}`), sizes });
   });
   if (!picks.length) go(path, { error: "Tick at least one trade." });
   const empty = picks.find((p) => !p.items.length && !p.gaps.length && !p.past?.length);

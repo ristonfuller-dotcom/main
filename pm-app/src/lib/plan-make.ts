@@ -7,7 +7,7 @@ import { asUser } from "@/lib/local/db";
 import { checklistFor, tradeMatches } from "./trades";
 import { newLabels, packageText, tradeKey } from "./plan-scopes";
 
-export type PlanPick = { trade: string; title: string; summary: string; items: string[]; gaps: string[]; checklist: string[]; past?: string[] };
+export type PlanPick = { trade: string; title: string; summary: string; items: string[]; gaps: string[]; checklist: string[]; past?: string[]; notes?: string; sizes?: string };
 export type Made = { added: string[]; joined: string[]; skipped: string[]; invited: number };
 
 export async function makePackages(
@@ -36,7 +36,7 @@ export async function makePackages(
         out.skipped.push(p.title);
         continue;
       }
-      const text = packageText(p.summary, p.items, p.gaps, p.past);
+      const text = packageText(p);
       let scopeId: string;
       if (draft) {
         // Never write over what's there: the plan items go underneath.

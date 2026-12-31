@@ -157,10 +157,17 @@ function Drafts({ read, projectId, docIds, scopes, jobs, packages, buildingType 
       <form action={makeFromPlans}>
         <input type="hidden" name="project_id" value={projectId} />
         <input type="hidden" name="read_id" value={read.id} />
+        {(read.result!.sizes ?? []).length > 0 && (
+          <section className="card plan-trade">
+            <label>Building sizes on the plans, sent at the top of every package
+              <textarea name="sizes" rows={2} defaultValue={read.result!.sizes!.join("; ")} />
+            </label>
+          </section>
+        )}
         {trades.map((t, ti) => {
           const st = state(t.trade);
           const locked = st === "used" || st === "out";
-          const flagged = t.items.filter((i) => i.basis === "not_shown" || i.basis === "counted" || needsLook(i)).length;
+          const flagged = t.items.filter((i) => i.basis === "counted" || needsLook(i)).length;
           const past = locked ? [] : pastItems(t.trade, [...t.items.map((i) => i.text), ...t.gaps], packages);
           return (
             <section key={t.trade} className="card plan-trade">
@@ -183,9 +190,20 @@ function Drafts({ read, projectId, docIds, scopes, jobs, packages, buildingType 
                         <div>
                           <textarea name={`x_${ti}_${n}`} rows={2} defaultValue={itemLine(i)} aria-label="Scope line" />
                           <div className="row plan-flags">{flags(i)}</div>
+                          {(i.detail ?? []).length > 0 && (
+                            <details className="small muted">
+                              <summary>What this line covers ({i.detail!.length})</summary>
+                              <ul style={{ margin: 0, paddingLeft: "1.25rem" }}>{i.detail!.map((d, k) => <li key={k}>{d}</li>)}</ul>
+                            </details>
+                          )}
                         </div>
                       </div>
                     ))}
+                    {(t.notes ?? []).length > 0 && (
+                      <label className="small">Notes, sent as one line
+                        <textarea name={`n_${ti}`} rows={2} defaultValue={t.notes!.join("; ")} />
+                      </label>
+                    )}
                     {t.gaps.length > 0 && (
                       <>
                         <strong className="small">Not on the plans. Tick any you want the subs to see.</strong>
