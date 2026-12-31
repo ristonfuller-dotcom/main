@@ -450,6 +450,10 @@ begin
     || 'Job: ' || v_job.name || E'\n'
     || 'Property: ' || v_property || E'\n'
     || 'Contract: ' || v_c.title || E'\n'
+    -- Where this bill sits in the contract. The final waivers say it in their first part.
+    || case when v_inv.is_final then '' else
+         'Contract amount, with change orders: ' || public.money_text(v_contract) || E'\n'
+         || 'Paid on it so far, not counting this payment: ' || public.money_text(v_before) || E'\n' end
     || case when v_inv.is_retainage_release then 'Invoice: retainage release dated ' else 'Invoice: ' || coalesce('#' || nullif(trim(v_inv.invoice_no), ''), '(no number)') || ' dated ' end
       || to_char(v_inv.invoice_date, 'FMMonth FMDD, YYYY') || E'\n'
     || 'This payment: ' || public.money_text(v_pay)

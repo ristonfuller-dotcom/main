@@ -912,5 +912,7 @@ form[aria-busy="true"] button, form[aria-busy="true"] .btn { opacity: 0.6; curso
 .plan-item > input { margin-top: 0.7rem; }
 /* Grows to fit the line, so nothing is hidden on a phone. */
 .plan-trade textarea { width: 100%; min-height: 0; field-sizing: content; }
+.past-costs ul { margin: 0.25rem 0 0; padding-left: 1.25rem; }
+.past-costs li { margin-bottom: 0.35rem; }
 .plan-flags { gap: 0.35rem; margin-top: 0.25rem; }
 .plan-flags .badge { white-space: normal; }
