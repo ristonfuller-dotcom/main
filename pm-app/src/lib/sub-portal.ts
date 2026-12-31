@@ -37,6 +37,8 @@ export const loadPortal = cache(async () => {
       supabase.rpc("sub_changes_to_answer"),
     ]);
   const cs = (contracts ?? []) as Subcontract[];
+  // Won = a contract, or a bid picked while the office still fills the contract in.
+  const hasWon = cs.length > 0 || ((bids ?? []) as PortalBid[]).some((b) => b.status === "awarded");
   const inv = (invoices ?? []) as SubInvoice[];
   const jobName = new Map(((jobs as { id: string; name: string }[] | null) ?? []).map((j) => [j.id, j.name]));
   const myBid = new Map(((bids ?? []) as PortalBid[]).map((b) => [b.scope_id, b]));
@@ -86,6 +88,9 @@ export const loadPortal = cache(async () => {
       email: (sub?.email as string | null) ?? null,
     },
     paper,
+    /** Missing paperwork locks invoices, and they've won work to invoice. Subs who are only bidding aren't nagged. */
+    billingLocked: paper.blocked && hasWon,
+    hasWon,
     today: todayLocal(),
     jobName,
     contractTitle,

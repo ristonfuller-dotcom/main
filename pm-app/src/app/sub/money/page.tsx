@@ -43,7 +43,7 @@ export default async function SubMoneyPage({ searchParams }: { searchParams: Pro
 
       <section className="card stack" id="invoice">
         <h2 style={{ margin: 0 }}>Send an invoice</h2>
-        {p.paper.blocked ? (
+        {p.billingLocked ? (
           <div className="banner-bad" style={{ margin: 0 }}>
             <div className="banner-title">🔒 Locked: your paperwork isn&apos;t up to date</div>
             <div>Still needed: {p.paper.missing.join("; ")}. Fix it and this form opens right away.</div>

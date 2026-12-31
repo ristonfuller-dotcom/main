@@ -14,7 +14,7 @@ export default async function SubLayout({ children }: { children: React.ReactNod
     { href: "/sub/bids", label: "Bids", count: p.toBid.length },
     { href: "/sub/jobs", label: "Jobs", count: p.toSign.length + p.changes.length },
     { href: "/sub/money", label: "Money", count: p.waivers.length + p.rejected.length },
-    { href: "/sub/paperwork", label: p.paper.blocked ? "Paperwork 🔒" : "Paperwork", count: p.paper.blocked ? 1 : 0 },
+    { href: "/sub/paperwork", label: p.billingLocked ? "Paperwork 🔒" : "Paperwork", count: p.billingLocked ? 1 : 0 },
     { href: "/sub/schedule", label: "Schedule" },
   ];
   return (
@@ -22,7 +22,7 @@ export default async function SubLayout({ children }: { children: React.ReactNod
       {/* The signed-in sub's own company name, not ours */}
       <SideNav brand={p.subName} home="/sub" main={main} more={[]} who={p.me.email} />
       <main className="page">
-        <PaperworkBanner status={p.paper} />
+        {p.hasWon && <PaperworkBanner status={p.paper} />}
         {children}
         {(p.company.phone || p.company.email) && (
           <p className="small muted no-print sub-help">

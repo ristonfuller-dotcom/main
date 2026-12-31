@@ -41,7 +41,9 @@ export default async function SubPaperworkPage({ searchParams }: { searchParams:
       <h1>Paperwork</h1>
       {error && <p className="error">{error}</p>}
       {registered && <p className="success">Thanks, saved. It goes on your next contract.</p>}
-      {saved && (p.paper.blocked ? (
+      {saved && (p.paper.blocked && !p.hasWon ? (
+        <p className="success">Saved. Before your first invoice we&apos;ll still need: {p.paper.missing.join("; ")}.</p>
+      ) : p.paper.blocked ? (
         <p className="error">Saved, but invoices are still locked. Still needed: {p.paper.missing.join("; ")}.</p>
       ) : (
         <p className="success">Thanks, your paperwork is saved. You can send invoices.</p>
