@@ -593,6 +593,11 @@ input, select, textarea { border: 1.5px solid #9a9993; border-radius: 3px; }
 .wc-pick { border: 0; margin: 0; padding: 0; min-width: 0; }
 .wc-pick legend { padding: 0; margin-bottom: 0.4rem; }
 .wc-pick label.check { align-items: flex-start; font-weight: 400; }
+/* A certificate box: the file sits beside its date, and what we read off it goes across the whole row below. */
+.cert-file { display: contents; }
+.form-grid:has(> .cert-file) { grid-auto-flow: dense; }
+.cert-note { grid-column: 1 / -1; }
+.cert-note:empty { position: absolute; }
 .wc-pick:not(:has(input[value="same"]:checked, input[value="separate"]:checked)) .wc-more { display: none; }
 .wc-pick:not(:has(input[value="separate"]:checked)) .wc-file { display: none; }
 a.sub-money { color: inherit; text-decoration: none; margin-bottom: 1rem; }

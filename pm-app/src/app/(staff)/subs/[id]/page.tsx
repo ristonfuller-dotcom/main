@@ -8,6 +8,7 @@ import { payBlockers } from "@/lib/pay-check";
 import { BillFields } from "@/components/BillFields";
 import { SubInvoiceTable } from "@/components/SubInvoiceTable";
 import { docsForInvoices } from "@/lib/files";
+import { CertificateFile } from "@/components/CertificateFile";
 import { vendorKey } from "@/lib/vendors";
 import { loadScorecardData, scorecards } from "@/lib/scorecard";
 import { ScorecardCard } from "@/components/Scorecard";
@@ -128,10 +129,10 @@ export default async function SubPage({ params, searchParams }: { params: Promis
               that section has a policy number and dates. If it&apos;s blank, tick &quot;No employees&quot; or ask for their separate certificate.
             </p>
             <div className="form-grid">
+              <CertificateFile name="insurance_file" kind="insurance" label="Insurance certificate (PDF fills in the dates)" />
               <label>Liability insurance good until<input type="date" name="insurance_expires" defaultValue={ins ?? ""} /></label>
-              <label>Insurance certificate (PDF)<input type="file" name="insurance_file" accept="application/pdf,image/jpeg,image/png" /></label>
+              <CertificateFile name="workers_comp_file" kind="workers_comp" label="Separate workers comp certificate, if there is one" />
               <label>Workers comp good until<input type="date" name="workers_comp_expires" defaultValue={wc ?? ""} /></label>
-              <label>Separate workers comp certificate, if there is one<input type="file" name="workers_comp_file" accept="application/pdf,image/jpeg,image/png" /></label>
               <label className="row" style={{ flexDirection: "row", fontWeight: 400 }}><input type="checkbox" name="workers_comp_exempt" defaultChecked={!!sub.workers_comp_exempt} /> No employees (doesn&apos;t need workers comp)</label>
               <label>Contractor license #<input name="license_no" defaultValue={(sub.license_no as string) ?? ""} /></label>
               <label>W-9 (PDF)<input type="file" name="w9_file" accept="application/pdf,image/jpeg,image/png" /></label>
