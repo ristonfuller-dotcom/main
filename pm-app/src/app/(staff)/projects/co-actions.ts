@@ -27,6 +27,7 @@ function fields(fd: FormData) {
     price_change: num(fd, "price_change"),
     subcontract_id: text(fd, "subcontract_id"),
     sub_change: num(fd, "sub_change"),
+    before_task_id: text(fd, "before_task_id"),
     days_change: Math.round(num(fd, "days_change")),
   };
 }

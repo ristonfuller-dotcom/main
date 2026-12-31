@@ -4,12 +4,13 @@ import { date, localDate, todayLocal } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
 import type { TodoRow } from "@/lib/todo-list";
 import { buyerGap, reportedAfter, saleEnd, saleName, warrantyEnd, warrantyStatus, type WarrantySale } from "@/lib/warranty";
+import { clientFeaturesOn } from "@/lib/settings";
 import { ProjectHeader } from "@/components/ProjectHeader";
 import { addWarrantyItems, deleteSale, deleteWarrantyItem, saveSale, saveWarrantyItem, setWarrantyDates, setWarrantyDone } from "../../warranty-actions";
 
 export const metadata = { title: "Warranty" };
 
-type Repair = TodoRow & { reported_on: string | null; done_by_name: string | null; warranty_sale_id: string | null };
+type Repair = TodoRow & { owner_added?: boolean; notes?: string | null; reported_on: string | null; done_by_name: string | null; warranty_sale_id: string | null };
 type Sub = { id: string; name: string };
 
 /** Who fixes it: the subs who worked on this job come first, with what they did. */
@@ -37,13 +38,22 @@ function SaleSelect({ sales, value }: { sales: WarrantySale[]; value?: string | 
   );
 }
 
-function SaleFields({ sale }: { sale?: WarrantySale }) {
+function SaleFields({ sale, clients }: { sale?: WarrantySale & { client_id?: string | null }; clients: Sub[] | null }) {
   return (
     <div className="row">
       <label>Unit (blank = whole building)<input name="unit" defaultValue={sale?.unit ?? ""} placeholder="Unit 2" /></label>
       <label>Buyer<input name="buyer" defaultValue={sale?.buyer ?? ""} /></label>
       <label>Closed on<input name="closed_on" type="date" required defaultValue={sale?.closed_on ?? ""} /></label>
       <label>Ends (blank = one year)<input name="ends_on" type="date" defaultValue={sale?.ends_on ?? ""} /></label>
+      {clients ? (
+        <label>
+          Show it in the portal to
+          <select name="client_id" defaultValue={sale?.client_id ?? ""}>
+            <option value="">Nobody yet</option>
+            {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+        </label>
+      ) : null}
     </div>
   );
 }
@@ -57,18 +67,21 @@ export default async function WarrantyPage({ params, searchParams }: { params: P
   const supabase = await createClient();
   const { data: project } = await supabase.from("projects").select("id, name, warranty_start, warranty_end").eq("id", id).maybeSingle();
   if (!project) notFound();
-  const [{ data: rows }, { data: subs }, { data: contracts }, { data: saleRows }] = await Promise.all([
+  const [{ data: rows }, { data: subs }, { data: contracts }, { data: saleRows }, { data: clientRows }, clientsOn] = await Promise.all([
     supabase.from("todos").select("*").eq("project_id", id).eq("kind", "warranty").order("created_at"),
     supabase.from("subs").select("id, name").order("name"),
     supabase.from("subcontracts").select("sub_id, title").eq("project_id", id).order("created_at"),
-    supabase.from("warranty_sales").select("id, unit, buyer, closed_on, ends_on").eq("project_id", id).order("closed_on"),
+    supabase.from("warranty_sales").select("id, unit, buyer, closed_on, ends_on, client_id").eq("project_id", id).order("closed_on"),
+    supabase.from("clients").select("id, name").order("name"),
+    clientFeaturesOn(),
   ]);
+  const clients = clientsOn ? ((clientRows ?? []) as Sub[]) : null;
   const start = (project.warranty_start as string | null) ?? null;
   const today = todayLocal();
   const typedEnd = (project.warranty_end as string | null) ?? null;
   const subsEnd = warrantyEnd(start, typedEnd);
   const status = warrantyStatus(start, subsEnd, today);
-  const sales = (saleRows ?? []) as WarrantySale[];
+  const sales = (saleRows ?? []) as (WarrantySale & { client_id: string | null })[];
   const saleOf = new Map(sales.map((s) => [s.id, s]));
   const all = (rows ?? []) as Repair[];
   const open = all.filter((t) => !t.done_at);
@@ -100,12 +113,13 @@ export default async function WarrantyPage({ params, searchParams }: { params: P
         </form>
         <div className="grow">
           <div className="todo-title">{t.title}</div>
+          {t.owner_added && t.notes ? <div className="small" style={{ whiteSpace: "pre-wrap" }}>{t.notes}</div> : null}
           <div className="small muted">
             {[
               sale && saleName(sale),
               t.location,
               t.assigned_sub_id ? `With ${subName.get(t.assigned_sub_id) ?? "a sub"}` : "With us",
-              t.reported_on && `Reported ${date(t.reported_on)}`,
+              t.reported_on && `Reported ${date(t.reported_on)}${t.owner_added ? " by the buyer" : ""}`,
               t.done_at && `Fixed ${date(localDate(t.done_at))}${t.done_by_name ? ` by ${t.done_by_name}` : ""}`,
             ].filter(Boolean).join(" · ")}
             {after && <> <span className="badge declined">{after}</span></>}
@@ -167,13 +181,13 @@ export default async function WarrantyPage({ params, searchParams }: { params: P
                 <strong>{saleName(s)}</strong>
                 <span className={`badge ${BADGE[st.state]}`}>{st.text}</span>
               </div>
-              <div className="small muted">Closed {date(s.closed_on)}</div>
+              <div className="small muted">Closed {date(s.closed_on)}{s.client_id && clients ? ` · ${clients.find((c) => c.id === s.client_id)?.name ?? "The buyer"} sees these dates in their portal and can report problems` : ""}</div>
               {gap && <div className="small late">{gap}</div>}
               <details className="small">
                 <summary>Change</summary>
                 <form action={saveSale} className="stack" style={{ marginTop: "0.5rem" }}>
                   <input type="hidden" name="project_id" value={id} /><input type="hidden" name="id" value={s.id} />
-                  <SaleFields sale={s} />
+                  <SaleFields sale={s} clients={clients} />
                   <div className="row">
                     <button className="btn small primary">Save</button>
                     <button className="btn small danger" formAction={deleteSale} formNoValidate>Delete</button>
@@ -187,8 +201,8 @@ export default async function WarrantyPage({ params, searchParams }: { params: P
           <summary>Add a sale</summary>
           <form action={saveSale} className="stack" style={{ marginTop: "0.5rem" }}>
             <input type="hidden" name="project_id" value={id} />
-            <SaleFields />
-            <p className="small muted" style={{ margin: 0 }}>A buyer&apos;s year starts the day they close. Add one per unit if units sell separately.</p>
+            <SaleFields clients={clients} />
+            <p className="small muted" style={{ margin: 0 }}>A buyer&apos;s year starts the day they close. Add one per unit if units sell separately.{clients ? " Pick who sees it and that buyer gets a Warranty page in the owner portal. Add them under More > Clients first, and invite them from there." : ""}</p>
             <div><button className="btn primary">Add sale</button></div>
           </form>
         </details>

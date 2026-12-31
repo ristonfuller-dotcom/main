@@ -1,6 +1,7 @@
 import { round2 } from "./estimate-math";
-import { date as fmtDate, money } from "./format";
+import { date as fmtDate, money, todayLocal } from "./format";
 import { finishOf, stepsDone, type OwnerTask } from "./owner-schedule";
+import { walkReady, type WalkItem, type Walkthrough, type WalkthroughRow } from "./owner-walkthrough";
 import type { createClient } from "./supabase/server";
 
 type DB = Awaited<ReturnType<typeof createClient>>;
@@ -46,6 +47,8 @@ export type PortalCO = {
   id: string; project_id: string; number: number; title: string; description: string | null; price_change: number;
   days_change: number; status: "sent" | "approved" | "declined" | "void"; sent_at: string | null; approved_at: string | null;
   approved_by_name: string | null;
+  /** When the work it changes starts, and whether it already has: too late to sign then. */
+  work_starts?: string | null; work_started?: boolean;
 };
 
 export type OwnerRequest = {
@@ -86,11 +89,11 @@ export type MoneyBox = {
  */
 export function moneyBox(
   contractPrice: number | null,
-  cos: Pick<PortalCO, "price_change" | "status">[],
+  cos: Pick<PortalCO, "price_change" | "status" | "work_started">[],
   invoices: { total: number; paid: number; status: string }[],
 ): MoneyBox {
   const approved = cos.filter((c) => c.status === "approved");
-  const pending = cos.filter((c) => c.status === "sent");
+  const pending = cos.filter(canSign);
   const approvedChanges = round2(approved.reduce((s, c) => s + Number(c.price_change), 0));
   const current = contractPrice == null ? null : round2(Number(contractPrice));
   const live = invoices.filter((i) => i.status !== "void" && i.status !== "draft");
@@ -121,6 +124,9 @@ export function runningTotals(original: number | null, cos: Pick<PortalCO, "id" 
   return out;
 }
 
+/** Sent, and still in time to sign: the work it changes hasn't started. */
+export const canSign = (c: Pick<PortalCO, "status" | "work_started">) => c.status === "sent" && !c.work_started;
+
 export type NeedsYou = { key: string; label: string; detail: string; href: string; button: string; projectId: string };
 
 export type OwnerJob = {
@@ -142,6 +148,7 @@ export type OwnerJob = {
   openSelections: number;
   selections: number;
   money: MoneyBox;
+  walk: Walkthrough | null;
   steps: { done: number; total: number } | null;
   /** Last date on the schedule they were sent, else the contract's finish. */
   finish: { date: string; from: "schedule" | "contract" } | null;
@@ -163,13 +170,13 @@ export function contractFinish(finish: string | null | undefined, cos: Pick<Port
 export async function loadOwnerJobs(supabase: DB, previewProject?: string): Promise<OwnerJob[]> {
   const only = previewProject;
   const projects = supabase.from("projects").select("id, name, address, status, contract_price, estimates(id, title, version, status, sent_at)");
-  const [{ data: projData }, { data: coData }, { data: invData }, { data: selData }, { data: taskData }, { data: conData }, { data: reqData }, { data: updData }, { data: docData }] =
+  const [{ data: projData }, { data: coData }, { data: invData }, { data: selData }, { data: taskData }, { data: conData }, { data: reqData }, { data: updData }, { data: docData }, { data: walkData }, { data: walkItems }, { data: startData }] =
     await Promise.all([
       (only ? projects.eq("id", only) : projects).order("created_at", { ascending: false }),
       only
         ? supabase
             .from("change_orders")
-            .select("id, project_id, number, title, description, price_change, sub_change, days_change, status, sent_at, approved_at, approved_by_name")
+            .select("id, project_id, number, title, description, price_change, sub_change, days_change, status, sent_at, approved_at, approved_by_name, before_task_id")
             .eq("project_id", only)
             .order("number")
         : supabase.rpc("client_change_orders"),
@@ -184,6 +191,10 @@ export async function loadOwnerJobs(supabase: DB, previewProject?: string): Prom
         .select("id, project_id, content_type, created_at, owner_update_id")
         .eq("shared_with_client", true)
         .order("created_at", { ascending: false }),
+      supabase.from("owner_walkthroughs").select("project_id, walk_on, ready_at, signed_at, signed_name, signed_items"),
+      supabase.rpc("owner_walkthrough_view", only ? { p_project: only } : {}),
+      // Owners get these dates from client_change_orders().
+      only ? supabase.from("schedule_tasks").select("id, start_date, status").eq("project_id", only) : Promise.resolve({ data: [] }),
     ]);
   const invs = (invData ?? []) as { id: string; project_id: string; number: number; invoice_date: string; due_date: string | null; status: string }[];
   const invIds = invs.map((i) => i.id);
@@ -202,6 +213,13 @@ export async function loadOwnerJobs(supabase: DB, previewProject?: string): Prom
       (c.status === "sent" || c.status === "approved" || c.sent_at) &&
       !(Number(c.price_change) === 0 && Number(c.sub_change ?? 0) !== 0 && !c.sent_at),
   );
+  const starts = new Map(((startData ?? []) as { id: string; start_date: string | null; status: string }[]).map((t) => [t.id, t]));
+  if (only) for (const c of cos as (PortalCO & { before_task_id?: string | null })[]) {
+    const t = c.before_task_id ? starts.get(c.before_task_id) : undefined;
+    const sent = ((taskData ?? []) as OwnerTask[]).find((x) => x.id === t?.id);
+    c.work_starts = sent ? sent.start_date : (t?.start_date ?? null);
+    c.work_started = !!t && t.status !== "not_started";
+  }
   const sels = (selData ?? []) as { project_id: string; status: string }[];
   const tasks = (taskData ?? []) as OwnerTask[];
   const updates = (updData ?? []) as Omit<OwnerUpdate, "photos">[];
@@ -211,6 +229,7 @@ export async function loadOwnerJobs(supabase: DB, previewProject?: string): Prom
   const contracts = (conData ?? []) as OwnerContract[];
   const reqs = (reqData ?? []) as OwnerRequest[];
 
+  const today = todayLocal();
   return ((projData ?? []) as (Pick<OwnerJob, "id" | "name" | "address" | "status" | "contract_price" | "estimates">)[]).map((p) => {
     const myCos = cos.filter((c) => c.project_id === p.id);
     const myInvs = invs
@@ -229,6 +248,11 @@ export async function loadOwnerJobs(supabase: DB, previewProject?: string): Prom
     const schedFinish = myTasks.some((t) => t.state !== "done" && !t.end_date) ? null : finishOf(myTasks);
     const conFinish = contractFinish(contract?.finish_date, myCos);
 
+    const row = ((walkData ?? []) as WalkthroughRow[]).find((w) => w.project_id === p.id);
+    const walk: Walkthrough | null = row
+      ? { ...row, items: ((walkItems ?? []) as (WalkItem & { project_id: string })[]).filter((t) => t.project_id === p.id) }
+      : null;
+
     const needs: NeedsYou[] = [];
     if (contract && contract.sent_at && !contract.signed_at) {
       needs.push({ key: `c-${contract.id}`, projectId: p.id, label: "Your contract is ready to sign", detail: `${KIND_LABEL[contract.kind]}${contract.amount > 0 ? `, ${fmt(contract.amount)}` : ""}`, href: `/portal/contract/${contract.id}`, button: "Read and sign" });
@@ -238,12 +262,15 @@ export async function loadOwnerJobs(supabase: DB, previewProject?: string): Prom
         needs.push({ key: `e-${e.id}`, projectId: p.id, label: `Proposal: ${e.title}`, detail: "Ready for your signature", href: `/portal/estimates/${e.id}`, button: "Review and sign" });
       }
     }
-    for (const c of myCos.filter((c) => c.status === "sent")) {
+    for (const c of myCos.filter(canSign)) {
       const days = c.days_change ? `, ${c.days_change > 0 ? "+" : ""}${c.days_change} days` : "";
-      needs.push({ key: `co-${c.id}`, projectId: p.id, label: `Change order #${c.number}: ${c.title}`, detail: `${c.price_change >= 0 ? "+" : ""}${fmt(c.price_change)}${days}`, href: `/portal/change-orders/${c.id}`, button: "Review and sign" });
+      needs.push({ key: `co-${c.id}`, projectId: p.id, label: `Change order #${c.number}: ${c.title}`, detail: `${c.price_change >= 0 ? "+" : ""}${fmt(c.price_change)}${days}. Sign before the work starts${c.work_starts && c.work_starts >= today ? ` on ${shortDate(c.work_starts)}` : ""}.`, href: `/portal/change-orders/${c.id}`, button: "Review and sign" });
     }
     for (const i of myInvs.filter((i) => i.status === "sent" && i.balance > 0)) {
       needs.push({ key: `i-${i.id}`, projectId: p.id, label: `Invoice #${i.number}`, detail: `${fmt(i.balance)} due${i.due_date ? ` ${shortDate(i.due_date)}` : ""}`, href: `/portal/invoices/${i.id}`, button: "View invoice" });
+    }
+    if (walk && walkReady(walk)) {
+      needs.push({ key: `w-${p.id}`, projectId: p.id, label: "Your walk-through list is finished", detail: "Look it over and sign off", href: "/portal/walk-through", button: "Check the list" });
     }
     if (openSelections) {
       needs.push({ key: `s-${p.id}`, projectId: p.id, label: `${openSelections} selection${openSelections === 1 ? "" : "s"} to pick`, detail: "Finishes and fixtures", href: `/portal/selections/${p.id}`, button: "Pick" });
@@ -259,6 +286,7 @@ export async function loadOwnerJobs(supabase: DB, previewProject?: string): Prom
       tasks: myTasks,
       openSelections,
       selections: mySels.length,
+      walk,
       money: moneyBox(p.contract_price, myCos, myInvs),
       updates: updates
         .filter((u) => u.project_id === p.id)

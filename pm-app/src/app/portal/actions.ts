@@ -5,10 +5,12 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { requireClient } from "@/lib/auth";
 import { bool, text } from "@/lib/form";
+import { todayLocal } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
 import { emailOwner, emailStaffOwners } from "@/lib/notify";
 import { ownerContractPdf, pdfName } from "@/lib/contract-pdf";
 import { requestOrigin } from "@/lib/origin";
+import { loadOwnerWarranties } from "@/lib/owner-warranty";
 import { loadOwnerContract } from "@/lib/owner-contract";
 import type { OwnerContract } from "@/lib/owner-portal";
 import { emailSubPart } from "@/lib/sub-emails";
@@ -196,4 +198,78 @@ export async function clientAsk(fd: FormData) {
   });
   revalidatePath("/portal/ask");
   back(`asked=${kind}`);
+}
+
+const walkBack = (q: string): never => {
+  revalidatePath("/portal", "layout");
+  redirect(`/portal/walk-through?${q}`);
+};
+
+/** The owner puts something on the walk-through list. Staff hear about it once a day at most. */
+export async function clientAddWalkthrough(fd: FormData) {
+  await requireClient();
+  const projectId = text(fd, "project_id");
+  const titles = (text(fd, "titles") ?? "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("owner_add_walkthrough", { p_project: projectId, p_titles: titles, p_location: text(fd, "location") });
+  if (error) walkBack(`error=${encodeURIComponent(error.message)}`);
+  const { data: p } = await supabase.from("projects").select("name").eq("id", projectId!).maybeSingle();
+  await emailStaffOwners({
+    kind: "owner_walkthrough_added",
+    projectId: projectId!,
+    subject: `${p?.name ?? "Job"} - the owner added to the walk-through list`,
+    body: `New on the walk-through list for ${p?.name ?? "the job"}:\n\n${titles.join("\n")}\n\nAnything else they add today is on the job's Owner portal page.`,
+    dedupeKey: `owner_walkthrough_added:${projectId}:${todayLocal()}`,
+  });
+  walkBack("done=added");
+}
+
+/** Marked fixed, but the owner says it isn't right yet. */
+export async function clientReopenWalkthrough(fd: FormData) {
+  await requireClient();
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("owner_reopen_walkthrough_item", { p_id: text(fd, "id"), p_note: text(fd, "note") });
+  walkBack(error ? `error=${encodeURIComponent(error.message)}` : "done=reopened");
+}
+
+export async function clientSignWalkthrough(fd: FormData) {
+  await requireClient();
+  const projectId = text(fd, "project_id");
+  const name = text(fd, "signer_name");
+  if (!name) walkBack(`error=${encodeURIComponent("Type your full name to sign.")}`);
+  if (!bool(fd, "agree")) walkBack(`error=${encodeURIComponent("Tick the box to say everything is finished.")}`);
+  const from = await signedFrom();
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("sign_owner_walkthrough", { p_project: projectId, p_name: name, p_ip: from.ip, p_user_agent: from.userAgent });
+  if (error) walkBack(`error=${encodeURIComponent(error.message)}`);
+  const { data: p } = await supabase.from("projects").select("name").eq("id", projectId!).maybeSingle();
+  await emailStaffOwners({
+    kind: "owner_walkthrough_signed",
+    projectId: projectId!,
+    subject: `${p?.name ?? "Job"} - walk-through list signed off`,
+    body: `${name} signed off on the walk-through list for ${p?.name ?? "the job"}. Everything on it is finished.`,
+  });
+  walkBack("done=signed");
+}
+
+/** A buyer reports a warranty problem. It lands on the job's Warranty tab as a repair. */
+export async function clientReportProblem(fd: FormData) {
+  await requireClient();
+  const title = text(fd, "title");
+  const location = text(fd, "location");
+  const details = text(fd, "details");
+  const saleId = text(fd, "sale_id");
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("owner_report_problem", { p_sale: saleId, p_title: title, p_location: location, p_details: details });
+  if (error) redirect(`/portal/warranty?error=${encodeURIComponent(error.message)}`);
+  const w = (await loadOwnerWarranties()).find((x) => x.id === saleId);
+  const where = [w?.job, w?.unit].filter(Boolean).join(", ") || "a building you sold";
+  await emailStaffOwners({
+    kind: "owner_warranty_report",
+    projectId: data as unknown as string,
+    subject: `${where} - warranty problem: ${title}`,
+    body: `The buyer reported a problem at ${where}:\n\n${title}${location ? `\nWhere: ${location}` : ""}${details ? `\n\n${details}` : ""}\n\nIt's on the job's Warranty tab. Pick who fixes it there.`,
+  });
+  revalidatePath("/portal/warranty");
+  redirect("/portal/warranty?sent=1");
 }
