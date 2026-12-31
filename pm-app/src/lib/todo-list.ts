@@ -1,7 +1,8 @@
 // How the full to-do list page (/list) arranges items, as plain functions over rows.
+import type { OrderFields } from "./order-ahead";
 import { dueBy } from "./today";
 
-export type TodoRow = {
+export type TodoRow = OrderFields & {
   id: string;
   project_id: string | null;
   parent_id: string | null;

@@ -2,6 +2,7 @@
 
 // One item on the full to-do list, with its subtasks, and the add box above the
 // list. Everything saves in place: the page never jumps back to the top.
+import Link from "next/link";
 import { useRef, useState, useTransition } from "react";
 import { addItems, putUnder, removeItem, saveItem, setItemDone, type ItemChange } from "@/app/(staff)/list/actions";
 import { date } from "@/lib/format";
@@ -174,6 +175,8 @@ export type TodoItemProps = {
   /** Shown under the title in the By day view, where items aren't grouped. */
   jobName?: string;
   mainTitle?: string;
+  /** Something to order ahead: what it's for. Its name and date are changed on the schedule. */
+  why?: string;
 };
 
 export function TodoItem(p: TodoItemProps) {
@@ -188,6 +191,7 @@ export function TodoItem(p: TodoItemProps) {
   const facts = [
     p.jobName,
     p.mainTitle && `Part of: ${p.mainTitle}`,
+    p.why,
     item.kind === "punch" && "Punch list",
     item.location,
     item.assigned_sub_id && `With ${p.subNames[item.assigned_sub_id] ?? "a sub"}`,
@@ -208,8 +212,10 @@ export function TodoItem(p: TodoItemProps) {
         {when && !done && <span className={`small nowrap todo-when${when < today ? " late" : ""}`}>{when === today ? "Today" : date(when)}{item.due_date && item.planned_for && item.due_date !== item.planned_for ? <span className="muted"> · due {date(item.due_date)}</span> : null}</span>}
         <div className="todo-buttons">
           {item.notes && <button type="button" className="btn small" aria-expanded={open === "notes"} onClick={() => toggle("notes")}>Notes</button>}
-          {!item.parent_id && !item.assigned_sub_id && !done && <button type="button" className="btn small" aria-expanded={open === "sub"} onClick={() => toggle("sub")}>+ Subtask</button>}
-          <button type="button" className="btn small" aria-expanded={open === "edit"} onClick={() => toggle("edit")}>Edit</button>
+          {!item.parent_id && !item.assigned_sub_id && !item.lead_weeks && !done && <button type="button" className="btn small" aria-expanded={open === "sub"} onClick={() => toggle("sub")}>+ Subtask</button>}
+          {item.lead_weeks
+            ? <Link className="btn small" href={`/projects/${item.project_id}/schedule#order-ahead`}>Schedule</Link>
+            : <button type="button" className="btn small" aria-expanded={open === "edit"} onClick={() => toggle("edit")}>Edit</button>}
         </div>
       </div>
       <Problem text={error} />
