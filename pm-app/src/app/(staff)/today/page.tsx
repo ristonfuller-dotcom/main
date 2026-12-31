@@ -7,6 +7,7 @@ import { createClient } from "@/lib/supabase/server";
 import { clientFeaturesOn } from "@/lib/settings";
 import { date, localDate, money, PROJECT_STATUS_LABEL, todayLocal, type ProjectStatus } from "@/lib/format";
 import { JobPicker } from "@/components/JobPicker";
+import { waitTag } from "@/lib/email-track";
 import { shortDue, sortWaiting, type WaitingItem } from "@/lib/waiting";
 import { setWaitingDone } from "../waiting/actions";
 import { GoodNightButton } from "@/components/MorningGreeting";
@@ -160,7 +161,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
       <div className="grow">
         <div><Link href={`/waiting/${w.id}`}>{w.title}</Link></div>
         <div className="small muted">
-          <span className="wait-tag">Waiting on</span>
+          <span className="wait-tag">{waitTag(w.email_state)}</span>
           {w.waiting_for ? `${w.waiting_for} · ` : ""}
           <span className={w.owner_id ? undefined : "late"}>{!w.owner_id ? "Nobody has it yet" : w.owner_id === me.id ? "You have it" : `${personName.get(w.owner_id) ?? "Someone"} has it`}</span>
           {" · "}<span className={w.due_date && w.due_date <= today ? "late" : undefined}>{shortDue(w.due_date, today)}</span>
