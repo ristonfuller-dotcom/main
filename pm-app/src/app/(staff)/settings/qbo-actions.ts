@@ -26,7 +26,7 @@ export async function saveQboSettings(fd: FormData) {
   const supabase = await createClient();
   const { error } = await supabase
     .from("qbo_connection")
-    .update({ costs_from: text(fd, "costs_from"), expense_account: text(fd, "expense_account") ?? "", income_item: text(fd, "income_item") ?? "", auto_send_bills: fd.get("auto_send_bills") === "on", use_locations: fd.get("use_locations") === "on", job_ids: fd.getAll("job_ids").map(String), bills_checked_at: null })
+    .update({ costs_from: text(fd, "costs_from"), expense_account: text(fd, "expense_account") ?? "", income_item: text(fd, "income_item") ?? "", auto_send_bills: fd.get("auto_send_bills") === "on", left_out_job_ids: fd.getAll("left_out_job_ids").map(String), bills_checked_at: null })
     .eq("id", true);
   if (error) await leaveQboNote({ error: error.message });
   back(error ? "qbo=problem" : "qbo=saved");

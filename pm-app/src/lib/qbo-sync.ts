@@ -36,16 +36,19 @@ async function synced(supabase: DB, entity: string): Promise<Set<string>> {
 }
 
 /**
- * Which jobs go to QuickBooks: the ones the owner picked in Settings, so a job still in
- * Yardi isn't entered twice. With no connection the CSV files hold every job, as before.
+ * Every job goes to QuickBooks, new ones too. Left out: test jobs, the owner's Test Sub,
+ * and any job the owner left out in Settings.
  */
-async function goesToQuickBooks(supabase: DB): Promise<(projectId: unknown) => boolean> {
+async function goesToQuickBooks(supabase: DB): Promise<(projectId: unknown, subId?: unknown) => boolean> {
   const { data, error } = await supabase.rpc("qbo_status");
-  if (error) throw new Error(`Couldn't read which jobs go to QuickBooks: ${error.message}`);
-  const st = data as { connected?: boolean; job_ids?: string[] } | null;
-  if (!st?.connected) return () => true;
-  const picked = new Set(st.job_ids ?? []);
-  return (id) => picked.has(id as string);
+  const st = data as { left_out_job_ids?: string[]; test_job_ids?: string[]; test_sub_ids?: string[] } | null;
+  // Without the full list a test bill could reach the real books, so stop.
+  if (error || !st?.left_out_job_ids || !st.test_job_ids || !st.test_sub_ids) {
+    throw new Error(`Couldn't read which jobs to leave out of QuickBooks: ${error?.message ?? "no answer"}`);
+  }
+  const jobs = new Set([...st.left_out_job_ids, ...st.test_job_ids]);
+  const subs = new Set(st.test_sub_ids);
+  return (projectId, subId) => !jobs.has(projectId as string) && !subs.has(subId as string);
 }
 
 /** A line's account by name. Null = no trade we know, so the account picked in Settings. */
@@ -76,7 +79,7 @@ export async function gatherBills(supabase: DB, onlyUnsent: boolean): Promise<Tr
   const clientOf = await clientNames(supabase, projects);
   const title = new Map(contracts.map((c) => [c.id as string, c.title as string]));
   return invs
-    .filter((i) => !done.has(i.id as string) && goes(i.project_id))
+    .filter((i) => !done.has(i.id as string) && goes(i.project_id, i.sub_id))
     .map((i) => {
       const own = tradeAccount(
         scopeTrade.get(contractScope.get(i.subcontract_id as string) ?? ""),
@@ -206,7 +209,7 @@ export async function autoSendBills(supabase: DB, ids: string[], isOwner: boolea
     const { data } = await supabase.rpc("qbo_status");
     if (!(data as { auto_send_bills?: boolean } | null)?.auto_send_bills) return null;
     const bills = (await gatherBills(supabase, true)).filter((b) => ids.includes(b.id));
-    if (!bills.length) return { ok: true, note: "Not sent to QuickBooks: this job isn't picked in Settings." };
+    if (!bills.length) return { ok: true, note: "Not sent to QuickBooks: it's a test, or its job is left out in Settings." };
     // Only an owner may use the saved QuickBooks sign-in.
     if (!isOwner) return { ok: true, note: "An owner still needs to send it to QuickBooks from Bills." };
     const r = await sendBills(supabase, await qboClient(supabase), bills);
