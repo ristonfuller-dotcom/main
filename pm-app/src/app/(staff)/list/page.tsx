@@ -8,6 +8,7 @@ import { byDate, byDay, matches, nextDay, searchTree, todoTree, type TodoNode, t
 import { orderWhy } from "@/lib/order-ahead";
 import { AddTodos, TodoItem } from "@/components/TodoItem";
 import { AddSwitch } from "@/components/AddSwitch";
+import { OutlookNote } from "@/components/OutlookNote";
 import { WaitingRow } from "@/components/WaitingRow";
 import { WaitingFields } from "../waiting/WaitingFields";
 import { addWaiting } from "../waiting/actions";
@@ -108,7 +109,7 @@ export default async function ListPage({ searchParams }: { searchParams: Promise
     loose: mains.filter((m) => m.id !== t.id && !m.hasKids && m.project_id === t.project_id).map(({ id, title }) => ({ id, title })),
   });
   const waitRow = (w: Waiting, jobLabel?: string) => (
-    <WaitingRow key={w.id} id={w.id} title={w.title} owner={ownerOf(w)} waitingFor={w.waiting_for} due={w.due_date ? shortDue(w.due_date, today) : "No due date"} late={!!w.due_date && w.due_date <= today} done={!!w.done_at} job={jobLabel} emailState={w.email_state} />
+    <WaitingRow key={w.id} id={w.id} title={w.title} owner={ownerOf(w)} waitingFor={w.waiting_for} due={w.due_date ? shortDue(w.due_date, today) : "No due date"} late={!!w.due_date && w.due_date <= today} done={!!w.done_at} job={jobLabel} emailState={w.email_state} emailLink={w.link} />
   );
   const groups: { key: string; name: React.ReactNode; count: number; body: React.ReactNode }[] =
     view === "job"
@@ -171,6 +172,8 @@ export default async function ListPage({ searchParams }: { searchParams: Promise
           </form>
         }
       />}
+
+      {show === "email" && <OutlookNote userId={me.id} />}
 
       <nav className="todo-jobs todo-show" aria-label="Show">
         <Link href={href({ show: "" })} scroll={false} aria-current={!show ? "true" : undefined}>Everything</Link>

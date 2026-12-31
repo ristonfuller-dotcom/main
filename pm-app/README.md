@@ -103,6 +103,16 @@ Claude's callback (`https://claude.ai/api/mcp/auth_callback`) and loopback
 addresses (for Claude Code) are allowed by default. To allow another app's
 callback, list it in `MCP_EXTRA_REDIRECT_URIS` (comma-separated).
 
+## Outlook email (read-only)
+
+Once an hour the app reads new mail for each owner who connected Outlook, and keeps the emails that need something on the to-do list. It asks Microsoft for `Mail.Read` only, so it can't send, move or delete mail. To turn it on:
+
+1. As an admin of the company's Microsoft 365, open entra.microsoft.com, App registrations, New registration. Name it Job Manager, pick "this organizational directory only", and add a Web redirect address: `https://YOUR-ADDRESS/outlook/callback`.
+2. API permissions: Microsoft Graph, Delegated, `Mail.Read` and `User.Read`, nothing else. Press "Grant admin consent".
+3. Certificates & secrets: New client secret. It lasts at most 24 months, so put its end date on a calendar.
+4. In Railway set `MS_TENANT_ID`, `MS_CLIENT_ID`, `MS_CLIENT_SECRET` (the secret's Value) and `MS_REDIRECT_URI` (the same address as in step 1). `ANTHROPIC_API_KEY` must be set too. `OUTLOOK_MONTHLY_CAP_USD` changes the $10 monthly cap for reading emails.
+5. In the app: Settings, Outlook email, Connect Outlook.
+
 ## Set up for real use (Supabase)
 
 1. Create a free Supabase project. In the SQL editor run `supabase/migrations/*.sql`, then `supabase/seed.sql`

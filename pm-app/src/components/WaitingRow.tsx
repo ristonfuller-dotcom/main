@@ -8,7 +8,7 @@ import { useState, useTransition } from "react";
 import { setWaitingItemDone } from "@/app/(staff)/list/actions";
 import { waitTag, type EmailState } from "@/lib/email-track";
 
-export type WaitingRowProps = { id: string; title: string; owner: string | null; waitingFor: string | null; due: string; late: boolean; done?: boolean; job?: string; emailState?: EmailState | null };
+export type WaitingRowProps = { id: string; title: string; owner: string | null; waitingFor: string | null; due: string; late: boolean; done?: boolean; job?: string; emailState?: EmailState | null; emailLink?: string | null };
 
 export function WaitingRow(p: WaitingRowProps) {
   const [error, setError] = useState<string | null>(null);
@@ -38,7 +38,10 @@ export function WaitingRow(p: WaitingRowProps) {
           </div>
         </div>
         {!p.done && <span className={`small nowrap todo-when${p.late ? " late" : ""}`}>{p.due}</span>}
-        <div className="todo-buttons"><Link href={`/waiting/${p.id}`} className="btn small">{p.done ? "Open" : "Hand off"}</Link></div>
+        <div className="todo-buttons">
+          {p.emailState && p.emailLink && <a href={p.emailLink} target="_blank" rel="noreferrer noopener" className="btn small" title="Open the email" aria-label={`Open the email: ${p.title}`}>↗</a>}
+          <Link href={`/waiting/${p.id}`} className="btn small">{p.done ? "Open" : "Hand off"}</Link>
+        </div>
       </div>
       <div role="status" className="small todo-error">{error}</div>
     </li>

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { QuickBooksSection } from "./QuickBooksSection";
+import { OutlookSection } from "./OutlookSection";
 import { UseMySpot } from "./UseMySpot";
 import { ConnectedApps } from "./ConnectedApps";
 import { createClient } from "@/lib/supabase/server";
@@ -389,6 +390,7 @@ export default async function SettingsPage({
         {isOwner ? <InviteForm /> : null}
       </section>
       <QuickBooksSection isOwner={isOwner} params={sp} />
+      <OutlookSection me={me} note={sp.outlook} />
       <ConnectedApps me={me} />
       {isOwner && process.env.PM_LOCAL === "1" ? (
         <section className="card stack" id="backup">

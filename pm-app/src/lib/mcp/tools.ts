@@ -868,8 +868,8 @@ const findListItems: Tool = {
 };
 
 // ---- tracked emails ---------------------------------------------------------
-// Claude reads the mailbox (its own mail connector, never this app) and keeps
-// these up to date. Each is a "Waiting on" item tied to one email conversation.
+// Kept up to date by the hourly Outlook check (src/lib/outlook-check.ts), or by Claude
+// with its own mail connector. Neither passes mail through these tools' answers. Each is a "Waiting on" item tied to one email conversation.
 
 const EMAIL_STATES = Object.keys(EMAIL_TAG) as EmailState[];
 /** Days until it's due when nobody says: chase a promise or an unanswered email tomorrow, their reply in 5 days. */
@@ -926,7 +926,7 @@ const getTrackedEmails: Tool = {
     }),
 };
 
-const trackEmail: Tool = {
+export const trackEmail: Tool = {
   name: "track_email",
   title: "Track an email",
   writes: true,
@@ -1008,7 +1008,7 @@ const trackEmail: Tool = {
         if (item.email_key) throw new ToolInputError(`"${item.title}" is already tied to another email conversation.`);
         await tx.query(
           `update public.waiting_items set email_key = $2, email_from = $3, email_subject = $4, email_at = $5, email_state = $6,
-             link = coalesce(link, $7), contact = coalesce(contact, $8), due_date = coalesce(due_date, $9::date, $10::date) where id = $1`,
+             link = coalesce(link, $7), contact = coalesce(contact, $8), due_date = coalesce(due_date, $9::date, $10::date), email_user = auth.uid() where id = $1`,
           [itemId, rawKey, from, subject, at.toISOString(), state, url, contact, due, todayLocal(EMAIL_DUE_DAYS[state])],
         );
         await emailNote(tx, ctx, itemId, `Tied to the email from ${from}`);
@@ -1018,8 +1018,8 @@ const trackEmail: Tool = {
       // Whoever's mailbox it is has the ball. Two checks at once still make one item.
       const [made] = await rows<{ id: string }>(
         tx,
-        `insert into public.waiting_items (title, details, waiting_for, contact, link, due_date, email_key, email_from, email_subject, email_at, email_state, project_id, owner_id)
-         values ($1, $2, $3, $4, $5, coalesce($6::date, $11::date), $7, $3, $8, $9, $10, $12, auth.uid())
+        `insert into public.waiting_items (title, details, waiting_for, contact, link, due_date, email_key, email_from, email_subject, email_at, email_state, project_id, owner_id, email_user)
+         values ($1, $2, $3, $4, $5, coalesce($6::date, $11::date), $7, $3, $8, $9, $10, $12, auth.uid(), auth.uid())
          on conflict (email_key) where email_key is not null do nothing returning id`,
         [...values, todayLocal(EMAIL_DUE_DAYS[state]), job ?? null],
       );
@@ -1028,7 +1028,7 @@ const trackEmail: Tool = {
     }),
 };
 
-const finishEmail: Tool = {
+export const finishEmail: Tool = {
   name: "finish_email",
   title: "Finish a tracked email",
   writes: true,
