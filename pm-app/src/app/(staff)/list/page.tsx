@@ -5,6 +5,7 @@ import { localDate, todayLocal } from "@/lib/format";
 import { shortDue, sortWaiting, type WaitingItem } from "@/lib/waiting";
 import { dueBy } from "@/lib/today";
 import { byDate, byDay, matches, nextDay, searchTree, todoTree, type TodoNode, type TodoRow } from "@/lib/todo-list";
+import { orderWhy } from "@/lib/order-ahead";
 import { AddTodos, TodoItem } from "@/components/TodoItem";
 import { AddSwitch } from "@/components/AddSwitch";
 import { WaitingRow } from "@/components/WaitingRow";
@@ -50,6 +51,10 @@ export default async function ListPage({ searchParams }: { searchParams: Promise
   const subNames = Object.fromEntries(((subs.data ?? []) as { id: string; name: string }[]).map((s) => [s.id, s.name]));
 
   const open = (openQ.data ?? []) as TodoRow[];
+  // Things to order ahead say which schedule task they're for.
+  const orderTasks = [...new Set(open.map((t) => t.needed_for_task_id).filter((x): x is string => !!x))];
+  const { data: forTasks } = orderTasks.length ? await supabase.from("schedule_tasks").select("id, name, start_date").in("id", orderTasks) : { data: [] };
+  const taskFor = new Map(((forTasks ?? []) as { id: string; name: string; start_date: string | null }[]).map((t) => [t.id, t]));
   const openIds = new Set(open.map((t) => t.id));
   const title = new Map(open.map((t) => [t.id, t.title]));
   const doneKids = ((kidsQ.data ?? []) as TodoRow[]).filter((t) => t.done_at && openIds.has(t.parent_id!));
@@ -67,7 +72,7 @@ export default async function ListPage({ searchParams }: { searchParams: Promise
     kidCount.set(t.parent_id, { done: c.done + (t.done_at ? 1 : 0), all: c.all + 1 });
   }
   const mains = open
-    .filter((t) => !t.parent_id && !t.assigned_sub_id)
+    .filter((t) => !t.parent_id && !t.assigned_sub_id && !t.lead_weeks)
     .map((t) => ({ id: t.id, title: t.title, project_id: t.project_id, hasKids: kidCount.has(t.id) }));
   const pickJobs = jobs.filter((j) => (j.status !== "done" && j.status !== "lost") || [...open, ...waitOpen].some((t) => t.project_id === j.id)).map(({ id, name }) => ({ id, name }));
 
@@ -98,6 +103,7 @@ export default async function ListPage({ searchParams }: { searchParams: Promise
 
   const shared = { jobs: pickJobs, mains, subNames, today };
   const extras = (t: TodoRow) => ({
+    why: t.lead_weeks ? orderWhy(t, taskFor.get(t.needed_for_task_id ?? "")) : undefined,
     count: kidCount.get(t.id),
     loose: mains.filter((m) => m.id !== t.id && !m.hasKids && m.project_id === t.project_id).map(({ id, title }) => ({ id, title })),
   });
