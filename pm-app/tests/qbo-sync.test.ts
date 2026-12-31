@@ -110,6 +110,7 @@ describe("Sending a bill when it's approved", () => {
       conn: { expense_account: "Subs" },
       billAccount: async (t: string | null) => (accounts.push(t), "7"),
       findOrCreate: async () => "1",
+      locationFor: async () => null,
       findOrCreateJob: async () => "2",
       call: async (_m: string, path: string) => (posts.push(path), { Bill: { Id: "55" } }),
     } as never);
@@ -138,6 +139,19 @@ describe("Sending a bill when it's approved", () => {
     expect(bill).toMatchObject({ amount: 90, lines: [{ tradeAccount: "Framing", amount: 54 }, { tradeAccount: "Siding", amount: 36 }] });
     await autoSendBills(w.db, ["a"], true);
     expect(w.accounts).toEqual(["Framing", "Siding"]);
+  });
+
+  it("doesn't send a bill, or make its sub, when its Location can't be set", async () => {
+    const w = world(true);
+    const made: string[] = [];
+    vi.mocked(qboClient).mockResolvedValue({
+      locationFor: async () => Promise.reject(new Error("Location tracking is off in QuickBooks")),
+      findOrCreate: async (_e: string, name: string) => (made.push(name), "1"),
+      call: async (_m: string, path: string) => (w.posts.push(path), { Bill: { Id: "55" } }),
+    } as never);
+    expect(await autoSendBills(w.db, ["a"], true)).toMatchObject({ ok: false, note: expect.stringMatching(/Location tracking is off/) });
+    expect([...w.posts, ...made]).toEqual([]);
+    expect(w.links).toMatchObject([{ local_id: "a", qbo_id: null }]);
   });
 
   it("leaves a job alone until the owner picks it for QuickBooks", async () => {

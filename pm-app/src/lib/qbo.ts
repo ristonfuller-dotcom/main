@@ -149,6 +149,7 @@ export async function checkConnection(supabase: DB): Promise<{ company: string; 
   ] as const) {
     if (!(await qb.findByName(entity, name))) missing.push(`${label} "${name}"`);
   }
+  if (qb.conn.use_locations && !(await qb.tracksLocations())) missing.push("Location tracking turned on (Account and settings, Advanced, Categories)");
   const have = await qb.accountsNamed(JOB_ACCOUNTS);
   return { company: r.CompanyInfo.CompanyName, missing, tradesMissing: JOB_ACCOUNTS.length - have.size };
 }
@@ -191,7 +192,7 @@ export async function addTradeAccounts(supabase: DB): Promise<{ made: number; re
 
 export type QboAccount = { Id: string; Name: string; AccountType: string; AccountSubType: string };
 
-type Conn = { realm_id: string; access_token: string; refresh_token: string; access_expires_at: string; expense_account: string; income_item: string };
+type Conn = { realm_id: string; access_token: string; refresh_token: string; access_expires_at: string; expense_account: string; income_item: string; use_locations?: boolean };
 
 async function connection(supabase: DB): Promise<Conn> {
   const { data } = await supabase.from("qbo_connection").select("*").maybeSingle();
@@ -273,6 +274,25 @@ export async function qboClient(supabase: DB) {
     });
     return made.Customer.Id;
   };
+  const tracksLocations = async (): Promise<boolean> =>
+    (await call<{ Preferences?: { AccountingInfoPrefs?: { TrackDepartments?: boolean } } }>("GET", "/preferences")).Preferences?.AccountingInfoPrefs?.TrackDepartments === true;
+  let tracking: Promise<boolean> | null = null;
+  /**
+   * The Location named after the job (QuickBooks' API calls it a Department), made if it isn't
+   * there. Null when the owner hasn't turned Locations on in Settings. When they have, a bill
+   * must never go without one: it would fall out of the job's balance sheet.
+   */
+  const locationFor = async (job: string): Promise<string | null> => {
+    if (!conn.use_locations) return null;
+    if (!(await (tracking ??= tracksLocations()))) {
+      throw new Error("Location tracking is off in QuickBooks, so this wasn't sent. Turn it on there (Account and settings, Advanced, Categories), or untick Locations in Settings here.");
+    }
+    const name = job.trim().slice(0, 100);
+    // Name is the Location's own name, so one grouped under a parent (its LLC) is found too.
+    const found = await query<{ Id: string }>("Department", `Name = '${esc(name)}'`);
+    if (found.length > 1) throw new Error(`QuickBooks has more than one Location named "${name}", so this wasn't sent. Rename or hide the extra one there.`);
+    return found[0]?.Id ?? (await call<{ Department: { Id: string } }>("POST", "/department", { Name: name })).Department.Id;
+  };
   /** Open balance of bills or invoices already sent, by QuickBooks id. */
   const balances = async (entity: "Bill" | "Invoice", ids: string[]): Promise<Map<string, { balance: number; total: number }>> => {
     const out = new Map<string, { balance: number; total: number }>();
@@ -313,7 +333,7 @@ export async function qboClient(supabase: DB) {
     return own.Id;
   };
 
-  return { conn, call, query, queryAll, findOrCreate, findOrCreateJob, balances, findByName, byName, accountsNamed, accountByName, billAccount };
+  return { conn, call, query, queryAll, findOrCreate, findOrCreateJob, locationFor, tracksLocations, balances, findByName, byName, accountsNamed, accountByName, billAccount };
 }
 
 /** One account's part of a bill. */
@@ -324,12 +344,13 @@ export type InvoiceInput = { customer: string; client?: string | null; date: str
 export const SENT_NOTE = "Sent by Job Manager";
 
 /** The Bill as QuickBooks wants it: one line per trade, each tagged to the job (customer) for job costing. */
-export function billPayload(b: BillInput, ids: { vendorId: string; accountIds: string[]; jobCustomerId: string }) {
+export function billPayload(b: BillInput, ids: { vendorId: string; accountIds: string[]; jobCustomerId: string; locationId?: string | null }) {
   return {
     VendorRef: { value: ids.vendorId },
     // How the cost reader knows this bill is already a cost here, even if the link wasn't saved.
     PrivateNote: SENT_NOTE,
     TxnDate: b.date,
+    ...(ids.locationId ? { DepartmentRef: { value: ids.locationId } } : {}),
     ...(b.docNumber ? { DocNumber: b.docNumber.slice(0, 21) } : {}),
     Line: b.lines.map((l, n) => ({
       Amount: l.amount,
@@ -344,10 +365,11 @@ export function billPayload(b: BillInput, ids: { vendorId: string; accountIds: s
   };
 }
 
-export function invoicePayload(i: InvoiceInput, ids: { customerId: string; itemId: string }) {
+export function invoicePayload(i: InvoiceInput, ids: { customerId: string; itemId: string; locationId?: string | null }) {
   return {
     CustomerRef: { value: ids.customerId },
     TxnDate: i.date,
+    ...(ids.locationId ? { DepartmentRef: { value: ids.locationId } } : {}),
     ...(i.dueDate ? { DueDate: i.dueDate } : {}),
     DocNumber: i.docNumber.slice(0, 21),
     Line: i.lines.map((l) => ({
