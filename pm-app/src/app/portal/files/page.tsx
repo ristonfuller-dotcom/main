@@ -1,5 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
-import { date } from "@/lib/format";
+import { date, localDate } from "@/lib/format";
 
 export const metadata = { title: "Photos and files" };
 
@@ -33,8 +33,8 @@ export default async function PortalFiles() {
                 {photos.map((d) => (
                   <a key={d.id} href={`/files/${d.id}`} target="_blank" rel="noreferrer" className="owner-photo">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={`/files/${d.id}`} alt={d.file_name} loading="lazy" />
-                    <span className="small muted">{date(d.created_at.slice(0, 10))}</span>
+                    <img src={`/files/${d.id}`} alt={`Job photo, ${date(localDate(d.created_at))}`} loading="lazy" />
+                    <span className="small muted">{date(localDate(d.created_at))}</span>
                   </a>
                 ))}
               </div>
@@ -45,7 +45,7 @@ export default async function PortalFiles() {
                   {files.map((d) => (
                     <tr key={d.id}>
                       <td><a href={`/files/${d.id}`} target="_blank" rel="noreferrer">{d.file_name}</a></td>
-                      <td className="right small muted">{date(d.created_at.slice(0, 10))}</td>
+                      <td className="right small muted">{date(localDate(d.created_at))}</td>
                     </tr>
                   ))}
                 </tbody>

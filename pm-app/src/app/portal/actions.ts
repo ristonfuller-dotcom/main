@@ -144,25 +144,30 @@ export async function clientSignOwnerContract(fd: FormData) {
   back("signed=1");
 }
 
-/** "Ask for a change": the owner describes what they want; staff price it as a change order. */
-export async function clientAskForChange(fd: FormData) {
+/** The owner asks a question, or for a change that staff price as a change order. */
+export async function clientAsk(fd: FormData) {
   const me = await requireClient();
   const projectId = text(fd, "project_id");
+  const kind = text(fd, "kind") === "change" ? "change" : "question";
   const title = text(fd, "title");
-  const back = (q: string): never => redirect(`/portal/change-orders?${q}#ask`);
-  if (!projectId) back(`error=${encodeURIComponent("Pick the job.")}`);
-  if (!title) back(`error=${encodeURIComponent("Say in a few words what you'd like changed.")}&ask=${projectId}`);
+  const back = (q: string): never => redirect(`/portal/ask?${q}`);
+  const fail = (msg: string): never => back(`error=${encodeURIComponent(msg)}&kind=${kind}${projectId ? `&job=${projectId}` : ""}`);
+  if (!projectId) fail("Pick the job.");
+  if (!title) fail("Say in a few words what you'd like to ask.");
   const details = text(fd, "details");
   const supabase = await createClient();
-  const { error } = await supabase.from("owner_requests").insert({ project_id: projectId, title, details, created_by: me.id });
-  if (error) back(`error=${encodeURIComponent(error.message)}&ask=${projectId}`);
+  const { error } = await supabase.from("owner_requests").insert({ project_id: projectId, kind, title, details, created_by: me.id });
+  if (error) fail(error.message);
   const { data: p } = await supabase.from("projects").select("name").eq("id", projectId!).maybeSingle();
+  const job = (p?.name as string | undefined) ?? "the job";
   await emailStaffOwners({
     kind: "owner_request",
     projectId: projectId!,
-    subject: `${p?.name ?? "Job"} - owner asked for a change: ${title}`,
-    body: `The owner asked for a change on ${p?.name ?? "the job"} in the owner portal:\n\n${title}${details ? `\n\n${details}` : ""}\n\nTurn it into a change order on the job's Owner portal page.`,
+    subject: `${job} - owner ${kind === "change" ? "asked for a change" : "has a question"}: ${title}`,
+    body: `The owner ${kind === "change" ? "asked for a change" : "asked a question"} on ${job} in the owner portal:\n\n${title}${details ? `\n\n${details}` : ""}\n\n${
+      kind === "change" ? "Turn it into a change order" : "Answer it"
+    } on the job's Owner portal page.`,
   });
-  revalidatePath("/portal/change-orders");
-  back("asked=1");
+  revalidatePath("/portal/ask");
+  back(`asked=${kind}`);
 }

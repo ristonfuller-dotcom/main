@@ -46,6 +46,8 @@ export type NeedsInput = {
   contracts?: R[] | null;
   changeOrders?: R[] | null;
   clientInvoices?: R[] | null;
+  /** Open questions and change asks from building owners. */
+  ownerRequests?: R[] | null;
   draws?: R[] | null;
   subs?: R[] | null;
 };
@@ -77,6 +79,9 @@ export function needsAttention(i: NeedsInput): Need[] {
   }
   for (const c of (i.contracts ?? []) as R[]) {
     if (!c.sent_at) needs.push({ text: `Contract for ${subName.get(c.sub_id as string) ?? "a sub"} (${c.title}) not sent yet. Fill in scope and dates, then send (${jobName.get(c.project_id as string)})`, href: `/projects/${c.project_id}/contracts/${c.id}` });
+  }
+  for (const r of i.clientsOn ? ((i.ownerRequests ?? []) as R[]) : []) {
+    needs.push({ text: `The owner ${r.kind === "question" ? "asked" : "wants a change"}: ${r.title} (${jobName.get(r.project_id as string)})`, href: `/projects/${r.project_id}/owner#requests` });
   }
   const weekAgo = Date.now() - 7 * 86400000;
   for (const c of i.clientsOn ? ((i.changeOrders ?? []) as R[]) : []) {

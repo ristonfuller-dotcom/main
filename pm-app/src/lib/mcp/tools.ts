@@ -169,6 +169,7 @@ const getNeedsAttention: Tool = {
         contracts: await q("select id, sub_id, project_id, title, sent_at from public.subcontracts"),
         changeOrders: await q("select id, project_id, number, title, status, sent_at from public.change_orders where status = 'sent'"),
         clientInvoices: await q(`select i.id, i.project_id, i.number, i.due_date, i.status from public.client_invoices i where i.status = 'sent' and not ${inQuickBooks("client_invoice", "i.id")}`),
+        ownerRequests: await q("select project_id, kind, title from public.owner_requests where status = 'open' order by created_at"),
         draws: await q("select id, project_id, number, status, submitted_at from public.draws where status = 'submitted'"),
         subs,
       });

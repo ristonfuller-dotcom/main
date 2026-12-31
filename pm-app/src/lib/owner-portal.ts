@@ -1,6 +1,6 @@
 import { round2 } from "./estimate-math";
 import { date as fmtDate, money } from "./format";
-import { jobProgress, estCompletion } from "./schedule";
+import { finishOf, stepsDone, type OwnerTask } from "./owner-schedule";
 import type { createClient } from "./supabase/server";
 
 type DB = Awaited<ReturnType<typeof createClient>>;
@@ -49,7 +49,21 @@ export type PortalCO = {
 
 export type OwnerRequest = {
   id: string; project_id: string; title: string; details: string | null; created_at: string;
-  status: "open" | "done"; change_order_id: string | null; staff_note: string | null;
+  status: "open" | "done"; change_order_id: string | null; staff_note: string | null; kind: "change" | "question"; answered_at: string | null;
+};
+
+export type OwnerPhoto = { id: string; created_at: string };
+export type OwnerUpdate = { id: string; project_id: string; body: string; created_at: string; photos: OwnerPhoto[] };
+
+/** A job's status in the owner's words. "Getting bids" and "Dropped" are ours, not theirs. */
+export const OWNER_STATUS: Record<string, string | null> = {
+  lead: "Planning",
+  bidding: "Planning",
+  signed: "Ready to build",
+  active: "Building",
+  punch_list: "Final touches",
+  done: "Finished",
+  lost: null,
 };
 
 export type MoneyBox = {
@@ -114,35 +128,61 @@ export type OwnerJob = {
   address: string | null;
   status: string;
   contract_price: number | null;
-  target_date: string | null;
   contract: OwnerContract | null;
   estimates: { id: string; title: string; version: number; status: string; sent_at: string | null }[];
   cos: PortalCO[];
   invoices: { id: string; number: number; invoice_date: string; due_date: string | null; status: string; total: number; paid: number; balance: number }[];
   requests: OwnerRequest[];
-  tasks: { id: string; name: string; start_date: string | null; end_date: string | null; status: string; percent_complete: number | null }[];
+  /** The owner's copy of the schedule: only what staff last sent them. */
+  tasks: OwnerTask[];
+  updates: OwnerUpdate[];
+  /** Newest shared photos, for Home. */
+  photos: OwnerPhoto[];
   openSelections: number;
   selections: number;
   money: MoneyBox;
-  progress: number | null;
-  finish: string | null;
+  steps: { done: number; total: number } | null;
+  /** Last date on the schedule they were sent, else the contract's finish. */
+  finish: { date: string; from: "schedule" | "contract" } | null;
   needs: NeedsYou[];
 };
 
-/** Everything the signed-in owner sees, one entry per job. Row-level security keeps it to their own jobs. */
-export async function loadOwnerJobs(supabase: DB): Promise<OwnerJob[]> {
-  const [{ data: projData }, { data: coData }, { data: invData }, { data: selData }, { data: taskData }, { data: conData }, { data: reqData }] =
+/** The contract's finish date, moved by the days in approved change orders. Null when the contract has none. */
+export function contractFinish(finish: string | null | undefined, cos: Pick<PortalCO, "days_change" | "status">[]): string | null {
+  if (!finish) return null;
+  const days = cos.filter((c) => c.status === "approved").reduce((s, c) => s + Number(c.days_change || 0), 0);
+  return new Date(Date.parse(`${finish}T00:00:00Z`) + days * 86400000).toISOString().slice(0, 10);
+}
+
+/**
+ * Everything the signed-in owner sees, one entry per job. Row-level security keeps it to their own jobs.
+ * previewProject is for staff: the same thing for one job, exactly as its owner sees it, so
+ * everything the database would hide from the owner is left out here too.
+ */
+export async function loadOwnerJobs(supabase: DB, previewProject?: string): Promise<OwnerJob[]> {
+  const only = previewProject;
+  const projects = supabase.from("projects").select("id, name, address, status, contract_price, estimates(id, title, version, status, sent_at)");
+  const [{ data: projData }, { data: coData }, { data: invData }, { data: selData }, { data: taskData }, { data: conData }, { data: reqData }, { data: updData }, { data: docData }] =
     await Promise.all([
-      supabase
-        .from("projects")
-        .select("id, name, address, status, contract_price, target_date, estimates(id, title, version, status, sent_at)")
-        .order("created_at", { ascending: false }),
-      supabase.rpc("client_change_orders"),
+      (only ? projects.eq("id", only) : projects).order("created_at", { ascending: false }),
+      only
+        ? supabase
+            .from("change_orders")
+            .select("id, project_id, number, title, description, price_change, sub_change, days_change, status, sent_at, approved_at, approved_by_name")
+            .eq("project_id", only)
+            .order("number")
+        : supabase.rpc("client_change_orders"),
       supabase.from("client_invoices").select("id, project_id, number, invoice_date, due_date, status").order("number"),
       supabase.from("selections").select("project_id, status"),
-      supabase.from("schedule_tasks").select("id, project_id, name, start_date, end_date, status, percent_complete, planned_days").order("start_date"),
-      supabase.from("owner_contracts").select("*"),
+      supabase.rpc("owner_schedule_view", only ? { p_project: only } : {}),
+      supabase.from("owner_contracts").select("*").not("sent_at", "is", null),
       supabase.from("owner_requests").select("*").order("created_at", { ascending: false }),
+      supabase.from("owner_updates").select("id, project_id, body, created_at").order("created_at", { ascending: false }),
+      supabase
+        .from("documents")
+        .select("id, project_id, content_type, created_at, owner_update_id")
+        .eq("shared_with_client", true)
+        .order("created_at", { ascending: false }),
     ]);
   const invs = (invData ?? []) as { id: string; project_id: string; number: number; invoice_date: string; due_date: string | null; status: string }[];
   const invIds = invs.map((i) => i.id);
@@ -154,13 +194,23 @@ export async function loadOwnerJobs(supabase: DB): Promise<OwnerJob[]> {
     : [{ data: [] }, { data: [] }];
   const sum = (rows: { invoice_id: string; amount: number }[] | null, id: string) =>
     round2((rows ?? []).filter((r) => r.invoice_id === id).reduce((s, r) => s + Number(r.amount), 0));
-  const cos = ((coData as PortalCO[] | null) ?? []).filter((c) => (c.status as string) !== "draft");
+  // The same rules as client_change_orders(), which staff can't use for the preview.
+  const cos = ((coData as (PortalCO & { sub_change?: number })[] | null) ?? []).filter(
+    (c) =>
+      (c.status as string) !== "draft" &&
+      (c.status === "sent" || c.status === "approved" || c.sent_at) &&
+      !(Number(c.price_change) === 0 && Number(c.sub_change ?? 0) !== 0 && !c.sent_at),
+  );
   const sels = (selData ?? []) as { project_id: string; status: string }[];
-  const tasks = (taskData ?? []) as (OwnerJob["tasks"][number] & { project_id: string; planned_days: number | null })[];
+  const tasks = (taskData ?? []) as OwnerTask[];
+  const updates = (updData ?? []) as Omit<OwnerUpdate, "photos">[];
+  const photos = ((docData ?? []) as (OwnerPhoto & { project_id: string; content_type: string; owner_update_id: string | null })[]).filter((d) =>
+    d.content_type.startsWith("image/"),
+  );
   const contracts = (conData ?? []) as OwnerContract[];
   const reqs = (reqData ?? []) as OwnerRequest[];
 
-  return ((projData ?? []) as Omit<OwnerJob, "contract" | "cos" | "invoices" | "requests" | "tasks" | "openSelections" | "selections" | "money" | "progress" | "finish" | "needs">[]).map((p) => {
+  return ((projData ?? []) as (Pick<OwnerJob, "id" | "name" | "address" | "status" | "contract_price" | "estimates">)[]).map((p) => {
     const myCos = cos.filter((c) => c.project_id === p.id);
     const myInvs = invs
       .filter((i) => i.project_id === p.id && i.status !== "draft")
@@ -173,13 +223,16 @@ export async function loadOwnerJobs(supabase: DB): Promise<OwnerJob[]> {
     const contract = contracts.find((c) => c.project_id === p.id) ?? null;
     const mySels = sels.filter((s) => s.project_id === p.id);
     const openSelections = mySels.filter((s) => s.status === "open").length;
-    const est = estCompletion(myTasks, p.target_date);
+    const estimates = (p.estimates ?? []).filter((e) => e.status !== "draft");
+    // With work still waiting for dates, the last date on the schedule isn't the finish.
+    const schedFinish = myTasks.some((t) => t.state !== "done" && !t.end_date) ? null : finishOf(myTasks);
+    const conFinish = contractFinish(contract?.finish_date, myCos);
 
     const needs: NeedsYou[] = [];
     if (contract && contract.sent_at && !contract.signed_at) {
       needs.push({ key: `c-${contract.id}`, projectId: p.id, label: "Your contract is ready to sign", detail: `${KIND_LABEL[contract.kind]}${contract.amount > 0 ? `, ${fmt(contract.amount)}` : ""}`, href: `/portal/contract/${contract.id}`, button: "Read and sign" });
     }
-    for (const e of p.estimates ?? []) {
+    for (const e of estimates) {
       if (e.status === "sent" || e.status === "viewed") {
         needs.push({ key: `e-${e.id}`, projectId: p.id, label: `Proposal: ${e.title}`, detail: "Ready for your signature", href: `/portal/estimates/${e.id}`, button: "Review and sign" });
       }
@@ -197,6 +250,7 @@ export async function loadOwnerJobs(supabase: DB): Promise<OwnerJob[]> {
 
     return {
       ...p,
+      estimates,
       contract,
       cos: myCos,
       invoices: myInvs,
@@ -205,8 +259,12 @@ export async function loadOwnerJobs(supabase: DB): Promise<OwnerJob[]> {
       openSelections,
       selections: mySels.length,
       money: moneyBox(p.contract_price, myCos, myInvs),
-      progress: jobProgress(myTasks),
-      finish: est?.date ?? null,
+      updates: updates
+        .filter((u) => u.project_id === p.id)
+        .map((u) => ({ ...u, photos: photos.filter((d) => d.owner_update_id === u.id).map(({ id, created_at }) => ({ id, created_at })) })),
+      photos: photos.filter((d) => d.project_id === p.id).map(({ id, created_at }) => ({ id, created_at })),
+      steps: stepsDone(myTasks),
+      finish: schedFinish ? { date: schedFinish, from: "schedule" } : conFinish ? { date: conFinish, from: "contract" } : null,
       needs,
     };
   });
