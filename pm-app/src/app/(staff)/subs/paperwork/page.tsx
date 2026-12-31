@@ -24,7 +24,7 @@ export default async function PaperworkReport({ searchParams }: { searchParams: 
   const [{ data: subs }, { data: contracts }, { data: docs }] = await Promise.all([
     supabase.from("subs").select("id, name, trade, email, phone, insurance_expires, workers_comp_expires, workers_comp_exempt, w9_received").order("name"),
     supabase.from("subcontracts").select("sub_id"),
-    supabase.from("documents").select("id, sub_id, doc_kind, file_name, created_at").in("doc_kind", ["insurance", "w9"]).order("created_at", { ascending: false }),
+    supabase.from("documents").select("id, sub_id, doc_kind, file_name, created_at").in("doc_kind", ["insurance", "workers_comp", "w9"]).order("created_at", { ascending: false }),
   ]);
   const today = todayLocal();
   const in30 = todayLocal(30);
@@ -80,6 +80,7 @@ export default async function PaperworkReport({ searchParams }: { searchParams: 
             <tbody>
               {rows.map(({ s }) => {
                 const coi = latest(s.id, "insurance");
+                const wc = latest(s.id, "workers_comp");
                 const w9 = latest(s.id, "w9");
                 return (
                   <tr key={s.id}>
@@ -89,6 +90,7 @@ export default async function PaperworkReport({ searchParams }: { searchParams: 
                     <td><span className={`badge ${s.w9_received ? "signed" : "declined"}`}>{s.w9_received ? "On file" : "Missing"}</span></td>
                     <td className="small no-print">
                       {coi ? <div><a href={`/files/${coi.id}`} target="_blank" rel="noopener noreferrer">Certificate</a></div> : null}
+                      {wc ? <div><a href={`/files/${wc.id}`} target="_blank" rel="noopener noreferrer">Workers comp certificate</a></div> : null}
                       {w9 ? <div><a href={`/files/${w9.id}`} target="_blank" rel="noopener noreferrer">W-9</a></div> : null}
                     </td>
                     <td className="small">{[s.email, s.phone].filter(Boolean).join(" · ")}</td>
