@@ -13,6 +13,7 @@ import { ENTRANCES, freshLine, introduction } from "@/lib/jarvis/intros";
 import { claimQuestion, finishQuestion } from "@/lib/jarvis/limits";
 import { quickReply } from "@/lib/jarvis/persona";
 import { buildReport, hasSevereAlert, moodOf, type Mood } from "@/lib/jarvis/report";
+import { sameSite } from "@/lib/jarvis/same-site";
 import { statusReport } from "@/lib/jarvis/status";
 import { clip, LISTEN_CENTS, MAX_SPOKEN_CHARS, SPEAK_CENTS_PER_CHAR, speak, transcribe, voiceReady, VoiceError } from "@/lib/jarvis/voice";
 import { requestOrigin } from "@/lib/origin";
@@ -29,17 +30,6 @@ const MAX_AUDIO_BYTES = 1.5 * 1024 * 1024;
 const MAX_TEXT = 500;
 
 const fail = (status: number, error: string) => NextResponse.json({ error }, { status, headers: { "cache-control": "no-store" } });
-
-/** Only Job Manager's own pages may ask (no other site can ask in your name). */
-function sameSite(req: NextRequest): boolean {
-  const origin = req.headers.get("origin");
-  if (!origin) return req.headers.get("sec-fetch-site") === "same-origin";
-  try {
-    return new URL(origin).host === (req.headers.get("x-forwarded-host") ?? req.headers.get("host"));
-  } catch {
-    return false;
-  }
-}
 
 export async function POST(req: NextRequest) {
   if (!sameSite(req)) return fail(403, "Forbidden");

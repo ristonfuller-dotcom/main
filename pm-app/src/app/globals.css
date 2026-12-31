@@ -885,3 +885,22 @@ form[aria-busy="true"] button, form[aria-busy="true"] .btn { opacity: 0.6; curso
 .invoice-table input, .invoice-table select { max-width: 100%; }
 .item-facts .badge, table[data-cards="on"] .badge { white-space: normal; }
 .sub-help { margin: 1.5rem 0 0; }
+
+/* Daily log by voice: the Talk card on a job's Daily logs page. */
+.voice-log { display: flex; flex-direction: column; gap: 0.75rem; margin-bottom: 1rem; scroll-margin-top: 1rem; }
+.vl-talk { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; gap: 1rem; align-items: center; background: #0b0b0b; color: #fff; border-top: 4px solid var(--gold); padding: 1rem; }
+.vl-main p { margin: 0.25rem 0 0; }
+.vl-say { font-size: 1.15rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.btn.vl-btn { min-width: 9rem; min-height: 64px; font-size: 1.25rem; font-weight: 800; justify-content: center; background: var(--gold); border-color: var(--gold); color: #111; }
+.btn.vl-btn.is-on { background: #fff; border-color: #fff; color: #111; }
+.vl-review ul { margin: 0.25rem 0 0; padding-left: 1.1rem; }
+.voice-log audio { max-width: 100%; }
+.vl-else { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.4rem; }
+.vl-else li { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; justify-content: space-between; }
+.vl-strip { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; }
+.vl-strip .vl-else { flex-basis: 100%; }
+@media (max-width: 640px) {
+  .vl-talk { grid-template-columns: 72px minmax(0, 1fr); }
+  .vl-talk .jv-orb { width: 72px; height: 72px; }
+  .btn.vl-btn { grid-column: 1 / -1; width: 100%; }
+}
