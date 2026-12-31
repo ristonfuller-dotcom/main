@@ -4,6 +4,7 @@
 // developer app). QBO_ENV=sandbox for testing; production otherwise.
 import "server-only";
 import type { createClient } from "./supabase/server";
+import { TRADE_ACCOUNTS } from "./qbo-trades";
 
 type DB = Awaited<ReturnType<typeof createClient>>;
 
@@ -127,7 +128,7 @@ export async function removeConnection(supabase: DB): Promise<{ revoked: boolean
 }
 
 /** Reads only: which company this is, and whether the names bills and invoices will use exist there. */
-export async function checkConnection(supabase: DB): Promise<{ company: string; missing: string[] }> {
+export async function checkConnection(supabase: DB): Promise<{ company: string; missing: string[]; tradesMissing: number }> {
   const qb = await qboClient(supabase);
   const r = await qb.call<{ CompanyInfo: { CompanyName: string } }>("GET", `/companyinfo/${qb.conn.realm_id}`);
   const missing: string[] = [];
@@ -137,8 +138,30 @@ export async function checkConnection(supabase: DB): Promise<{ company: string; 
   ] as const) {
     if (!(await qb.findByName(entity, name))) missing.push(`${label} "${name}"`);
   }
-  return { company: r.CompanyInfo.CompanyName, missing };
+  const have = await qb.accountsNamed(TRADE_ACCOUNTS);
+  return { company: r.CompanyInfo.CompanyName, missing, tradesMissing: TRADE_ACCOUNTS.length - have.size };
 }
+
+/**
+ * Adds the trade accounts QuickBooks doesn't have yet. They get the same type
+ * as the account picked for sub bills, so whether they are job expenses or
+ * building assets is decided once, there. Changes nothing that exists.
+ */
+export async function addTradeAccounts(supabase: DB): Promise<{ made: number; wrongType: string[] }> {
+  const qb = await qboClient(supabase);
+  const model = await qb.accountByName(qb.conn.expense_account);
+  if (!model) throw new Error(`QuickBooks has no account named "${qb.conn.expense_account}". Type one it has as the account for sub bills, then try again.`);
+  const have = await qb.accountsNamed(TRADE_ACCOUNTS);
+  let made = 0;
+  for (const name of TRADE_ACCOUNTS) {
+    if (have.has(name.toLowerCase())) continue;
+    await qb.call("POST", "/account", { Name: name, AccountType: model.AccountType, AccountSubType: model.AccountSubType });
+    made++;
+  }
+  return { made, wrongType: [...have.values()].filter((a) => a.AccountType !== model.AccountType).map((a) => a.Name) };
+}
+
+export type QboAccount = { Id: string; Name: string; AccountType: string; AccountSubType: string };
 
 type Conn = { realm_id: string; access_token: string; refresh_token: string; access_expires_at: string; expense_account: string; income_item: string };
 
@@ -226,7 +249,27 @@ export async function qboClient(supabase: DB) {
     return id;
   };
 
-  return { conn, call, query, findOrCreate, findOrCreateJob, balances, findByName, byName };
+  const accountsNamed = async (names: string[]): Promise<Map<string, QboAccount>> => {
+    const rows = await query<QboAccount>("Account", `Name IN (${names.map((n) => `'${esc(n)}'`).join(", ")}) MAXRESULTS 1000`);
+    return new Map(rows.map((a) => [a.Name.toLowerCase(), a]));
+  };
+  const accountByName = async (name: string) => (await accountsNamed([name])).get(name.trim().toLowerCase()) ?? null;
+  /** The account a sub bill posts to: its trade's, or the one picked in Settings when the trade isn't known. */
+  const billAccount = async (trade: string | null): Promise<string> => {
+    if (!trade) return byName("Account", conn.expense_account);
+    const found = await accountsNamed([conn.expense_account, trade]);
+    const own = found.get(trade.toLowerCase());
+    if (!own) throw new Error(`QuickBooks has no "${trade}" account yet. An owner can press "Set up trade accounts" in Settings.`);
+    const model = found.get(conn.expense_account.trim().toLowerCase());
+    if (!model) throw new Error(`QuickBooks has no account named "${conn.expense_account}". Change it in Settings or add it in QuickBooks.`);
+    // Same name, different kind of account (say, an office expense): the bill would land in the wrong part of the books.
+    if (own.AccountType !== model.AccountType) {
+      throw new Error(`"${trade}" in QuickBooks is a different type of account (${own.AccountType}) than "${conn.expense_account}" (${model.AccountType}). Fix its type or rename it in QuickBooks.`);
+    }
+    return own.Id;
+  };
+
+  return { conn, call, query, findOrCreate, findOrCreateJob, balances, findByName, byName, accountsNamed, accountByName, billAccount };
 }
 
 export type BillInput = { vendor: string; job: string; client?: string | null; date: string; docNumber: string | null; amount: number; description: string };

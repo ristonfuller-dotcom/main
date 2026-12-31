@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { requireOwner } from "@/lib/auth";
 import { text } from "@/lib/form";
 import { gatherBills, gatherInvoices, sendAllToQuickBooks } from "@/lib/qbo-sync";
-import { checkConnection, qboConfig, removeConnection } from "@/lib/qbo";
+import { addTradeAccounts, checkConnection, qboConfig, removeConnection } from "@/lib/qbo";
 import { createClient } from "@/lib/supabase/server";
 
 const back = (q: string, to?: string | null): never => {
@@ -46,7 +46,21 @@ export async function checkQbo() {
   let q: string;
   try {
     const r = await checkConnection(supabase);
-    q = `qbo=checked&qbo_company=${encodeURIComponent(r.company)}${r.missing.length ? `&qbo_missing=${encodeURIComponent(r.missing.join(" and "))}` : ""}`;
+    q = `qbo=checked&qbo_company=${encodeURIComponent(r.company)}${r.missing.length ? `&qbo_missing=${encodeURIComponent(r.missing.join(" and "))}` : ""}${r.tradesMissing ? `&qbo_trades_missing=${r.tradesMissing}` : ""}`;
+  } catch (e) {
+    q = `qbo_error=${encodeURIComponent((e as Error).message)}`;
+  }
+  back(q);
+}
+
+/** Adds one account per trade in QuickBooks. Only makes the ones that aren't there. */
+export async function setUpTradeAccounts() {
+  await requireOwner();
+  const supabase = await createClient();
+  let q: string;
+  try {
+    const r = await addTradeAccounts(supabase);
+    q = `qbo_trades_made=${r.made}${r.wrongType.length ? `&qbo_error=${encodeURIComponent(`Already in QuickBooks as a different type of account, so bills can't use them yet: ${r.wrongType.join(", ")}. Fix the type or rename them there.`)}` : ""}`;
   } catch (e) {
     q = `qbo_error=${encodeURIComponent((e as Error).message)}`;
   }

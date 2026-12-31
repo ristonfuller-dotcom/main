@@ -1,8 +1,9 @@
 import { createClient } from "@/lib/supabase/server";
 import { qboConfig } from "@/lib/qbo";
 import { gatherBills, gatherInvoices } from "@/lib/qbo-sync";
+import { TRADE_ACCOUNTS } from "@/lib/qbo-trades";
 import { date } from "@/lib/format";
-import { checkQbo, disconnectQbo, markExportedAsSent, saveQboSettings, sendToQuickBooks } from "./qbo-actions";
+import { checkQbo, disconnectQbo, markExportedAsSent, saveQboSettings, sendToQuickBooks, setUpTradeAccounts } from "./qbo-actions";
 
 type Status = { connected: boolean; realm_id?: string; connected_at?: string; expense_account?: string; income_item?: string; refresh_expires_at?: string; auto_send_bills?: boolean };
 
@@ -30,6 +31,10 @@ export async function QuickBooksSection({ isOwner, params }: { isOwner: boolean;
       {params.qbo_missing && (
         <p className="error">QuickBooks has no {params.qbo_missing}. Add it in QuickBooks, or type a name it does have below and press Save.</p>
       )}
+      {params.qbo_trades_missing && (
+        <p className="notice">QuickBooks is missing {params.qbo_trades_missing} trade account(s). Press &quot;Set up trade accounts&quot; to add them.</p>
+      )}
+      {params.qbo_trades_made && <p className="success">Trade accounts are set up. Added {params.qbo_trades_made}.</p>}
       {practice && <p className="notice">Practice mode: this links to a pretend QuickBooks company. Nothing can be sent.</p>}
       {params.qbo === "failed" && <p className="error">Connecting to QuickBooks didn&apos;t work{params.why ? `: ${params.why}` : ""}.</p>}
       {sent && <p className="success">Sent {sent[0]} bill(s) and {sent[1]} invoice(s) to QuickBooks.{sent[2] ? ` ${sent[2]} sub invoice(s) paid in QuickBooks are now marked paid here.` : ""}{sent[3] ? ` ${sent[3]} client payment(s) recorded from QuickBooks.` : ""}</p>}
@@ -69,7 +74,7 @@ export async function QuickBooksSection({ isOwner, params }: { isOwner: boolean;
                 {ready && <a className="btn" href="/qbo/connect">Connect again</a>}
               </div>
               <form action={saveQboSettings} className="row">
-                <label>Expense account for sub bills<input name="expense_account" defaultValue={st.expense_account} /></label>
+                <label>Account for sub bills with no known trade<input name="expense_account" defaultValue={st.expense_account} /></label>
                 <label>Product/service for client invoices<input name="income_item" defaultValue={st.income_item} /></label>
                 <label className="check">
                   <input type="checkbox" name="auto_send_bills" defaultChecked={!!st.auto_send_bills} />
@@ -77,6 +82,14 @@ export async function QuickBooksSection({ isOwner, params }: { isOwner: boolean;
                 </label>
                 <button className="btn">Save</button>
               </form>
+              <details>
+                <summary>Trade accounts</summary>
+                <p className="small muted">
+                  Each sub bill goes to its trade&apos;s account in QuickBooks, tagged to the job. This adds the ones QuickBooks doesn&apos;t have,
+                  with the same account type as &quot;{st.expense_account}&quot;: {TRADE_ACCOUNTS.join(", ")}.
+                </p>
+                <form action={setUpTradeAccounts}><button className="btn">Set up trade accounts</button></form>
+              </details>
               <form action={disconnectQbo}><button className="btn danger small">Disconnect</button></form>
             </>
           )}

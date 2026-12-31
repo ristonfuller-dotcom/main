@@ -14,7 +14,7 @@ export async function GET(req: Request) {
   const { data: s } = await supabase.rpc("qbo_status");
   const st = (s ?? {}) as { expense_account?: string; income_item?: string };
   const rows = await gatherBills(supabase, !all);
-  const csv = billsCsv(rows.map((r) => ({ ...r, account: st.expense_account ?? "Job Materials & Subcontractors" })));
+  const csv = billsCsv(rows.map((r) => ({ ...r, account: r.tradeAccount ?? st.expense_account ?? "Job Materials & Subcontractors" })));
   return new NextResponse(csv, {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",

@@ -2,6 +2,7 @@ import "server-only";
 import crypto from "crypto";
 import { billPayload, invoicePayload, qboClient, qboConfig, type BillInput, type InvoiceInput } from "./qbo";
 import type { createClient } from "./supabase/server";
+import { tradeAccount } from "./qbo-trades";
 import { todayLocal } from "./format";
 import { paymentFromQbo, paymentsByBill, type QboBillPayment, type SubPaySetup } from "./ach";
 import { emailInvoiceStatus } from "./sub-emails";
@@ -34,12 +35,13 @@ async function synced(supabase: DB, entity: string): Promise<Set<string>> {
 }
 
 /** Approved or paid sub invoices, as bills. */
-export async function gatherBills(supabase: DB, onlyUnsent: boolean): Promise<(BillInput & { id: string; unresolved: boolean })[]> {
-  const [invRes, subsRes, projectsRes, contractsRes, done] = await Promise.all([
+export async function gatherBills(supabase: DB, onlyUnsent: boolean): Promise<(BillInput & { id: string; unresolved: boolean; tradeAccount: string | null })[]> {
+  const [invRes, subsRes, projectsRes, contractsRes, scopesRes, done] = await Promise.all([
     supabase.from("sub_invoices").select("*").in("status", ["approved", "paid"]).order("invoice_date"),
-    supabase.from("subs").select("id, name"),
+    supabase.from("subs").select("id, name, trade"),
     supabase.from("projects").select("id, name, client_id"),
-    supabase.from("subcontracts").select("id, title"),
+    supabase.from("subcontracts").select("id, title, scope_id"),
+    supabase.from("scopes").select("id, trade"),
     onlyUnsent ? synced(supabase, "sub_invoice") : Promise.resolve(new Set<string>()),
   ]);
   // Names become the QuickBooks vendor and job: a failed read must not send a bill to "Unknown sub".
@@ -47,6 +49,9 @@ export async function gatherBills(supabase: DB, onlyUnsent: boolean): Promise<(B
   const subs = must(subsRes, "subs");
   const projects = must(projectsRes, "jobs");
   const contracts = must(contractsRes, "subcontracts");
+  const scopeTrade = new Map(must(scopesRes, "bid packages").map((s) => [s.id as string, s.trade as string | null]));
+  const subTrade = new Map(subs.map((s) => [s.id as string, s.trade as string | null]));
+  const contractScope = new Map(contracts.map((c) => [c.id as string, c.scope_id as string | null]));
   const sub = new Map(subs.map((s) => [s.id as string, s.name as string]));
   const job = new Map(projects.map((p) => [p.id as string, p.name as string]));
   const clientOf = await clientNames(supabase, projects);
@@ -57,6 +62,12 @@ export async function gatherBills(supabase: DB, onlyUnsent: boolean): Promise<(B
       id: i.id as string,
       unresolved: !sub.has(i.sub_id as string) || !job.has(i.project_id as string),
       vendor: sub.get(i.sub_id as string) ?? "Unknown sub",
+      // Which trade's account it goes to. Null = no trade we know, so the account picked in Settings.
+      tradeAccount: tradeAccount(
+        scopeTrade.get(contractScope.get(i.subcontract_id as string) ?? ""),
+        title.get(i.subcontract_id as string),
+        subTrade.get(i.sub_id as string),
+      ),
       job: job.get(i.project_id as string) ?? "Job",
       client: clientOf.get(i.project_id as string) ?? null,
       date: i.invoice_date as string,
@@ -121,7 +132,6 @@ async function sendBills(supabase: DB, qb: Awaited<ReturnType<typeof qboClient>>
   let bills = 0;
   const billList = (await gatherBills(supabase, true)).filter((b) => !only || only.includes(b.id));
   if (billList.length) {
-    const accountId = await qb.byName("Account", qb.conn.expense_account);
     for (const b of billList) {
       if (b.unresolved) {
         errors.push(`${b.vendor} ${b.docNumber ?? ""}: its sub or job wasn't found, so it wasn't sent.`);
@@ -129,6 +139,7 @@ async function sendBills(supabase: DB, qb: Awaited<ReturnType<typeof qboClient>>
       }
       let qboId: string;
       try {
+        const accountId = await qb.billAccount(b.tradeAccount);
         const vendorId = await qb.findOrCreate("Vendor", b.vendor);
         const jobCustomerId = await qb.findOrCreateJob(b.job, b.client ?? null);
         const r = await qb.call<{ Bill: { Id: string } }>("POST", "/bill", billPayload(b, { vendorId, accountId, jobCustomerId }), qboRequestId("sub_invoice", b.id));
