@@ -380,6 +380,38 @@ export async function emailExtraAnswer(requestId: string, origin?: string) {
   );
 }
 
+/** Warranty repairs given to a sub: one email for the list, however many there are. */
+export async function emailWarrantyRepairs(ids: string[], origin?: string): Promise<string> {
+  const rows = await q<{ title: string; location: string | null; due_date: string | null; sub_id: string; project_id: string; job: string; address: string | null }>(
+    `select t.title, t.location, t.due_date::text as due_date, t.assigned_sub_id as sub_id, t.project_id, p.name as job, p.address
+       from public.todos t join public.projects p on p.id = t.project_id
+      where t.id = any($1::uuid[]) and t.kind = 'warranty' and t.done_at is null and t.assigned_sub_id is not null
+      order by t.created_at, t.id`,
+    [ids],
+  );
+  if (!rows.length) return "skipped";
+  const [r] = rows;
+  const many = rows.length > 1;
+  const sent = await emailSub(
+    {
+      kind: "warranty",
+      subId: r.sub_id,
+      projectId: r.project_id,
+      subject: `Warranty repair${many ? "s" : ""} at ${r.job}`,
+      body: [
+        `${many ? "These came" : "This came"} up at ${r.job}${r.address ? `, ${r.address}` : ""}, and ${many ? "they look" : "it looks"} like your work:`,
+        "",
+        ...rows.map((x) => `- ${x.title}${x.location ? ` (${x.location})` : ""}${x.due_date ? `, please fix by ${day(x.due_date)}` : ""}`),
+        "",
+        `Please set up a time with us to fix ${many ? "them" : "it"}. When ${many ? "each one is" : "it's"} fixed, press Done in your portal.`,
+      ].join("\n"),
+      linkPath: "/sub",
+    },
+    origin,
+  );
+  return sent.status;
+}
+
 /**
  * The daily round: bid-due reminders (3 days and 1 day out) for subs who
  * haven't bid or declined, paperwork that expires in 30 days or has expired,

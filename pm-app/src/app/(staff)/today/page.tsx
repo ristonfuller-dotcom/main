@@ -44,7 +44,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   // Open items, plus ones finished since yesterday (for "Done today").
   const since = new Date(Date.now() - 2 * 86400000).toISOString();
   const [projects, openTodos, doneTodos, tasks, subInv, sels, scopes, bids, cos, cinv, draws, subs, contracts, totals, waitQ, profiles, ownerReqs, extraAsks] = await Promise.all([
-    supabase.from("projects").select("id, name, status, target_date, property_owner, address, legal_description").order("name"),
+    supabase.from("projects").select("id, name, status, target_date, warranty_start, warranty_end, property_owner, address, legal_description").order("name"),
     supabase.from("todos").select("*").is("done_at", null).order("created_at"),
     supabase.from("todos").select("*").gte("done_at", since).order("created_at"),
     supabase.from("schedule_tasks").select("id, project_id, name, start_date, end_date, status, sub_id, percent_complete").order("start_date"),
@@ -64,7 +64,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
     supabase.from("owner_requests").select("project_id, kind, title").eq("status", "open").order("created_at"),
     supabase.from("sub_extra_requests").select("id, amount").eq("status", "open"),
   ]);
-  const jobs = (projects.data ?? []) as { id: string; name: string; status: ProjectStatus; target_date: string | null }[];
+  const jobs = (projects.data ?? []) as { id: string; name: string; status: ProjectStatus; target_date: string | null; warranty_start: string | null; warranty_end: string | null }[];
   const jobName = new Map(jobs.map((j) => [j.id, j.name]));
   const subName = new Map(((subs.data ?? []) as R[]).map((s) => [s.id as string, s.name as string]));
   const open = (openTodos.data ?? []) as Todo[];
@@ -101,7 +101,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   const waiverDetails = ((projects.data ?? []) as unknown as { id: string; name: string; property_owner: string | null; address: string | null; legal_description: string | null }[]).filter((p) => waitingWaiver.has(p.id) && waiverJobMissing(p).length).map((p) => p.name);
   const needs = needsAttention({
     notReadyToPay, waiverDetails,
-    today, in3, in30, jobName, subName, subsLate,
+    today, in3, in30, jobName, subName, subsLate, warranties: jobs,
     clientsOn: await clientFeaturesOn(),
     subInvoices: subInv.data as R[] | null, extraAsks: extraAsks.data as R[] | null, selections: sels.data as R[] | null, scopes: scopes.data as R[] | null,
     bids: bids.data as R[] | null, contracts: contracts.data as R[] | null, changeOrders: cos.data as R[] | null,
@@ -197,10 +197,10 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
         <button className="tick" aria-label="Done" title="Done">✓</button>
       </form>
       <div className="grow">
-        <div>{t.kind === "punch" && <span className="small muted">Punch: </span>}{t.title}{partOf(t)}{orderNote(t)}</div>
+        <div>{t.kind === "punch" && <span className="small muted">Punch: </span>}{t.kind === "warranty" && <span className="small muted">Warranty: </span>}{t.title}{partOf(t)}{orderNote(t)}</div>
         <div className="small muted">
-          {/* A subtask is always on its main task's job, an order on its schedule's. */}
-          {t.parent_id || t.lead_weeks ? <span>{(t.project_id && jobName.get(t.project_id)) || "General"}</span> : <JobPicker action={setJob} id={t.id} value={t.project_id} jobs={pickJobs} />}
+          {/* A subtask is always on its main task's job, an order on its schedule's, a warranty repair on its building's. */}
+          {t.parent_id || t.lead_weeks || t.kind === "warranty" ? <span>{(t.project_id && jobName.get(t.project_id)) || "General"}</span> : <JobPicker action={setJob} id={t.id} value={t.project_id} jobs={pickJobs} />}
           {!t.project_id && !t.parent_id && (() => {
             const g = guessJob(t.title, pickJobs);
             return g && (
@@ -210,7 +210,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
               </form>
             );
           })()}
-          {t.project_id && <Link href={`/projects/${t.project_id}/todos`} className="job-open" title="Open this job's list">↗</Link>}
+          {t.project_id && <Link href={`/projects/${t.project_id}/${t.kind === "warranty" ? "warranty" : "todos"}`} className="job-open" title="Open this job's list">↗</Link>}
           {t.location ? ` · ${t.location}` : ""}
           {dueBy(t)! < today && <span className="late"> · {t.lead_weeks && !t.planned_for ? "order by" : "from"} {dayName(dueBy(t)!)} {date(dueBy(t)!)}</span>}
         </div>

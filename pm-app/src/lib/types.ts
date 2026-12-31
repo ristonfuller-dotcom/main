@@ -44,6 +44,10 @@ export type Project = {
   tax_rate: number;
   start_date: string | null;
   target_date: string | null;
+  /** Substantial completion: the day the subs' one-year warranty started. */
+  warranty_start?: string | null;
+  /** Typed end of the subs' warranty; blank = one year. */
+  warranty_end?: string | null;
   contract_price: number | null;
   signed_estimate_id: string | null;
   notes: string | null;
