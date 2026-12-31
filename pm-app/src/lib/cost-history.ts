@@ -105,6 +105,8 @@ const TRADE_RULES: [RegExp, string, TradeSection][] = [
   [/siding/, "Siding", "Building"],
   [/\broof/, "Roofing", "Building"],
   [/window/, "Windows", "Building"],
+  [/^steel\b|\bmetals\b|awning/, "Steel and metals", "Building"],
+  [/(overhead|garage) door/, "Overhead doors", "Building"],
   [/\bdoors?\b|hardware/, "Doors and hardware", "Building"],
   [/plumb.*(hvac|heat|mech)/, "Plumbing and HVAC", "Building"],
   [/plumb/, "Plumbing", "Building"],

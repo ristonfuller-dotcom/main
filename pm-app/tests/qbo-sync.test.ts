@@ -127,6 +127,19 @@ describe("Sending a bill when it's approved", () => {
     expect(on.links).toMatchObject([{ local_id: "a", qbo_id: "55" }]);
   });
 
+  it("sends a split bill as one line per trade, each less its share of the retainage", async () => {
+    const w = world(true);
+    const db = w.db as unknown as { from: (t: string) => unknown };
+    const from = db.from;
+    const split = [{ account: "Framing", category: "Framing", amount: 60, held: 6 }, { account: "Siding", category: "Siding", amount: 40, held: 4 }];
+    const row = { id: "a", sub_id: "s1", project_id: "p1", amount: 100, retainage_held: 10, invoice_date: "2026-12-01", status: "approved", split };
+    db.from = (t) => (t === "sub_invoices" ? (fakeDb({ sub_invoices: { data: [row], error: null } }) as unknown as typeof db).from(t) : from(t));
+    const [bill] = await gatherBills(w.db, true);
+    expect(bill).toMatchObject({ amount: 90, lines: [{ tradeAccount: "Framing", amount: 54 }, { tradeAccount: "Siding", amount: 36 }] });
+    await autoSendBills(w.db, ["a"], true);
+    expect(w.accounts).toEqual(["Framing", "Siding"]);
+  });
+
   it("leaves a job alone until the owner picks it for QuickBooks", async () => {
     for (const jobs of [[], ["another job"]]) {
       const w = world(true, jobs);

@@ -1,8 +1,9 @@
 import "server-only";
 import crypto from "crypto";
-import { billPayload, invoicePayload, qboClient, qboConfig, type BillInput, type InvoiceInput } from "./qbo";
+import { billPayload, invoicePayload, qboClient, qboConfig, type BillInput, type BillLine, type InvoiceInput } from "./qbo";
 import type { createClient } from "./supabase/server";
 import { tradeAccount } from "./qbo-trades";
+import type { SplitPart } from "./bill-split";
 import { todayLocal } from "./format";
 import { paymentFromQbo, paymentsByBill, type QboBillPayment, type SubPaySetup } from "./ach";
 import { emailInvoiceStatus } from "./sub-emails";
@@ -47,8 +48,12 @@ async function goesToQuickBooks(supabase: DB): Promise<(projectId: unknown) => b
   return (id) => picked.has(id as string);
 }
 
-/** Approved or paid sub invoices, as bills. */
-export async function gatherBills(supabase: DB, onlyUnsent: boolean): Promise<(BillInput & { id: string; unresolved: boolean; tradeAccount: string | null })[]> {
+/** A line's account by name. Null = no trade we know, so the account picked in Settings. */
+type TradeLine = BillLine & { tradeAccount: string | null };
+export type TradeBill = Omit<BillInput, "lines"> & { id: string; unresolved: boolean; lines: TradeLine[] };
+
+/** Approved or paid sub invoices, as bills: one line each, or one per trade when the bill was split. */
+export async function gatherBills(supabase: DB, onlyUnsent: boolean): Promise<TradeBill[]> {
   const [invRes, subsRes, projectsRes, contractsRes, scopesRes, done, goes] = await Promise.all([
     supabase.from("sub_invoices").select("*").in("status", ["approved", "paid"]).order("invoice_date"),
     supabase.from("subs").select("id, name, trade"),
@@ -72,25 +77,38 @@ export async function gatherBills(supabase: DB, onlyUnsent: boolean): Promise<(B
   const title = new Map(contracts.map((c) => [c.id as string, c.title as string]));
   return invs
     .filter((i) => !done.has(i.id as string) && goes(i.project_id))
-    .map((i) => ({
-      id: i.id as string,
-      unresolved: !sub.has(i.sub_id as string) || !job.has(i.project_id as string),
-      vendor: sub.get(i.sub_id as string) ?? "Unknown sub",
-      // Which trade's account it goes to. Null = no trade we know, so the account picked in Settings.
-      tradeAccount: tradeAccount(
+    .map((i) => {
+      const own = tradeAccount(
         scopeTrade.get(contractScope.get(i.subcontract_id as string) ?? ""),
         title.get(i.subcontract_id as string),
         subTrade.get(i.sub_id as string),
-      ),
-      job: job.get(i.project_id as string) ?? "Job",
-      client: clientOf.get(i.project_id as string) ?? null,
-      date: i.invoice_date as string,
-      docNumber: (i.invoice_no as string | null) ?? null,
+      );
+      const what = [title.get(i.subcontract_id as string), i.description].filter(Boolean).join(": ");
+      const parts = (i.split as SplitPart[] | null) ?? [{ account: null, category: null, amount: Number(i.amount), held: Number(i.retainage_held ?? 0) }];
+      const cents = (n: number) => Math.round(n * 100) / 100;
       // Pay what's due now; retainage held goes over later as its own release bill.
-      amount: Math.round((Number(i.amount) - Number(i.retainage_held ?? 0)) * 100) / 100,
-      description: [title.get(i.subcontract_id as string), i.description].filter(Boolean).join(": ") +
-        (Number(i.retainage_held ?? 0) > 0 ? ` (invoice ${Number(i.amount).toFixed(2)} less retainage ${Number(i.retainage_held).toFixed(2)})` : ""),
-    }));
+      const lines = parts
+        .map((p) => {
+          const held = Number(p.held ?? 0);
+          return {
+            tradeAccount: p.account ?? own,
+            amount: cents(Number(p.amount) - held),
+            description: `${p.account ? `${p.account}: ` : ""}${what}${held > 0 ? ` (${i.split ? "part" : "invoice"} ${Number(p.amount).toFixed(2)} less retainage ${held.toFixed(2)})` : ""}`,
+          };
+        })
+        .filter((l) => l.amount !== 0);
+      return {
+        id: i.id as string,
+        unresolved: !sub.has(i.sub_id as string) || !job.has(i.project_id as string),
+        vendor: sub.get(i.sub_id as string) ?? "Unknown sub",
+        job: job.get(i.project_id as string) ?? "Job",
+        client: clientOf.get(i.project_id as string) ?? null,
+        date: i.invoice_date as string,
+        docNumber: (i.invoice_no as string | null) ?? null,
+        amount: cents(lines.reduce((t, l) => t + l.amount, 0)),
+        lines,
+      };
+    });
 }
 
 /** Sent or paid client invoices. */
@@ -153,10 +171,11 @@ async function sendBills(supabase: DB, qb: Awaited<ReturnType<typeof qboClient>>
       }
       let qboId: string;
       try {
-        const accountId = await qb.billAccount(b.tradeAccount, !!b.client);
+        const accountIds: string[] = [];
+        for (const l of b.lines) accountIds.push(await qb.billAccount(l.tradeAccount, !!b.client));
         const vendorId = await qb.findOrCreate("Vendor", b.vendor);
         const jobCustomerId = await qb.findOrCreateJob(b.job, b.client ?? null);
-        const r = await qb.call<{ Bill: { Id: string } }>("POST", "/bill", billPayload(b, { vendorId, accountId, jobCustomerId }), qboRequestId("sub_invoice", b.id));
+        const r = await qb.call<{ Bill: { Id: string } }>("POST", "/bill", billPayload(b, { vendorId, accountIds, jobCustomerId }), qboRequestId("sub_invoice", b.id));
         qboId = r.Bill.Id;
       } catch (e) {
         errors.push(`${b.vendor} ${b.docNumber ?? ""}: ${(e as Error).message}`);

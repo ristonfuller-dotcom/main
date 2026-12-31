@@ -46,7 +46,7 @@ export const TYPE_HELP: Record<CostType, string> = {
   interest: "Loan interest",
   loan_fees: "Loan closing costs, lender fees, appraisals, loan inspections",
   insurance_taxes: "Builders risk, liability, property tax, licenses",
-  site_running: "Temp heat, power, utilities, dumpsters, snow and HOA dues while building",
+  site_running: "Temp heat, power, utilities, equipment and toilet rentals, dumpsters, snow and HOA dues while building",
   not_job_cost: "Rental operations after move-in: left out of every job total",
 };
 
@@ -64,6 +64,7 @@ const byCategory: Record<string, CostType> = {
   "taxes & fees": "insurance_taxes",
   "temp heat & fuel": "site_running",
   "temporary facilities": "site_running",
+  "equipment and site rentals": "site_running",
   "dumpsters & cleanup": "site_running",
   "utilities (build)": "site_running",
   "snow removal": "site_running",

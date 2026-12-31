@@ -1,11 +1,12 @@
 import { Fragment } from "react";
-import { approveInvoice, approveInvoices, markInvoicePaid, payInvoices, rejectInvoice, saveInvoiceDetails, saveWaiver } from "@/app/(staff)/subs/actions";
+import { approveInvoice, approveInvoices, markInvoicePaid, payInvoices, rejectInvoice, saveInvoiceDetails, saveInvoiceSplit, saveWaiver } from "@/app/(staff)/subs/actions";
 import { date, money, todayLocal } from "@/lib/format";
 import type { DocLink } from "@/lib/files";
 import { ExtraNote } from "./ExtraNote";
 import { DocLinks } from "./DocLinks";
 import { INVOICE_BADGE, INVOICE_STATUS_LABEL, WAIVER_LABEL, type SubInvoice } from "@/lib/subs";
 import { PAY_STEPS } from "@/lib/pay-check";
+import { BILL_GROUPS } from "@/lib/qbo-trades";
 
 type Row = SubInvoice & { subName?: string; jobName?: string; contractTitle?: string };
 
@@ -128,6 +129,30 @@ export function SubInvoiceTable({
                       <button className="btn small">Save</button>
                     </form>
                   </details>
+                  {i.split?.map((p, n) => <div key={n} className="small">{p.account ?? "Contract's trade"}: {money(p.amount)}</div>)}
+                  {(i.status === "submitted" || i.status === "approved") && !i.is_retainage_release && (
+                    <details className="no-print">
+                      <summary className="small">{i.split ? "Change the split" : "Split by trade"}</summary>
+                      <form action={saveInvoiceSplit} className="stack" style={{ marginTop: 4, minWidth: 240 }}>
+                        {hidden(i.id)}
+                        <div className="small muted">For a bill that covers more than one trade. Leave one amount blank and it gets the rest of {money(i.amount)}.</div>
+                        {Array.from({ length: Math.max(3, (i.split?.length ?? 0) + 2) }, (_, n) => (
+                          <div key={n} className="row" style={{ flexWrap: "nowrap" }}>
+                            <select name="split_account" defaultValue={i.split?.[n]?.account ?? ""} aria-label={`Trade ${n + 1}`}>
+                              <option value="">Pick a trade</option>
+                              {BILL_GROUPS.map((g) => (
+                                <optgroup key={g.group} label={g.group}>
+                                  {g.accounts.map((a) => <option key={a.name}>{a.name}</option>)}
+                                </optgroup>
+                              ))}
+                            </select>
+                            <input name="split_amount" inputMode="decimal" defaultValue={i.split?.[n] ? Number(i.split[n].amount).toFixed(2) : ""} placeholder="Amount" aria-label={`Amount ${n + 1}`} style={{ width: 100 }} />
+                          </div>
+                        ))}
+                        <button className="btn small">Save split</button>
+                      </form>
+                    </details>
+                  )}
                   {i.status === "rejected" && i.reject_reason ? <div className="small muted">Rejected: {i.reject_reason}</div> : null}
                 </td>
                 <td className="right">

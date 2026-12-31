@@ -3,6 +3,7 @@ import { loadBudget, type BudgetRow } from "./budget";
 import { round2 } from "./estimate-math";
 import { countsAsJobCost } from "./cost-groups";
 import type { DocLink } from "./files";
+import type { SplitPart } from "./bill-split";
 
 type DB = Awaited<ReturnType<typeof createClient>>;
 
@@ -85,12 +86,16 @@ export async function drawBackup(supabase: DB, projectId: string, from: string |
   const ids = (costs ?? []).map((c) => c.id as string);
   const [{ data: invs }, { data: costDocs }] = ids.length
     ? await Promise.all([
-        supabase.from("sub_invoices").select("id, cost_entry_id, waiver_status, sub_id").in("cost_entry_id", ids),
+        supabase.from("sub_invoices").select("id, cost_entry_id, waiver_status, sub_id, split").eq("project_id", projectId).not("cost_entry_id", "is", null),
         supabase.from("documents").select("id, file_name, sub_invoice_id, doc_kind, cost_entry_id").in("cost_entry_id", ids),
       ])
     : [{ data: [] }, { data: [] }];
-  const invByCost = new Map((invs ?? []).map((i) => [i.cost_entry_id as string, i as { id: string; waiver_status: string | null; sub_id: string }]));
-  const invIds = (invs ?? []).map((i) => i.id as string);
+  type Inv = { id: string; waiver_status: string | null; sub_id: string };
+  // A bill split by trade has a cost for each part, and every part needs the bill's files.
+  const invByCost = new Map(
+    (invs ?? []).flatMap((i) => [i.cost_entry_id as string, ...((i.split as SplitPart[] | null) ?? []).map((p) => p.cost_entry_id)].map((cost) => [cost, i as Inv] as const)),
+  );
+  const invIds = [...new Set(ids.map((id) => invByCost.get(id)?.id).filter((id) => id !== undefined))];
   // Waivers aren't linked to the cost, so pick them up through the invoice.
   const [{ data: uploaded }, { data: signed }] = invIds.length
     ? await Promise.all([
@@ -113,7 +118,7 @@ export async function drawBackup(supabase: DB, projectId: string, from: string |
   const items: BackupItem[] = (costs ?? []).map((c) => {
     const inv = invByCost.get(c.id as string);
     const docs = [
-      ...((costDocs ?? []) as (DocLink & { cost_entry_id: string })[]).filter((d) => d.cost_entry_id === c.id),
+      ...((costDocs ?? []) as (DocLink & { cost_entry_id: string })[]).filter((d) => d.cost_entry_id === c.id || (inv && d.sub_invoice_id === inv.id && d.doc_kind !== "waiver")),
       ...(inv ? waivers.filter((d) => d.sub_invoice_id === inv.id) : []),
     ];
     return {

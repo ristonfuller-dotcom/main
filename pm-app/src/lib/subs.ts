@@ -1,3 +1,4 @@
+import type { SplitPart } from "./bill-split";
 import { round2 } from "./estimate-math";
 
 export type SubInvoice = {
@@ -28,6 +29,8 @@ export type SubInvoice = {
   /** Extra work taken off this bill when it was approved, and why. */
   extra_denied_amount?: number | null;
   extra_denied_reason?: string | null;
+  /** The bill's parts by trade. Null = all the contract's own trade. */
+  split?: SplitPart[] | null;
 };
 
 /** Extra work a sub asked about before billing it. */

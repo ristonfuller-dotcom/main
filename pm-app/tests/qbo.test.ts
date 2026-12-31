@@ -6,14 +6,17 @@ import { seal, unseal } from "@/lib/qbo-secret";
 describe("QuickBooks payloads", () => {
   it("builds a bill tagged to the job for job costing", () => {
     const b = billPayload(
-      { vendor: "Arctic Plumbing", job: "Fourplex 5", date: "2026-12-01", docNumber: "INV-101", amount: 12000, description: "Rough-in" },
-      { vendorId: "56", accountId: "7", jobCustomerId: "88" },
+      { vendor: "Arctic Plumbing", job: "Fourplex 5", date: "2026-12-01", docNumber: "INV-101", amount: 12000, lines: [{ amount: 9000, description: "Rough-in" }, { amount: 3000, description: "Drains" }] },
+      { vendorId: "56", accountIds: ["7", "8"], jobCustomerId: "88" },
     );
     expect(b).toMatchObject({
       VendorRef: { value: "56" },
       TxnDate: "2026-12-01",
       DocNumber: "INV-101",
-      Line: [{ Amount: 12000, DetailType: "AccountBasedExpenseLineDetail", AccountBasedExpenseLineDetail: { AccountRef: { value: "7" }, CustomerRef: { value: "88" } } }],
+      Line: [
+        { Amount: 9000, DetailType: "AccountBasedExpenseLineDetail", AccountBasedExpenseLineDetail: { AccountRef: { value: "7" }, CustomerRef: { value: "88" } } },
+        { Amount: 3000, AccountBasedExpenseLineDetail: { AccountRef: { value: "8" }, CustomerRef: { value: "88" } } },
+      ],
     });
   });
 
@@ -28,8 +31,9 @@ describe("QuickBooks payloads", () => {
   });
 
   it("writes import files QuickBooks accepts, and defuses spreadsheet formulas", () => {
-    const csv = billsCsv([{ vendor: "A, Inc", job: "Job", date: "2026-12-01", docNumber: null, amount: 5, description: "=cmd", account: "Subs" }]);
+    const csv = billsCsv([{ vendor: "A, Inc", job: "Job", date: "2026-12-01", docNumber: null, amount: 7, lines: [{ amount: 5, description: "=cmd", account: "Subs" }, { amount: 2, description: "x", account: "Paving" }] }]);
     expect(csv.split("\r\n")[1]).toBe(',"A, Inc",12/01/2026,12/01/2026,,,Job,Subs,\'=cmd,5.00,Job');
+    expect(csv.split("\r\n")[2]).toBe(',"A, Inc",12/01/2026,12/01/2026,,,Job,Paving,x,2.00,Job');
     expect(invoicesCsv([{ customer: "Jane", date: "2026-12-02", dueDate: null, docNumber: "1-1", item: "Construction", lines: [{ description: "x", amount: 2 }] }])).toContain("1-1,Jane,12/02/2026,,Construction,x,1,2.00,2.00");
     expect(toCsv([['he said "hi"']])).toBe('"he said ""hi"""\r\n');
   });

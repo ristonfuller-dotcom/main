@@ -1,7 +1,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { qboConfig } from "@/lib/qbo";
 import { gatherBills, gatherInvoices } from "@/lib/qbo-sync";
-import { JOB_ACCOUNTS } from "@/lib/qbo-trades";
+import { ACCOUNT_GROUPS } from "@/lib/qbo-trades";
 import { readQboNote } from "@/lib/qbo-note";
 import { date } from "@/lib/format";
 import { checkQbo, disconnectQbo, markExportedAsSent, saveQboSettings, sendToQuickBooks, setUpTradeAccounts } from "./qbo-actions";
@@ -40,7 +40,7 @@ export async function QuickBooksSection({ isOwner, params }: { isOwner: boolean;
       {params.qbo_trades_missing && (
         <p className="notice">QuickBooks is missing {params.qbo_trades_missing} job account(s). Press &quot;Set up job accounts&quot; to add them.</p>
       )}
-      {params.qbo_trades_made && <p className="success">Job accounts are set up. Added {params.qbo_trades_made}.</p>}
+      {params.qbo_trades_made && <p className="success">Job accounts are set up. Added {params.qbo_trades_made}, renamed {params.qbo_trades_renamed ?? 0}.</p>}
       {practice && <p className="notice">Practice mode: this links to a pretend QuickBooks company. Nothing can be sent.</p>}
       {params.qbo === "failed" && <p className="error">Connecting to QuickBooks didn&apos;t work.</p>}
       {sent && <p className="success">Sent {sent[0]} bill(s) and {sent[1]} invoice(s) to QuickBooks.{sent[2] ? ` ${sent[2]} sub invoice(s) paid in QuickBooks are now marked paid here.` : ""}{sent[3] ? ` ${sent[3]} client payment(s) recorded from QuickBooks.` : ""}</p>}
@@ -112,8 +112,11 @@ export async function QuickBooksSection({ isOwner, params }: { isOwner: boolean;
                 <p className="small muted">
                   Each sub bill goes to its trade&apos;s account in QuickBooks, tagged to the job. Bills on a job for a client go to
                   &quot;Subcontractors&quot; instead. This button adds the ones QuickBooks doesn&apos;t have, with the same account type as
-                  &quot;{st.expense_account}&quot;: {JOB_ACCOUNTS.join(", ")}.
+                  &quot;{st.expense_account}&quot;, and renames the ones still on an older name.
                 </p>
+                {ACCOUNT_GROUPS.map((g) => (
+                  <p key={g.group} className="small muted"><strong>{g.group}:</strong> {g.accounts.map((a) => a.name).join("; ")}</p>
+                ))}
                 <form action={setUpTradeAccounts}><button className="btn">Set up job accounts</button></form>
               </details>
               <form action={disconnectQbo}><button className="btn danger small">Disconnect</button></form>

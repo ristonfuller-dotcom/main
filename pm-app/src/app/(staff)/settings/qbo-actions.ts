@@ -73,7 +73,7 @@ export async function setUpTradeAccounts() {
     if (r.wrongType.length) {
       await leaveQboNote({ error: `Already in QuickBooks as a different type of account, so bills can't use them yet: ${r.wrongType.join(", ")}. Fix the type or rename them there.` });
     }
-    q = `qbo_trades_made=${r.made}`;
+    q = `qbo_trades_made=${r.made}&qbo_trades_renamed=${r.renamed}`;
   } catch (e) {
     await leaveQboNote({ error: (e as Error).message });
     q = "qbo=problem";

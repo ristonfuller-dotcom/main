@@ -236,6 +236,15 @@ try {
   check(/asked=1/.test(n.url()), "asking for a change order: " + n.url());
   await o.go("/bills");
   await o.submit('#extra button:has-text("Approve")');
+  // One bill, two trades: the blank amount gets what's left.
+  await o.page.locator('#approve ~ * summary:has-text("Split by trade")').first().click();
+  const split = o.page.locator("form:has(select[name=split_account])").first();
+  await split.locator("select").nth(0).selectOption("Plumbing");
+  await split.locator("input[name=split_amount]").nth(0).fill("1,500");
+  await split.locator("select").nth(1).selectOption("Mechanical");
+  if (process.env.SPLIT_SHOT) await split.screenshot({ path: process.env.SPLIT_SHOT });
+  await o.submit('button:has-text("Save split") >> visible=true');
+  check(/Mechanical: \$500\.00/.test(await o.page.innerText("main")), "splitting a bill by trade");
   await o.submit('button:has-text("Approve both, $2,000.00")');
   await n.go(subContract);
   check(/Contract now\s*\$40,300\.00/.test(await n.page.innerText("main")), "both extras should raise the contract to $40,300");

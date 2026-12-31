@@ -8,6 +8,7 @@ import { getProfile, requireStaff } from "@/lib/auth";
 import { num, safePath, text } from "@/lib/form";
 import { todayLocal } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
+import { readSplit } from "@/lib/bill-split";
 import { submitInvoiceFromForm } from "@/lib/sub-invoice";
 import { attachToSub, attachToSubInvoice, pickedFile } from "@/lib/files";
 import { emailAwardResults, emailExtraAnswer, emailInvites, emailInvoiceStatus } from "@/lib/sub-emails";
@@ -270,6 +271,21 @@ export async function saveInvoiceDetails(fd: FormData) {
     })
     .eq("id", text(fd, "invoice_id")!);
   done(back, error?.message, "Invoice details saved.");
+}
+
+/** One bill, several trades: how much of it is each trade's. All rows blank takes the split off. */
+export async function saveInvoiceSplit(fd: FormData) {
+  await requireStaff();
+  const id = text(fd, "invoice_id")!;
+  const back = backTo(fd, "/bills");
+  const supabase = await createClient();
+  const { data: inv, error: missing } = await supabase.from("sub_invoices").select("amount").eq("id", id).maybeSingle();
+  if (missing || !inv) return go(back, missing?.message ?? "Invoice not found");
+  const amounts = fd.getAll("split_amount").map(String);
+  const read = readSplit(Number(inv.amount), fd.getAll("split_account").map((a, n) => ({ account: String(a), amount: amounts[n] ?? "" })));
+  if ("error" in read) return go(back, read.error);
+  const { error } = await supabase.rpc("set_sub_invoice_split", { p_invoice_id: id, p_split: read.parts });
+  done(back, error?.message, read.parts.length ? "Split saved. Each trade gets its part." : "The whole bill is on the contract's trade again.");
 }
 
 /** Staff drop in an invoice (and its PDF) that a sub emailed or mailed. */
