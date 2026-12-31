@@ -112,7 +112,7 @@ export function InviteTracker({
         </table>
       </div>
       <p className="small muted" style={{ marginBottom: 0 }}>
-        Subs who haven&apos;t bid get a reminder email 3 days and 1 day before bids are due, unless they said they&apos;re not bidding.
+        Automatic reminders before bids are due are a switch in Settings, under Subs.
       </p>
     </section>
   );

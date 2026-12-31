@@ -72,6 +72,7 @@ export async function saveSubRules(fd: FormData) {
     .from("company_settings")
     .update({
       email_subs: fd.get("email_subs") === "on",
+      reminder_emails: fd.get("reminder_emails") === "on",
       require_signed_contract: fd.get("require_signed_contract") === "on",
       require_pay_waivers: fd.get("require_pay_waivers") === "on",
       subcontract_terms: text(fd, "subcontract_terms") ?? "",

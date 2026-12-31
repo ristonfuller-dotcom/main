@@ -171,6 +171,7 @@ export type CompanySettings = {
   require_waiver?: boolean;
   require_paperwork?: boolean;
   email_subs?: boolean;
+  reminder_emails?: boolean;
   require_signed_contract?: boolean;
   require_pay_waivers?: boolean;
   subcontract_terms?: string;

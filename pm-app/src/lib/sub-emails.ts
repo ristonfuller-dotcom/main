@@ -382,10 +382,14 @@ export async function emailExtraAnswer(requestId: string, origin?: string) {
 
 /**
  * The daily round: bid-due reminders (3 days and 1 day out) for subs who
- * haven't bid or declined, and paperwork that expires in 30 days or has
- * expired. Safe to run as often as you like: each reminder goes once.
+ * haven't bid or declined, paperwork that expires in 30 days or has expired,
+ * waivers to sign after a payment clears, and Waiting on items due or late.
+ * Safe to run as often as you like: each reminder goes once. Sends nothing
+ * unless "Send reminder emails" is on in Settings (off by default).
  */
 export async function runDailyChecks(origin?: string) {
+  const [settings] = await q<{ reminder_emails: boolean }>("select reminder_emails from public.company_settings limit 1");
+  if (!settings?.reminder_emails) return { reminders: 0, paperwork: 0, waiting: 0 };
   const from = await company();
   const due = await q<Invite>(
     `${inviteSql}
