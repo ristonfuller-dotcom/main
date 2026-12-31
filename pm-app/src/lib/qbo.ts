@@ -149,7 +149,7 @@ export async function checkConnection(supabase: DB): Promise<{ company: string; 
   ] as const) {
     if (!(await qb.findByName(entity, name))) missing.push(`${label} "${name}"`);
   }
-  if (qb.conn.use_locations && !(await qb.tracksLocations())) missing.push("Location tracking turned on (Account and settings, Advanced, Categories)");
+  if (!(await qb.tracksLocations())) missing.push("Location tracking turned on (Account and settings, Advanced, Categories)");
   const have = await qb.accountsNamed(JOB_ACCOUNTS);
   return { company: r.CompanyInfo.CompanyName, missing, tradesMissing: JOB_ACCOUNTS.length - have.size };
 }
@@ -180,7 +180,7 @@ export async function addTradeAccounts(supabase: DB): Promise<{ made: number; wr
 
 export type QboAccount = { Id: string; Name: string; AccountType: string; AccountSubType: string };
 
-type Conn = { realm_id: string; access_token: string; refresh_token: string; access_expires_at: string; expense_account: string; income_item: string; use_locations?: boolean };
+type Conn = { realm_id: string; access_token: string; refresh_token: string; access_expires_at: string; expense_account: string; income_item: string };
 
 async function connection(supabase: DB): Promise<Conn> {
   const { data } = await supabase.from("qbo_connection").select("*").maybeSingle();
@@ -267,13 +267,11 @@ export async function qboClient(supabase: DB) {
   let tracking: Promise<boolean> | null = null;
   /**
    * The Location named after the job (QuickBooks' API calls it a Department), made if it isn't
-   * there. Null when the owner hasn't turned Locations on in Settings. When they have, a bill
-   * must never go without one: it would fall out of the job's balance sheet.
+   * there. A bill must never go without one: it would fall out of the job's balance sheet.
    */
-  const locationFor = async (job: string): Promise<string | null> => {
-    if (!conn.use_locations) return null;
+  const locationFor = async (job: string): Promise<string> => {
     if (!(await (tracking ??= tracksLocations()))) {
-      throw new Error("Location tracking is off in QuickBooks, so this wasn't sent. Turn it on there (Account and settings, Advanced, Categories), or untick Locations in Settings here.");
+      throw new Error("Location tracking is off in QuickBooks, so this wasn't sent. Turn it on there (Account and settings, Advanced, Categories), then send again.");
     }
     const name = job.trim().slice(0, 100);
     // Name is the Location's own name, so one grouped under a parent (its LLC) is found too.
@@ -330,13 +328,13 @@ export type InvoiceInput = { customer: string; client?: string | null; date: str
 export const SENT_NOTE = "Sent by Job Manager";
 
 /** The Bill as QuickBooks wants it: one expense line, tagged to the job (customer) for job costing. */
-export function billPayload(b: BillInput, ids: { vendorId: string; accountId: string; jobCustomerId: string; locationId?: string | null }) {
+export function billPayload(b: BillInput, ids: { vendorId: string; accountId: string; jobCustomerId: string; locationId: string }) {
   return {
     VendorRef: { value: ids.vendorId },
     // How the cost reader knows this bill is already a cost here, even if the link wasn't saved.
     PrivateNote: SENT_NOTE,
     TxnDate: b.date,
-    ...(ids.locationId ? { DepartmentRef: { value: ids.locationId } } : {}),
+    DepartmentRef: { value: ids.locationId },
     ...(b.docNumber ? { DocNumber: b.docNumber.slice(0, 21) } : {}),
     Line: [
       {
@@ -353,11 +351,11 @@ export function billPayload(b: BillInput, ids: { vendorId: string; accountId: st
   };
 }
 
-export function invoicePayload(i: InvoiceInput, ids: { customerId: string; itemId: string; locationId?: string | null }) {
+export function invoicePayload(i: InvoiceInput, ids: { customerId: string; itemId: string; locationId: string }) {
   return {
     CustomerRef: { value: ids.customerId },
     TxnDate: i.date,
-    ...(ids.locationId ? { DepartmentRef: { value: ids.locationId } } : {}),
+    DepartmentRef: { value: ids.locationId },
     ...(i.dueDate ? { DueDate: i.dueDate } : {}),
     DocNumber: i.docNumber.slice(0, 21),
     Line: i.lines.map((l) => ({

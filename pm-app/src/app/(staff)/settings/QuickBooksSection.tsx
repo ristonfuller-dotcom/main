@@ -6,7 +6,7 @@ import { readQboNote } from "@/lib/qbo-note";
 import { date } from "@/lib/format";
 import { checkQbo, disconnectQbo, markExportedAsSent, saveQboSettings, sendToQuickBooks, setUpTradeAccounts } from "./qbo-actions";
 
-type Status = { connected: boolean; connected_at?: string; expense_account?: string; income_item?: string; refresh_expires_at?: string; auto_send_bills?: boolean; costs_from?: string | null; job_ids?: string[]; use_locations?: boolean };
+type Status = { connected: boolean; connected_at?: string; expense_account?: string; income_item?: string; refresh_expires_at?: string; auto_send_bills?: boolean; costs_from?: string | null; left_out_job_ids?: string[] };
 
 export async function QuickBooksSection({ isOwner, params }: { isOwner: boolean; params: Record<string, string | undefined> }) {
   const supabase = await createClient();
@@ -15,10 +15,10 @@ export async function QuickBooksSection({ isOwner, params }: { isOwner: boolean;
   // A failed read shows a note here instead of breaking Settings. Sending checks again and stops on failure.
   const [bills, invoices] = await Promise.all([gatherBills(supabase, true).catch(() => null), gatherInvoices(supabase, true).catch(() => null)]);
   const unknown = !bills || !invoices;
-  const picked = new Set(st.job_ids ?? []);
-  // If the jobs can't be read, hide the form: saving it without them would unpick every job.
+  const leftOut = new Set(st.left_out_job_ids ?? []);
+  // If the jobs can't be read, hide the form: saving it without them would send the ones left out.
   const { data: jobs } = await supabase.from("projects").select("id, name, number, status").order("number");
-  const pickable = jobs?.filter((j) => j.status !== "lost" || picked.has(j.id as string));
+  const pickable = jobs?.filter((j) => j.status !== "lost" || leftOut.has(j.id as string));
   const note = isOwner ? await readQboNote() : {};
   const config = qboConfig();
   const ready = !!config;
@@ -80,20 +80,6 @@ export async function QuickBooksSection({ isOwner, params }: { isOwner: boolean;
                 {ready && <a className="btn" href="/qbo/connect">Connect again</a>}
               </div>
               {!pickable ? <p className="error">Couldn&apos;t read the jobs. Reload to change these settings.</p> : <form action={saveQboSettings} className="row">
-                <fieldset style={{ flexBasis: "100%" }}>
-                  <legend>Jobs that go to QuickBooks</legend>
-                  <div className="row">
-                    {pickable.map((j) => (
-                      <label key={j.id as string} className="check">
-                        <input type="checkbox" name="job_ids" value={j.id as string} defaultChecked={picked.has(j.id as string)} /> #{j.number as number} {j.name as string}
-                      </label>
-                    ))}
-                  </div>
-                  <p className="small muted" style={{ margin: 0 }}>
-                    Only these jobs&apos; bills and client invoices are sent. None picked = nothing is sent. When you add a job, any approved bills it
-                    already has go over the next time you press Send, so add it after its old bills are settled in Yardi.
-                  </p>
-                </fieldset>
                 <label>Account for sub bills with no known trade<input name="expense_account" defaultValue={st.expense_account} /></label>
                 <label>Product/service for client invoices<input name="income_item" defaultValue={st.income_item} /></label>
                 <label>Bring in costs from QuickBooks dated on or after<input type="date" name="costs_from" defaultValue={st.costs_from ?? ""} /></label>
@@ -105,10 +91,21 @@ export async function QuickBooksSection({ isOwner, params }: { isOwner: boolean;
                   <input type="checkbox" name="auto_send_bills" defaultChecked={!!st.auto_send_bills} />
                   Send each sub bill to QuickBooks when I approve it (turn on after a test bill looks right)
                 </label>
-                <label className="check">
-                  <input type="checkbox" name="use_locations" defaultChecked={!!st.use_locations} />
-                  Put the job as the Location on each bill and client invoice, so QuickBooks can show a balance sheet for each job (turn on Location tracking in QuickBooks first)
-                </label>
+                <p className="small muted" style={{ margin: 0, flexBasis: "100%" }}>
+                  Every job&apos;s bills go to QuickBooks, new jobs too, each one tagged with its job as the customer and the Location. That is what
+                  gives each property its own P&amp;L and balance sheet. Test Sub&apos;s bills never go.
+                </p>
+                <details style={{ flexBasis: "100%" }}>
+                  <summary>Leave a job out ({leftOut.size} left out)</summary>
+                  <p className="small muted">Only for a test job. Its bills and client invoices won&apos;t be sent.</p>
+                  <div className="row">
+                    {pickable.map((j) => (
+                      <label key={j.id as string} className="check">
+                        <input type="checkbox" name="left_out_job_ids" value={j.id as string} defaultChecked={leftOut.has(j.id as string)} /> #{j.number as number} {j.name as string}
+                      </label>
+                    ))}
+                  </div>
+                </details>
                 <button className="btn">Save</button>
               </form>}
               <details>

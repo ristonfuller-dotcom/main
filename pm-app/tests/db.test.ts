@@ -1324,12 +1324,31 @@ d("database rules", () => {
     await as(owner, "insert into qbo_connection (realm_id, access_token, refresh_token, access_expires_at) values ('1', 't', 'r', now())");
     const status = "select qbo_status() as s";
     const seen = (await as<{ s: Record<string, unknown> }>(crew, status))[0].s;
-    expect(seen).toMatchObject({ connected: true, auto_send_bills: false, job_ids: [], use_locations: false });
+    expect(seen).toMatchObject({ connected: true, auto_send_bills: false, left_out_job_ids: [] });
     expect(JSON.stringify(seen)).not.toContain("token");
-    await as(crew, "update qbo_connection set auto_send_bills = true, use_locations = true, job_ids = array[gen_random_uuid()]");
-    expect((await as<{ s: Record<string, unknown> }>(owner, status))[0].s).toMatchObject({ auto_send_bills: false, job_ids: [], use_locations: false });
+    await as(crew, "update qbo_connection set auto_send_bills = true, left_out_job_ids = array[gen_random_uuid()]");
+    expect((await as<{ s: Record<string, unknown> }>(owner, status))[0].s).toMatchObject({ auto_send_bills: false, left_out_job_ids: [] });
     expect((await as<{ s: unknown }>(clientUser, status))[0].s).toBeNull();
     await admin("delete from qbo_connection");
+  });
+
+  it("keeps the owner's test sub and test client's jobs out of QuickBooks, and nobody else's", async () => {
+    const [{ email }] = await admin<{ email: string }>("select email from auth.users where id = $1", [owner]);
+    const alias = email.replace("@", "+qbo@");
+    const [testSub] = await admin<{ id: string }>("insert into subs (name, email) values ('Practice Plumbing', $1) returning id", [alias.toUpperCase()]);
+    const [realSub] = await admin<{ id: string }>("insert into subs (name, email) values ('Example Plumbing', 'office+bids@plumbing.example') returning id");
+    const [testClient] = await admin<{ id: string }>("insert into clients (name, email) values ('Practice Client', $1) returning id", [alias]);
+    const [testJob] = await admin<{ id: string }>("insert into projects (name, client_id) values ('Practice job', $1) returning id", [testClient.id]);
+    const [realJob] = await admin<{ id: string }>("insert into projects (name) values ('Real job') returning id");
+    const s = (await as<{ s: { test_sub_ids: string[]; test_job_ids: string[] } }>(crew, "select qbo_status() as s"))[0].s;
+    expect(s.test_sub_ids).toContain(testSub.id);
+    expect(s.test_sub_ids).not.toContain(realSub.id);
+    expect(s.test_job_ids).toContain(testJob.id);
+    expect(s.test_job_ids).not.toContain(realJob.id);
+    await expect(as(crew, "select * from qbo_test_records()")).rejects.toThrow(/permission/);
+    await admin("delete from projects where id in ($1, $2)", [testJob.id, realJob.id]);
+    await admin("delete from subs where id in ($1, $2)", [testSub.id, realSub.id]);
+    await admin("delete from clients where id = $1", [testClient.id]);
   });
 
   it("keeps the countertop quote for staff only, one at a time", async () => {

@@ -11,7 +11,7 @@ type Res = { data: unknown[] | null; error: { message: string } | null };
 /** A stand-in for the database: each table answers with a fixed result and records inserts. */
 function fakeDb(tables: Record<string, Res>, inserts: unknown[] = []) {
   return {
-    rpc: async () => ({ data: { connected: false }, error: null }),
+    rpc: async () => ({ data: { connected: false, left_out_job_ids: [], test_job_ids: [], test_sub_ids: [] }, error: null }),
     from(table: string) {
       const res = tables[table] ?? { data: [], error: null };
       const q: Record<string, unknown> = {};
@@ -92,7 +92,7 @@ describe("QuickBooks never makes the same thing twice", () => {
 });
 
 describe("Sending a bill when it's approved", () => {
-  const world = (on: boolean, jobs = ["p1"]) => {
+  const world = (on: boolean, skip: { left_out_job_ids?: string[]; test_job_ids?: string[]; test_sub_ids?: string[] } = {}) => {
     const posts: string[] = [];
     const accounts: (string | null)[] = [];
     const links: Record<string, unknown>[] = [];
@@ -104,13 +104,13 @@ describe("Sending a bill when it's approved", () => {
     }) as unknown as { from: (t: string) => Record<string, unknown>; rpc?: unknown };
     const from = db.from.bind(db);
     db.from = (t) => Object.assign(from(t), { upsert: (row: Record<string, unknown>) => (links.push(row), Promise.resolve({ error: null })) });
-    db.rpc = async () => ({ data: { connected: true, auto_send_bills: on, job_ids: jobs } });
+    db.rpc = async () => ({ data: { connected: true, auto_send_bills: on, left_out_job_ids: [], test_job_ids: [], test_sub_ids: [], ...skip } });
     vi.mocked(qboConfig).mockReturnValue({ sandbox: false } as never);
     vi.mocked(qboClient).mockResolvedValue({
       conn: { expense_account: "Subs" },
       billAccount: async (t: string | null) => (accounts.push(t), "7"),
       findOrCreate: async () => "1",
-      locationFor: async () => null,
+      locationFor: async () => "31",
       findOrCreateJob: async () => "2",
       call: async (_m: string, path: string) => (posts.push(path), { Bill: { Id: "55" } }),
     } as never);
@@ -141,19 +141,22 @@ describe("Sending a bill when it's approved", () => {
     expect(w.links).toMatchObject([{ local_id: "a", qbo_id: null }]);
   });
 
-  it("leaves a job alone until the owner picks it for QuickBooks", async () => {
-    for (const jobs of [[], ["another job"]]) {
-      const w = world(true, jobs);
+  it("sends every job except tests and any the owner left out", async () => {
+    expect(await gatherBills(world(true, { left_out_job_ids: ["other"], test_job_ids: ["t"], test_sub_ids: ["x"] }).db, true)).toHaveLength(2);
+    for (const skip of [{ left_out_job_ids: ["p1"] }, { test_job_ids: ["p1"] }, { test_sub_ids: ["s1"] }]) {
+      const w = world(true, skip);
       expect(await gatherBills(w.db, true)).toEqual([]);
-      expect((await autoSendBills(w.db, ["a"], true))?.note).toMatch(/isn't picked/);
+      expect((await autoSendBills(w.db, ["a"], true))?.note).toMatch(/it's a test, or its job is left out/);
       expect(w.posts).toEqual([]);
     }
   });
 
-  it("sends nothing when it can't read which jobs were picked", async () => {
+  it("sends nothing when it can't read what to leave out", async () => {
     const w = world(true) as unknown as { db: { rpc: unknown } };
-    w.db.rpc = async () => ({ data: null, error: { message: "timeout" } });
-    await expect(gatherBills(w.db as never, true)).rejects.toThrow(/which jobs/);
+    for (const res of [{ data: null, error: { message: "timeout" } }, { data: { connected: true }, error: null }]) {
+      w.db.rpc = async () => res;
+      await expect(gatherBills(w.db as never, true)).rejects.toThrow(/leave out/);
+    }
   });
 
   it("sends nothing to a practice company or for crew", async () => {
