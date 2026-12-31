@@ -39,22 +39,31 @@ describe("checking the drafts", () => {
   it("never keeps a number the plans don't back up", () => {
     const i = only({ basis: "not_shown", quantity: "40 sf" });
     expect(i.quantity).toBe("");
-    expect(itemLine(i)).toBe("New windows, type A: quantity not on the plans, bidder to measure (A2.01)");
+    expect(itemLine(i)).toBe("New windows, type A (A2.01)");
     expect(only({ basis: "printed", quantity: "" }).basis).toBe("not_shown");
     expect(only({ basis: "guess", quantity: "9" })).toMatchObject({ basis: "not_shown", quantity: "" });
   });
   it("says when a number was counted rather than printed", () => {
-    expect(itemLine(only({ basis: "printed", quantity: "12 windows" }))).toBe("New windows, type A: 12 windows per plans (A2.01)");
-    expect(itemLine(only({ basis: "counted", quantity: "12 windows" }))).toContain("counted off the drawing, bidder to confirm");
+    expect(itemLine(only({ basis: "printed", quantity: "12 windows" }))).toBe("New windows, type A: 12 windows (A2.01)");
+    expect(itemLine(only({ basis: "counted", quantity: "12 windows" }))).toContain("12 windows, counted, please confirm");
+  });
+  it("keeps the rolled-up detail and notes, and only sizes with a sheet behind them", () => {
+    const sizes = [{ text: "New area 900 sf.", sheets: ["a2.01"] }, { text: "Roof 700 sf", sheets: ["S9"] }];
+    const trades = ["Siding", "siding"].map((trade, i) => ({ trade, title: "", summary: "", items: [item({ detail: ["Soffit (A2.01)"] })], notes: ["Verify on site.", `Note ${i}`], gaps: [] }));
+    const r = readPlanResult(answer([], { sizes, trades }), 1);
+    expect(r.sizes).toEqual(["New area 900 sf (A2.01)"]);
+    expect(r.trades[0].notes).toEqual(["Verify on site", "Note 0", "Note 1"]);
+    expect(r.trades[0].items[0].detail).toEqual(["Soffit (A2.01)"]);
+    expect(itemLine(r.trades[0].items[0])).not.toContain("Soffit");
   });
   it("drops sheets that point at a file that wasn't sent, and survives rubbish", () => {
     expect(readPlanResult(answer([item()], { sheets: [{ file: 2, page: 1, number: "A2.01", title: "", readable: "yes" }] }), 1).sheets).toEqual([]);
-    expect(readPlanResult("nope", 1)).toEqual({ sheets: [], missing: [], questions: [], trades: [] });
+    expect(readPlanResult("nope", 1)).toEqual({ sizes: [], sheets: [], missing: [], questions: [], trades: [] });
     expect(readPlanResult({ trades: [null, { trade: "Siding", items: "x" }] }, 1).trades).toEqual([]);
   });
   it("writes the package text and doesn't repeat checklist items", () => {
-    expect(packageText("Two walls.", ["One (A1)"], ["Paint color"])).toBe("Two walls.\n\nFrom the plans:\n- One (A1)\n\nNot shown on the plans:\n- Paint color");
-    expect(packageText("", ["One (A1)"], [])).toBe("From the plans:\n- One (A1)");
+    expect(packageText({ summary: "Two walls.", items: ["One (A1)"], gaps: ["Paint color"], notes: "Verify on site", sizes: "New area 900 sf (A1)" })).toBe("Two walls.\n\nBuilding sizes on the plans: New area 900 sf (A1)\n\nFrom the plans (measure your own quantities unless one is given):\n- One (A1)\n\nNotes: Verify on site\n\nNot shown on the plans:\n- Paint color");
+    expect(packageText({ summary: "", items: ["One (A1)"], gaps: [] })).toBe("From the plans (measure your own quantities unless one is given):\n- One (A1)");
     expect(newLabels(["Stairs"], ["stairs", "Set the beams", "Set the beams."])).toEqual(["Set the beams"]);
   });
 });
@@ -82,7 +91,7 @@ describe("past jobs", () => {
     expect(pastItems("Roofing", ["New roof hatch over the stair"], past)).toEqual([{ label: "Snow guards", jobs: ["Lakeside", "Ridgeline"] }, { label: "Heat cable", jobs: ["Ridgeline"] }]);
   });
   it("puts ticked items in the package without saying where they came from", () => {
-    expect(packageText("", ["One (A1)"], [], ["Snow guards"])).toBe("From the plans:\n- One (A1)\n\nAlso include:\n- Snow guards");
+    expect(packageText({ summary: "", items: ["One (A1)"], gaps: [], past: ["Snow guards"] })).toBe("From the plans (measure your own quantities unless one is given):\n- One (A1)\n\nAlso include:\n- Snow guards");
   });
 });
 
@@ -196,7 +205,7 @@ describe("making draft packages", () => {
     await asAdmin((db) => db.query("insert into public.scopes (project_id, title, trade, description, status) values ($1, 'Roof', 'Roofing', 'My own words', 'draft'), ($1, 'Paint', 'Painting', 'Sent', 'bidding')", [ids.job]));
     const r = await makePackages(ids.owner, ids.job, await ready(), [pick({ trade: "Roofing" }), pick({ trade: "Painting", title: "Painting" })], opts);
     expect(r).toMatchObject({ joined: ["Roof"], skipped: ["Painting"] });
-    expect((await scope("Roofing")).description).toBe("My own words\n\nWindows.\n\nFrom the plans:\n- New windows (A2.01)");
+    expect((await scope("Roofing")).description).toBe("My own words\n\nWindows.\n\nFrom the plans (measure your own quantities unless one is given):\n- New windows (A2.01)");
     expect((await scope("Painting")).description).toBe("Sent");
   });
   it("keeps the drafts from anyone who isn't staff, and staff can't rewrite a reading", async () => {
