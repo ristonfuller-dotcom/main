@@ -1,9 +1,10 @@
 // One row per trade on a job, from bid to paid, with the next thing to do.
+import { comparable } from "./bid-changes";
 import { round2 } from "./estimate-math";
 import { ledger, type LedgerInvoice } from "./subs";
 
-export type PipeScope = { id: string; title: string; trade: string | null; status: string };
-export type PipeBid = { scope_id: string; amount: number | string; status: string };
+export type PipeScope = { id: string; title: string; trade: string | null; status: string; reprice_no?: number };
+export type PipeBid = { scope_id: string; amount: number | string; status: string; change_no?: number };
 export type PipeContract = {
   id: string;
   scope_id: string | null;
@@ -110,7 +111,8 @@ export function jobPipeline(
       continue;
     }
     const b = bidsFor(s.id);
-    const low = b.length ? Math.min(...b.map((x) => Number(x.amount))) : null;
+    // Prices from before a plan change don't count once there's a newer one.
+    const low = b.length ? Math.min(...comparable(b, s.reprice_no).map((x) => Number(x.amount))) : null;
     const base = { key: s.id, trade: name, href: pkg(s.id), who: null, billed: 0, paid: 0, left: null, price: low, priceNote: low !== null ? "low bid" : "" };
     const invited = invitedCount.get(s.id) ?? 0;
     if (s.status === "draft") {

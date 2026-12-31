@@ -1,5 +1,6 @@
 "use server";
 
+import { onOldPlans } from "@/lib/bid-changes";
 import { clearQboNote, leaveQboNote } from "@/lib/qbo-note";
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
@@ -146,6 +147,16 @@ export async function awardBid(fd: FormData) {
   const projectId = text(fd, "project_id")!;
   const scopeId = text(fd, "id")!;
   const supabase = await createClient();
+  // A price from before a plan change is only awarded on purpose.
+  if (fd.get("old_plans_ok") !== "on") {
+    const [{ data: bid }, { data: scope }] = await Promise.all([
+      supabase.from("sub_bids").select("status, change_no").eq("id", text(fd, "bid_id")!).maybeSingle(),
+      supabase.from("scopes").select("reprice_no").eq("id", scopeId).maybeSingle(),
+    ]);
+    if (bid && onOldPlans(bid as { status: string; change_no: number }, scope?.reprice_no as number)) {
+      go(`/projects/${projectId}/scopes/${scopeId}`, "That price is from before the plans changed. Ask the sub if it still stands, or use Award anyway.");
+    }
+  }
   const { data: contractId, error } = await supabase.rpc("award_bid", { p_bid_id: text(fd, "bid_id") });
   if (error || !contractId) go(`/projects/${projectId}/scopes/${scopeId}`, error?.message ?? "Couldn't award that bid.");
   // The other bidders hear now. The winner hears once you send the filled-in contract.

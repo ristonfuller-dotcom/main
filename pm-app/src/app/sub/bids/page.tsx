@@ -12,15 +12,18 @@ export default async function SubBidsPage() {
   const rows = p.openScopes.map((s) => {
     const b = p.myBid.get(s.id);
     const said = p.response.get(s.id);
-    const status = b
+    const recheck = p.toRecheck.some((r) => r.id === s.id);
+    const status = recheck
+      ? "Plans changed, check your price"
+      : b
       ? BID_STATUS_LABEL[b.status] ?? b.status
       : s.status !== "bidding"
         ? "Closed"
         : said === "wont_bid"
           ? "You said not this time"
           : "Waiting for your price";
-    const tone = b?.status === "awarded" ? "signed" : !b && s.status === "bidding" && said !== "wont_bid" ? "open" : "draft";
-    return { s, b, status, tone };
+    const tone = recheck ? "open" : b?.status === "awarded" ? "signed" : !b && s.status === "bidding" && said !== "wont_bid" ? "open" : "draft";
+    return { s, b, status, tone, recheck };
   });
   return (
     <>
@@ -31,7 +34,7 @@ export default async function SubBidsPage() {
         <section className="card"><p className="muted" style={{ margin: 0 }}>Nothing to bid on right now. We&apos;ll email you when a new package comes in.</p></section>
       ) : (
         <ul className="item-cards">
-          {rows.map(({ s, b, status, tone }) => (
+          {rows.map(({ s, b, status, tone, recheck }) => (
             <li key={s.id} className="card">
               <div className="item-head">
                 <div>
@@ -45,8 +48,8 @@ export default async function SubBidsPage() {
                 <span>Your price <strong>{b ? money(b.amount) : "not sent"}</strong></span>
               </div>
               <div>
-                <Link className={`btn${!b && s.status === "bidding" ? " primary" : ""}`} href={`/sub/scopes/${s.id}`}>
-                  {s.status === "bidding" ? (b ? "See plans or change your bid" : "See plans and bid") : "See package"}
+                <Link className={`btn${recheck || (!b && s.status === "bidding") ? " primary" : ""}`} href={`/sub/scopes/${s.id}`}>
+                  {recheck ? "See what changed" : s.status === "bidding" ? (b ? "See plans or change your bid" : "See plans and bid") : "See package"}
                 </Link>
               </div>
             </li>

@@ -78,6 +78,16 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
       cta: "Choose how I get paid",
     });
   }
+  for (const s of p.toRecheck) {
+    steps.push({
+      key: `recheck-${s.id}`,
+      tone: "do",
+      title: `Plans changed: ${s.title}`,
+      detail: `${p.jobName.get(s.project_id) ?? ""} · Your ${money(p.myBid.get(s.id)!.amount)} price is from before the change. Keep it or change it.`,
+      href: `/sub/scopes/${s.id}`,
+      cta: "See what changed",
+    });
+  }
   for (const s of p.toBid) {
     const late = s.bid_due ? daysUntil(s.bid_due, today) < 0 : false;
     steps.push({

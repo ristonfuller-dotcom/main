@@ -3,6 +3,7 @@
 // same as in the app. The read tools change nothing. The list tools at the
 // bottom (writes: true) only add, finish and move items on the shared list and
 // the emails tracked on it, and only for a connection that was allowed to (scope list:write).
+import { comparable, onOldPlans } from "@/lib/bid-changes";
 import "server-only";
 import type { Transaction } from "@electric-sql/pglite";
 import { asUser } from "@/lib/local/db";
@@ -1217,7 +1218,7 @@ const getBids: Tool = {
   name: "get_bids",
   title: "Bids on a job",
   description:
-    "A job's bid packages: who was invited and what they answered, every bid with its amount and $/sf, what each bid left out of the scope checklist or priced separately, and who was awarded at what contract amount. Optionally one trade only.",
+    "A job's bid packages: who was invited and what they answered, every bid with its amount and $/sf, what each bid left out of the scope checklist or priced separately, which bids were priced before a plan change (priced_on_old_plans: don't compare those as equals), and who was awarded at what contract amount. Optionally one trade only.",
   inputSchema: {
     type: "object",
     properties: {
@@ -1238,7 +1239,7 @@ const getBids: Tool = {
       const like = trade ? `%${trade.replace(/[%_\\]/g, "\\$&")}%` : null;
       const scopes = await rows(
         tx,
-        `select id, title, trade, status, bid_due::text as bid_due from public.scopes
+        `select id, title, trade, status, bid_due::text as bid_due, change_no, reprice_no from public.scopes
           where project_id = $1 ${like ? "and (trade ilike $2 or title ilike $2)" : ""} order by created_at`,
         like ? [id, like] : [id],
       );
@@ -1252,7 +1253,7 @@ const getBids: Tool = {
       );
       const bids = await rows(
         tx,
-        `select b.id, b.scope_id, s.name as sub, b.amount::float8 as amount, b.status, b.notes, b.exclusions, b.submitted_at
+        `select b.id, b.scope_id, s.name as sub, b.amount::float8 as amount, b.status, b.notes, b.exclusions, b.submitted_at, b.change_no
            from public.sub_bids b join public.subs s on s.id = b.sub_id where b.scope_id = any($1::uuid[]) order by b.amount`,
         [ids],
       );
@@ -1273,7 +1274,9 @@ const getBids: Tool = {
         square_feet: sf,
         packages: scopes.map((s) => {
           const mine = bids.filter((b) => b.scope_id === s.id);
-          const amounts = mine.filter((b) => b.status !== "withdrawn").map((b) => Number(b.amount));
+          const taking = s.status === "bidding" || s.status === "draft";
+          const asBid = mine as unknown as { status: string; change_no: number; amount: number }[];
+          const amounts = (taking ? comparable(asBid, Number(s.reprice_no)) : asBid.filter((b) => b.status !== "withdrawn")).map((b) => Number(b.amount));
           return {
             package: s.title,
             trade: s.trade ?? null,
@@ -1282,7 +1285,10 @@ const getBids: Tool = {
             invited: invites
               .filter((i) => i.scope_id === s.id)
               .map((i) => ({ sub: i.sub, opened: !!i.viewed_at, answer: i.response === "will_bid" ? "Will bid" : i.response === "wont_bid" ? "Won't bid" : null, note: i.response_note ?? null })),
+            plan_changes_sent: Number(s.change_no),
             bids: mine.map((b) => ({
+              // Priced before the plans or scope changed: not comparable until the sub confirms or updates it.
+              ...(taking && onOldPlans(b as unknown as { status: string; change_no: number }, Number(s.reprice_no)) ? { priced_on_old_plans: true } : {}),
               sub: b.sub,
               amount: b.amount,
               per_sf: perSf(Number(b.amount), sf),

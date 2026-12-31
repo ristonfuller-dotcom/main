@@ -164,8 +164,11 @@ export function BidLeveling({
   bids,
   answers,
   subName,
+  old = new Set(),
 }: {
   items: ChecklistItem[];
+  /** Bids priced before the plans changed: shown, but never called low. */
+  old?: Set<string>;
   bids: { id: string; sub_id: string; amount: number }[];
   answers: ChecklistAnswer[];
   subName: Map<string, string>;
@@ -174,7 +177,7 @@ export function BidLeveling({
   const level = levelBids(items, bids, answers);
   const lv = new Map(level.map((l) => [l.bidId, l]));
   const by = new Map(answers.map((a) => [`${a.bid_id}:${a.item_id}`, a]));
-  const lowTotal = Math.min(...level.map((l) => l.total));
+  const lowTotal = Math.min(...level.filter((l) => !old.has(l.bidId)).map((l) => l.total));
   const gaps = items.filter((i) => !i.is_alternate && bids.some((b) => by.get(`${b.id}:${i.id}`)?.answer === "out"));
   // Bids typed in from a phone call or email (or sent before the checklist changed) have blanks.
   const unanswered = bids.filter((b) => items.some((i) => !i.is_alternate && !by.get(`${b.id}:${i.id}`)));
@@ -218,7 +221,7 @@ export function BidLeveling({
           <thead>
             <tr>
               <th>Item</th>
-              {bids.map((b) => <th key={b.id}>{subName.get(b.sub_id)}</th>)}
+              {bids.map((b) => <th key={b.id}>{subName.get(b.sub_id)}{old.has(b.id) && <div><span className="badge declined">Old plans</span></div>}</th>)}
             </tr>
           </thead>
           <tbody>
@@ -234,7 +237,7 @@ export function BidLeveling({
                 return (
                   <td key={b.id}>
                     <strong>{money(l.total)}</strong>
-                    {l.total === lowTotal && bids.length > 1 ? <span className="badge signed" style={{ marginLeft: 6 }}>Low</span> : null}
+                    {l.total === lowTotal && !old.has(b.id) && bids.length > 1 ? <span className="badge signed" style={{ marginLeft: 6 }}>Low</span> : null}
                     {l.out.length ? <div className="small" style={{ color: "var(--bad)" }}>Still missing {l.out.length} item{l.out.length === 1 ? "" : "s"}</div> : null}
                     {l.unanswered.length ? <div className="small muted">{l.unanswered.length} not answered</div> : null}
                   </td>

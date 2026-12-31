@@ -50,6 +50,7 @@ export async function sendBid(fd: FormData) {
     p_amount: amount,
     p_notes: text(fd, "notes") ?? "",
     p_exclusions: text(fd, "exclusions"),
+    p_change_no: Number(text(fd, "change_no")) || 0,
   });
   if (error) go(path, `error=${encodeURIComponent(error.message)}`);
   if (answers.length) {
@@ -156,6 +157,15 @@ export async function bidIntent(fd: FormData) {
   const supabase = await createClient();
   const { error } = await supabase.rpc("sub_bid_intent", { p_scope_id: scopeId, p_response: text(fd, "response"), p_note: text(fd, "note") });
   go(`/sub/scopes/${scopeId}`, error ? `error=${encodeURIComponent(error.message)}` : `intent=${text(fd, "response")}`);
+}
+
+/** The plans changed and my price stays the same. */
+export async function keepBid(fd: FormData) {
+  await requireSub();
+  const scopeId = text(fd, "scope_id")!;
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("confirm_bid", { p_scope_id: scopeId, p_change_no: Number(text(fd, "change_no")) || 0 });
+  go(`/sub/scopes/${scopeId}`, error ? `error=${encodeURIComponent(error.message)}` : "kept=1");
 }
 
 /** Sign my contract by typing my name. */

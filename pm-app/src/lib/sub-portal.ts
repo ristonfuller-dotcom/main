@@ -6,9 +6,10 @@ import { paperworkStatus } from "./sub-paperwork";
 import { todayLocal } from "./format";
 import { ledger, needsSignature, waiversToSign, type ExtraRequest, type SubInvoice, type Subcontract } from "./subs";
 import type { SubPaySetup } from "./ach";
+import { onOldPlans } from "./bid-changes";
 
-export type PortalScope = { id: string; project_id: string; title: string; bid_due: string | null; status: string };
-export type PortalBid = { scope_id: string; amount: number; status: string };
+export type PortalScope = { id: string; project_id: string; title: string; bid_due: string | null; status: string; reprice_no: number };
+export type PortalBid = { scope_id: string; amount: number; status: string; change_no: number };
 export type PortalTask = { id: string; project_id: string; name: string; start_date: string | null; end_date: string | null; status: string };
 export type PortalTodo = { id: string; project_id: string; kind: string; title: string; location: string | null; due_date: string | null };
 
@@ -23,8 +24,8 @@ export const loadPortal = cache(async () => {
     await Promise.all([
       supabase.from("subs").select("name, email, pay_method, pay_email, ach_status").eq("id", me.sub_id).maybeSingle(),
       paperworkStatus(supabase, me.sub_id),
-      supabase.from("scopes").select("id, project_id, title, bid_due, status").order("bid_due"),
-      supabase.from("sub_bids").select("scope_id, amount, status"),
+      supabase.from("scopes").select("id, project_id, title, bid_due, status, reprice_no").order("bid_due"),
+      supabase.from("sub_bids").select("scope_id, amount, status, change_no"),
       supabase.from("scope_invites").select("scope_id, response"),
       supabase.from("subcontracts").select("*").order("created_at"),
       supabase.from("sub_invoices").select("*").order("invoice_date", { ascending: false }),
@@ -44,6 +45,8 @@ export const loadPortal = cache(async () => {
   const openScopes = allScopes.filter((s) => s.status === "bidding" || myBid.has(s.id));
   // Still waiting on a price from this sub (and they didn't say "not this time").
   const toBid = allScopes.filter((s) => s.status === "bidding" && !myBid.has(s.id) && response.get(s.id) !== "wont_bid");
+  // The plans changed after they sent a price: keep it or change it.
+  const toRecheck = allScopes.filter((s) => s.status === "bidding" && myBid.has(s.id) && onOldPlans(myBid.get(s.id)!, s.reprice_no));
   const invOf = (c: Subcontract) => inv.filter((i) => i.subcontract_id === c.id);
   const toSign = cs.filter(needsSignature);
   // Every signed contract, the ones with money left first: a used-up one can still be billed for extra work.
@@ -77,6 +80,7 @@ export const loadPortal = cache(async () => {
     response,
     openScopes,
     toBid,
+    toRecheck,
     contracts: cs,
     invoices: inv,
     invOf,
