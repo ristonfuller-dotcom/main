@@ -71,6 +71,28 @@ describe("lien waivers", () => {
     await one("update public.projects set signing_company = null where id = $1", [jobId]);
   });
 
+  it("follows a contract billed in parts: change orders, earlier payments and work dates", async () => {
+    await newContract(50000);
+    const a = await bill(10000);
+    await approve(a); await sign(a); await pay(a); await sign(a, "unconditional");
+    // Second bill: $15,000 of contract work and $3,000 extra, for work up to 5 days ago.
+    const b = (await run<{ id: string }>(sub, "select public.submit_sub_invoice($1, 'P-2', current_date, 18000, null, null, current_date - 30, current_date - 5, 3000, 'Rock') as id", [contract]))[0].id;
+    const top = async () => (await words(b)).split("\n\n")[1];
+    const { d } = await one<{ d: string }>("select to_char(current_date - 5, 'FMMonth FMDD, YYYY') as d");
+    for (const step of ["sent", "approved"]) {
+      if (step === "approved") await approve(b); // the extra becomes a change order
+      expect(await top()).toContain("Contract amount, with change orders: $53,000.00");
+      expect(await top()).toContain("Paid on it so far, not counting this payment: $10,000.00");
+      expect(await top()).toContain("This payment: $18,000.00");
+      expect(await top()).toContain(`Work through: ${d}`);
+    }
+    await sign(b); await pay(b, "101"); await sign(b, "unconditional");
+    expect((await waivers(b))[1].body).toContain(`through ${d}`);
+    // Third bill uses up the contract, so it's the final one, with the running totals.
+    const c = await bill(25000);
+    expect(await words(c)).toContain("Contract with all change orders: $53,000.00. Already paid: $28,000.00. This last payment, with all retainage: $25,000.00. Billed and still owed after this payment: $0.00.");
+  });
+
   it("is for the money paid, not the bill, and the retainage release is the final one", async () => {
     await one("update public.company_settings set retainage_enabled = true");
     await newContract(20000, 10);
