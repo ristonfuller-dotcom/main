@@ -7,7 +7,7 @@ export default function Page() {
       <div className="card stack">
         <h1 style={{ margin: 0 }}>Terms of use</h1>
         <p className="small muted" style={{ margin: 0 }}>Last updated December 30, 2026</p>
-        <p>These terms cover use of Job Manager, a private tool run by Mars Investments Construction LLC. By signing in, you agree to them.</p>
+        <p>These terms cover use of Job Manager, a private tool run by Mars Investments LLC. By signing in, you agree to them.</p>
         <section>
           <h2>Who can use it</h2>
           <p>Only people we invite, for work on our jobs. Keep your sign-in to yourself and tell us if you think someone else has it.</p>
@@ -38,7 +38,7 @@ export default function Page() {
         </section>
         <section>
           <h2>Questions</h2>
-          <p>Ask your contact at Mars Investments Construction LLC.</p>
+          <p>Ask your contact at Mars Investments LLC.</p>
         </section>
       </div>
     </main>

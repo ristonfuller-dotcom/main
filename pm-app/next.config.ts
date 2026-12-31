@@ -1,11 +1,27 @@
 import type { NextConfig } from "next";
 
+// Intuit's security rules for the QuickBooks link: HTTPS only, and nothing with job or money data kept in a browser cache.
+const HEADERS = [
+  { key: "Cache-Control", value: "no-cache, no-store" },
+  { key: "Strict-Transport-Security", value: "max-age=31536000" },
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  // Only our own pages may show this app inside a frame, so no other site can trick a click.
+  { key: "X-Frame-Options", value: "SAMEORIGIN" },
+  { key: "Content-Security-Policy", value: "frame-ancestors 'self'" },
+  // Page addresses never go to other sites.
+  { key: "Referrer-Policy", value: "same-origin" },
+];
+
 const nextConfig: NextConfig = {
   reactStrictMode: true,
-  // Local mode's built-in database loads its own files at runtime.
-  serverExternalPackages: ["@electric-sql/pglite"],
+  poweredByHeader: false,
+  // PGlite loads its own files at runtime; exceljs reaches for optional packages it does not need.
+  serverExternalPackages: ["@electric-sql/pglite", "exceljs"],
   // Spreadsheet imports are sent through server actions.
   experimental: { serverActions: { bodySizeLimit: "100mb" } },
+  async headers() {
+    return [{ source: "/((?!_next/|icon.svg|manifest.webmanifest).*)", headers: HEADERS }];
+  },
 };
 
 export default nextConfig;

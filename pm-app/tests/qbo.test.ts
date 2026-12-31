@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { billPayload, billsCsv, invoicePayload, invoicesCsv, toCsv } from "@/lib/qbo";
 import { TRADE_ACCOUNTS } from "@/lib/qbo-trades";
+import { billPayload, billsCsv, invoicePayload, invoicesCsv, saveConnection, toCsv } from "@/lib/qbo";
+import { seal, unseal } from "@/lib/qbo-secret";
 
 describe("QuickBooks payloads", () => {
   it("builds a bill tagged to the job for job costing", () => {
@@ -76,7 +77,7 @@ describe("QuickBooks jobs and payments", () => {
     });
     const fakeDb = {
       from: () => ({
-        select: () => ({ maybeSingle: async () => ({ data: { realm_id: "1", access_token: "t", refresh_token: "r", access_expires_at: "2999-01-01", expense_account: "Subs", income_item: "Construction" } }) }),
+        select: () => ({ maybeSingle: async () => ({ data: { realm_id: seal("1", "s"), access_token: seal("t", "s"), refresh_token: seal("r", "s"), access_expires_at: "2999-01-01", expense_account: "Subs", income_item: "Construction" } }) }),
       }),
     };
     const { qboClient } = await import("@/lib/qbo");
@@ -105,7 +106,7 @@ describe("QuickBooks connect, check and disconnect", () => {
     vi.stubEnv("QBO_CLIENT_SECRET", "s");
     vi.stubEnv("QBO_REDIRECT_URI", "https://jobs.example.com/qbo/callback");
     const deleted: string[] = [];
-    const row = { realm_id: "1", access_token: "t", refresh_token: "secret-r", access_expires_at: expires, expense_account: "Subs", income_item: "Construction" };
+    const row = { realm_id: seal("1", "s"), access_token: seal("t", "s"), refresh_token: seal("secret-r", "s"), access_expires_at: expires, expense_account: "Subs", income_item: "Construction" };
     const db = {
       from: (t: string) => ({
         select: () => ({ maybeSingle: async () => ({ data: row }) }),
@@ -129,6 +130,15 @@ describe("QuickBooks connect, check and disconnect", () => {
     expect(logged).not.toContain("secret-r");
   });
 
+  it("never logs the company id or QuickBooks' own words, which can hold names", async () => {
+    const { db } = setup();
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubGlobal("fetch", async () => new Response('{"Fault":{"Error":[{"Message":"Duplicate Name Arctic Plumbing","code":"6240"}]}}', { status: 400, headers: { intuit_tid: "tid-3" } }));
+    const { checkConnection } = await import("@/lib/qbo");
+    await expect(checkConnection(db)).rejects.toThrow(/Arctic Plumbing/);
+    expect(log.mock.calls.flat().join(" ")).toBe("[qbo] GET /companyinfo failed: 400 intuit_tid=tid-3 code=6240");
+  });
+
   it("says to connect again when the saved sign-in ran out", async () => {
     const { db } = setup("2000-01-01");
     vi.spyOn(console, "error").mockImplementation(() => {});
@@ -149,5 +159,43 @@ describe("QuickBooks connect, check and disconnect", () => {
     const { checkConnection } = await import("@/lib/qbo");
     expect(await checkConnection(db)).toEqual({ company: "Example Co", missing: ['product/service "Construction"'], tradesMissing: TRADE_ACCOUNTS.length - 1 });
     expect(new Set(methods)).toEqual(new Set(["GET"]));
+  });
+});
+
+describe("QuickBooks sign-in is stored encrypted", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  it("opens only with the same client secret, and only when unchanged", () => {
+    const locked = seal("refresh-123", "s");
+    expect(locked).not.toContain("refresh-123");
+    expect(seal("refresh-123", "s")).not.toBe(locked);
+    expect(unseal(locked, "s")).toBe("refresh-123");
+    expect(unseal(locked, "other")).toBeNull();
+    expect(unseal(locked.slice(0, -4) + "AAAA", "s")).toBeNull();
+    expect(unseal("refresh-123", "s")).toBeNull();
+  });
+
+  it("saves no readable token or company id, and keeps automatic sending only for the same company", async () => {
+    vi.stubEnv("QBO_CLIENT_ID", "abc");
+    vi.stubEnv("QBO_CLIENT_SECRET", "s");
+    vi.stubEnv("QBO_REDIRECT_URI", "https://jobs.example.com/qbo/callback");
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ access_token: "plain-a", refresh_token: "plain-r", expires_in: 3600 })));
+    let row: Record<string, unknown> | null = null;
+    const db = {
+      from: () => ({
+        select: () => ({ maybeSingle: async () => ({ data: row }) }),
+        upsert: async (r: Record<string, unknown>) => ((row = r), { error: null }),
+      }),
+    } as never;
+    await saveConnection(db, "code", "company-77");
+    expect(JSON.stringify(row)).not.toMatch(/plain-a|plain-r|company-77/);
+    expect(row).toMatchObject({ auto_send_bills: false });
+    await saveConnection(db, "code", "company-77");
+    expect(row).not.toHaveProperty("auto_send_bills");
+    await saveConnection(db, "code", "company-88");
+    expect(row).toMatchObject({ auto_send_bills: false });
   });
 });

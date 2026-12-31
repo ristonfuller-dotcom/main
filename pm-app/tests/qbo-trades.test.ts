@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { addTradeAccounts, qboClient } from "@/lib/qbo";
+import { seal } from "@/lib/qbo-secret";
 import { TRADE_ACCOUNTS, tradeAccount } from "@/lib/qbo-trades";
 import { TRADES } from "@/lib/trades";
 
@@ -39,7 +40,7 @@ describe("trade accounts in QuickBooks", () => {
       const q = new URL(url).searchParams.get("query")!;
       return Response.json({ QueryResponse: { Account: accounts.filter((a) => q.includes(`'${a.Name}'`)) } });
     });
-    const conn = { realm_id: "1", access_token: "t", refresh_token: "r", access_expires_at: "2999-01-01", expense_account: "Subcontractors", income_item: "Construction" };
+    const conn = { realm_id: seal("1", "b"), access_token: seal("t", "b"), refresh_token: seal("r", "b"), access_expires_at: "2999-01-01", expense_account: "Subcontractors", income_item: "Construction" };
     const db = { from: () => ({ select: () => ({ maybeSingle: async () => ({ data: conn }) }) }) } as never;
     return { db, made };
   };

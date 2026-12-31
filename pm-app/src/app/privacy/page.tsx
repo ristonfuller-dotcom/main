@@ -7,7 +7,7 @@ export default function Page() {
       <div className="card stack">
         <h1 style={{ margin: 0 }}>Privacy policy</h1>
         <p className="small muted" style={{ margin: 0 }}>Last updated December 30, 2026</p>
-        <p>Job Manager is a private tool that Mars Investments Construction LLC uses to run its own construction jobs. Only people we invite can sign in: our staff, our subcontractors and our clients.</p>
+        <p>Job Manager is a private tool that Mars Investments LLC uses to run its own construction jobs. Only people we invite can sign in: our staff, our subcontractors and our clients.</p>
         <section>
           <h2>What we keep</h2>
           <p>Names, emails, phone numbers and business addresses; job records such as bids, contracts, schedules, invoices, lien waivers, photos and insurance certificates; and when people sign in and which pages they open.</p>
@@ -18,7 +18,7 @@ export default function Page() {
         </section>
         <section>
           <h2>QuickBooks</h2>
-          <p>If the owner connects QuickBooks Online, Job Manager sends approved subcontractor invoices and client invoices to our own QuickBooks company and reads back the matching vendors, jobs, accounts and payments. It does not share QuickBooks data with other subcontractors or clients beyond the status of their own invoices. The owner can disconnect at any time, which deletes the saved QuickBooks sign-in.</p>
+          <p>If the owner connects QuickBooks Online, Job Manager sends approved subcontractor invoices and client invoices to our own QuickBooks company and reads back the matching vendors, jobs, accounts and payments. It does not share QuickBooks data with other subcontractors or clients beyond the status of their own invoices. It does not give payment information read from QuickBooks to the AI features. The owner can disconnect at any time, which deletes the saved QuickBooks sign-in.</p>
         </section>
         <section>
           <h2>Bank details</h2>
@@ -38,7 +38,7 @@ export default function Page() {
         </section>
         <section>
           <h2>Questions or changes</h2>
-          <p>Ask your contact at Mars Investments Construction LLC to see, correct or delete your information. We may need to keep some records by law.</p>
+          <p>Ask your contact at Mars Investments LLC to see, correct or delete your information. We may need to keep some records by law.</p>
         </section>
       </div>
     </main>

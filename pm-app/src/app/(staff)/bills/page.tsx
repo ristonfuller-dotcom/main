@@ -1,3 +1,4 @@
+import { readQboNote } from "@/lib/qbo-note";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { money, todayLocal } from "@/lib/format";
@@ -19,9 +20,9 @@ export const metadata = { title: "Bills" };
 export default async function BillsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ job?: string; error?: string; ok?: string; approved?: string; qbo_sent?: string; qbo_error?: string; qbo_marked?: string; show?: string }>;
+  searchParams: Promise<{ job?: string; error?: string; ok?: string; approved?: string; qbo_sent?: string; qbo_marked?: string; show?: string }>;
 }) {
-  const { job, error, ok, approved, qbo_sent, qbo_error, qbo_marked, show } = await searchParams;
+  const { job, error, ok, approved, qbo_sent, qbo_marked, show } = await searchParams;
   const supabase = await createClient();
   const me = await getProfile();
   const isOwner = me?.role === "owner";
@@ -62,6 +63,7 @@ export default async function BillsPage({
   const notReady = toPay.filter((i) => (blockers.get(i.id)?.length ?? 0) > 0).length;
   const sum = (l: SubInvoice[]) => l.reduce((t, i) => t + Number(i.amount) - Number(i.retainage_held ?? 0), 0);
   const back = job ? `/bills?job=${job}` : "/bills";
+  const qbo_error = (await readQboNote()).error;
   const sentCounts = qbo_sent?.split(",");
   // Contracts with money left first. A used-up one can still be billed for extra work.
   const billable = cs

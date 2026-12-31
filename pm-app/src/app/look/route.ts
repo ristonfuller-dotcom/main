@@ -9,7 +9,7 @@ export async function POST(request: NextRequest) {
   // Not request.url: behind Railway that is the server's inner address (see lib/redirect.ts).
   const res = await redirectTo("/settings#look");
   if (id && LOOKS.some((l) => l.id === id)) {
-    res.cookies.set(LOOK_COOKIE, id, { path: "/", maxAge: 60 * 60 * 24 * 365, sameSite: "lax", httpOnly: true });
+    res.cookies.set(LOOK_COOKIE, id, { path: "/", maxAge: 60 * 60 * 24 * 365, sameSite: "lax", httpOnly: true, secure: process.env.PM_ONLINE === "1" });
   } else {
     res.cookies.delete(LOOK_COOKIE);
   }

@@ -1,5 +1,6 @@
 "use server";
 
+import { clearQboNote, leaveQboNote } from "@/lib/qbo-note";
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
@@ -160,8 +161,16 @@ export async function awardBid(fd: FormData) {
 // Sub invoices
 // ---------------------------------------------------------------------------
 
-const autoSend = async (supabase: Awaited<ReturnType<typeof createClient>>, ids: string[]) =>
-  autoSendBills(supabase, ids, (await getProfile())?.role === "owner");
+/** QuickBooks' reason for a failed send goes in a note, not in the page address. */
+const autoSend = async (supabase: Awaited<ReturnType<typeof createClient>>, ids: string[]) => {
+  const sent = await autoSendBills(supabase, ids, (await getProfile())?.role === "owner");
+  if (sent && !sent.ok) {
+    await leaveQboNote({ error: sent.note });
+    return { ok: false, note: "Approved, but it didn't all reach QuickBooks." };
+  }
+  await clearQboNote();
+  return sent;
+};
 
 export async function approveInvoice(fd: FormData) {
   await requireStaff();

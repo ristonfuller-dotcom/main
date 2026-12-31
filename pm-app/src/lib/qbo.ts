@@ -3,6 +3,7 @@
 // QBO_CLIENT_ID, QBO_CLIENT_SECRET and QBO_REDIRECT_URI (from an Intuit
 // developer app). QBO_ENV=sandbox for testing; production otherwise.
 import "server-only";
+import { seal, unseal } from "./qbo-secret";
 import type { createClient } from "./supabase/server";
 import { TRADE_ACCOUNTS } from "./qbo-trades";
 
@@ -41,9 +42,9 @@ export function authorizeUrl(state: string): string {
   return `${QBO_AUTH_URL}?${q}`;
 }
 
-/** Intuit support asks for the intuit_tid of a failed call. Never log tokens or bodies we sent. */
-function logQboError(what: string, res: Response, why: string) {
-  console.error(`[qbo] ${what} failed: ${res.status} intuit_tid=${res.headers.get("intuit_tid") ?? "none"} ${why}`);
+/** Intuit support asks for the intuit_tid of a failed call. Never log tokens, the company id, or QuickBooks' words: they can hold names. */
+function logQboError(what: string, res: Response, code: string) {
+  console.error(`[qbo] ${what} failed: ${res.status} intuit_tid=${res.headers.get("intuit_tid") ?? "none"} code=${/^[\w.-]{1,40}$/.test(code) ? code : "none"}`);
 }
 
 type TokenResponse = { access_token: string; refresh_token: string; expires_in: number; x_refresh_token_expires_in?: number };
@@ -62,15 +63,17 @@ async function tokenRequest(body: Record<string, string>): Promise<TokenResponse
   });
   if (!res.ok) {
     const why = (await res.text()).slice(0, 200);
-    logQboError("sign-in", res, why);
+    logQboError("sign-in", res, /"error"\s*:\s*"(\w+)"/.exec(why)?.[1] ?? "");
     // The saved sign-in ran out or was turned off in QuickBooks: trying again won't help, connecting again will.
     if (body.grant_type === "refresh_token" && why.includes("invalid_grant")) {
-      throw new Error("QuickBooks needs you to connect again. Go to Settings, QuickBooks Online, and press Connect again.");
+      throw new Error(CONNECT_AGAIN);
     }
     throw new Error(`QuickBooks sign-in failed (${res.status}): ${why}`);
   }
   return (await res.json()) as TokenResponse;
 }
+
+const CONNECT_AGAIN = "QuickBooks needs you to connect again. Go to Settings, QuickBooks Online, and press Connect again.";
 
 function tokenRow(t: TokenResponse) {
   const now = Date.now();
@@ -82,6 +85,13 @@ function tokenRow(t: TokenResponse) {
   };
 }
 
+/** What goes in the database: the sign-in is stored encrypted, which Intuit requires. */
+const lockTokens = <T extends { access_token: string; refresh_token: string }>(row: T, clientSecret: string): T => ({
+  ...row,
+  access_token: seal(row.access_token, clientSecret),
+  refresh_token: seal(row.refresh_token, clientSecret),
+});
+
 /** Finish connecting: swap the code from Intuit for tokens and save them (owner only, by row-level security). */
 export async function saveConnection(supabase: DB, code: string, realmId: string) {
   const c = qboConfig();
@@ -89,11 +99,11 @@ export async function saveConnection(supabase: DB, code: string, realmId: string
   const t = await tokenRequest({ grant_type: "authorization_code", code, redirect_uri: c.redirectUri });
   // A different company starts with automatic sending off, until a test bill is checked there.
   const { data: before } = await supabase.from("qbo_connection").select("realm_id").maybeSingle();
-  const sameCompany = before?.realm_id === realmId;
+  const sameCompany = !!before && unseal(before.realm_id as string, c.clientSecret) === realmId;
   const { error } = await supabase
     .from("qbo_connection")
     .upsert(
-      { id: true, realm_id: realmId, ...tokenRow(t), connected_at: new Date().toISOString(), ...(sameCompany ? {} : { auto_send_bills: false }) },
+      { id: true, realm_id: seal(realmId, c.clientSecret), ...lockTokens(tokenRow(t), c.clientSecret), connected_at: new Date().toISOString(), ...(sameCompany ? {} : { auto_send_bills: false }) },
       { onConflict: "id" },
     );
   if (error) throw new Error(error.message);
@@ -104,7 +114,8 @@ export async function removeConnection(supabase: DB): Promise<{ revoked: boolean
   const c = qboConfig();
   const { data } = await supabase.from("qbo_connection").select("refresh_token").maybeSingle();
   let revoked = false;
-  if (c && data?.refresh_token) {
+  const refreshToken = c && data?.refresh_token ? unseal(data.refresh_token as string, c.clientSecret) : null;
+  if (c && refreshToken) {
     try {
       const res = await fetch(QBO_REVOKE_URL, {
         method: "POST",
@@ -113,7 +124,7 @@ export async function removeConnection(supabase: DB): Promise<{ revoked: boolean
           "Content-Type": "application/json",
           Accept: "application/json",
         },
-        body: JSON.stringify({ token: data.refresh_token }),
+        body: JSON.stringify({ token: refreshToken }),
         signal: AbortSignal.timeout(10_000),
       });
       revoked = res.ok;
@@ -168,11 +179,17 @@ type Conn = { realm_id: string; access_token: string; refresh_token: string; acc
 async function connection(supabase: DB): Promise<Conn> {
   const { data } = await supabase.from("qbo_connection").select("*").maybeSingle();
   if (!data) throw new Error("QuickBooks isn't connected. The owner can connect it in Settings.");
-  const conn = data as Conn;
+  const c = qboConfig();
+  if (!c) throw new Error("QuickBooks is not set up yet.");
+  const saved = data as Conn;
+  const [realm_id, access_token, refresh_token] = [saved.realm_id, saved.access_token, saved.refresh_token].map((v) => unseal(v, c.clientSecret));
+  // Can't be opened: Intuit's client secret was changed since. Connecting again fixes it.
+  if (!realm_id || !access_token || !refresh_token) throw new Error(CONNECT_AGAIN);
+  const conn: Conn = { ...saved, realm_id, access_token, refresh_token };
   if (new Date(conn.access_expires_at).getTime() > Date.now()) return conn;
   const t = await tokenRequest({ grant_type: "refresh_token", refresh_token: conn.refresh_token });
   const row = tokenRow(t);
-  const { error } = await supabase.from("qbo_connection").update(row).eq("id", true);
+  const { error } = await supabase.from("qbo_connection").update(lockTokens(row, c.clientSecret)).eq("id", true);
   if (error) console.error("[qbo] could not save the renewed sign-in:", error.message);
   return { ...conn, ...row };
 }
@@ -193,10 +210,10 @@ export async function qboClient(supabase: DB) {
       headers: { Authorization: `Bearer ${conn.access_token}`, Accept: "application/json", "Content-Type": "application/json" },
       body: body ? JSON.stringify(body) : undefined,
     });
-    const json = (await res.json().catch(() => ({}))) as { Fault?: { Error?: { Message?: string; Detail?: string }[] } } & T;
+    const json = (await res.json().catch(() => ({}))) as { Fault?: { Error?: { Message?: string; Detail?: string; code?: string }[] } } & T;
     if (!res.ok || json.Fault) {
       const e = json.Fault?.Error?.[0];
-      logQboError(`${method} ${path.split("?")[0]}`, res, e?.Message ?? "");
+      logQboError(`${method} /${path.split(/[/?]/)[1]}`, res, e?.code ?? "");
       throw new Error(`QuickBooks: ${e?.Message ?? res.status}${e?.Detail ? ` (${e.Detail})` : ""}`);
     }
     return json;

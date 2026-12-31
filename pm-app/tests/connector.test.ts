@@ -272,6 +272,26 @@ describe("the MCP server", () => {
     expect(bills).toMatchObject({ count: 1, total: 50000 });
     expect((bills.bills as { status: string; invoice_no: string }[])[0]).toMatchObject({ status: "To approve", invoice_no: "G-1" });
     expect((await out("get_bills", { status: "paid" })).count).toBe(0);
+    // Once a bill is in QuickBooks, an AI must not learn from us whether it was paid (Intuit's rule).
+    const { rows: g1 } = await asAdmin((db) => db.query<{ id: string }>("select id from public.sub_invoices where invoice_no = 'G-1'"));
+    await asAdmin(async (db) => {
+      await db.query("alter table public.sub_invoices disable trigger user");
+      await db.query("update public.sub_invoices set status = 'paid', paid_date = '2026-12-20', paid_ref = '9041' where id = $1", [g1[0].id]);
+      await db.query("insert into public.qbo_links (entity, local_id, qbo_id) values ('sub_invoice', $1, '77')", [g1[0].id]);
+    });
+    expect((await out("get_bills", { status: "paid" })).count).toBe(0);
+    const inQb = await out("get_bills", { status: "in_quickbooks" });
+    expect((inQb.bills as Record<string, unknown>[])[0]).toMatchObject({ invoice_no: "G-1", status: "In QuickBooks", paid_date: null, paid_ref: null, waiver_status: null });
+    expect(JSON.stringify(await out("get_bills", { status: "all" }))).not.toMatch(/9041|2026-12-20/);
+    expect(((await out("get_subs", { name: "glacier" })).subs as Record<string, unknown>[])[0]).toMatchObject({ paid: 0, waiting_to_be_paid: 0, in_quickbooks: 50000 });
+    // Imported by hand, so "paid" was typed in here: not QuickBooks data.
+    await asAdmin((db) => db.query("update public.qbo_links set qbo_id = 'csv' where local_id = $1", [g1[0].id]));
+    expect((await out("get_bills", { status: "paid" })).count).toBe(1);
+    await asAdmin(async (db) => {
+      await db.query("delete from public.qbo_links where local_id = $1", [g1[0].id]);
+      await db.query("update public.sub_invoices set status = 'submitted', paid_date = null, paid_ref = null where id = $1", [g1[0].id]);
+      await db.query("alter table public.sub_invoices enable trigger user");
+    });
     const bad = (await call("tools/call", { name: "get_bills", arguments: { status: "nope" } }))!.result as { isError: boolean };
     expect(bad.isError).toBe(true);
     void ids;
