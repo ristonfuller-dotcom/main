@@ -145,10 +145,11 @@ export function itemLine(i: PlanItem): string {
 export const needsLook = (i: PlanItem) => i.sheets.length === 0;
 
 /** The package's "What's included", in the plain-text shape subs already see. */
-export function packageText(summary: string, items: string[], gaps: string[]): string {
+export function packageText(summary: string, items: string[], gaps: string[], past: string[] = []): string {
   return [
     summary.trim(),
     items.length ? `From the plans:\n${items.map((i) => `- ${i}`).join("\n")}` : "",
+    past.length ? `Also include:\n${past.map((i) => `- ${i}`).join("\n")}` : "",
     gaps.length ? `Not shown on the plans:\n${gaps.map((g) => `- ${g}`).join("\n")}` : "",
   ]
     .filter(Boolean)

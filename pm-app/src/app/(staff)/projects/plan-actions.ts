@@ -10,6 +10,7 @@ import { createClient } from "@/lib/supabase/server";
 import { storedFileBlob } from "@/lib/files";
 import { runPlanRead, startPlanRead } from "@/lib/plan-reader";
 import { makePackages, type Made, type PlanPick } from "@/lib/plan-make";
+import { MAX_PAST_ITEMS } from "@/lib/plan-history";
 import { itemLine, type PlanResult } from "@/lib/plan-scopes";
 
 const go = (path: string, msg?: { error?: string; ok?: string }): never => {
@@ -68,10 +69,11 @@ export async function makeFromPlans(fd: FormData) {
       if (item.checklist) checklist.push(said === itemLine(item) ? item.text : said);
     });
     const gaps = t.gaps.flatMap((_, i) => (fd.get(`g_${ti}_${i}`) === "on" ? [line(`y_${ti}_${i}`)] : [])).filter(Boolean);
-    picks.push({ trade: t.trade, title: t.title, summary: line(`s_${ti}`), items, gaps, checklist });
+    const past = Array.from({ length: MAX_PAST_ITEMS }, (_, i) => (fd.get(`p_${ti}_${i}`) === "on" ? line(`q_${ti}_${i}`) : "")).filter(Boolean);
+    picks.push({ trade: t.trade, title: t.title, summary: line(`s_${ti}`), items, gaps, checklist, past });
   });
   if (!picks.length) go(path, { error: "Tick at least one trade." });
-  const empty = picks.find((p) => !p.items.length && !p.gaps.length);
+  const empty = picks.find((p) => !p.items.length && !p.gaps.length && !p.past?.length);
   if (empty) go(path, { error: `${empty.title} has nothing ticked under it. Tick a line, or untick the trade.` });
   let made: Made | null = null;
   try {

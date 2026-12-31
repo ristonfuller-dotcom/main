@@ -7,7 +7,7 @@ import { asUser } from "@/lib/local/db";
 import { checklistFor, tradeMatches } from "./trades";
 import { newLabels, packageText, tradeKey } from "./plan-scopes";
 
-export type PlanPick = { trade: string; title: string; summary: string; items: string[]; gaps: string[]; checklist: string[] };
+export type PlanPick = { trade: string; title: string; summary: string; items: string[]; gaps: string[]; checklist: string[]; past?: string[] };
 export type Made = { added: string[]; joined: string[]; skipped: string[]; invited: number };
 
 export async function makePackages(
@@ -36,7 +36,7 @@ export async function makePackages(
         out.skipped.push(p.title);
         continue;
       }
-      const text = packageText(p.summary, p.items, p.gaps);
+      const text = packageText(p.summary, p.items, p.gaps, p.past);
       let scopeId: string;
       if (draft) {
         // Never write over what's there: the plan items go underneath.
@@ -51,7 +51,7 @@ export async function makePackages(
         scopeId = rows[0].id;
         out.added.push(p.title);
       }
-      await addItems(tx, scopeId, draft ? [] : checklistFor(p.trade), p.checklist);
+      await addItems(tx, scopeId, draft ? [] : checklistFor(p.trade), [...p.checklist, ...(p.past ?? [])]);
       for (const s of subs.filter((s) => tradeMatches(s.trade, p.trade))) {
         const r = await tx.query("insert into public.scope_invites (scope_id, sub_id) values ($1, $2) on conflict do nothing returning sub_id", [scopeId, s.id]);
         out.invited += r.rows.length;
