@@ -17,7 +17,7 @@ const amount = (v: string | undefined) => {
 };
 export default async function BuildingPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<SP> }) {
   const [{ id }, sp] = await Promise.all([params, searchParams]);
-  const { buildings, jobs, past } = await loadBallpark(await createClient());
+  const { buildings, jobs, past, quote } = await loadBallpark(await createClient());
   const b = buildings.find((x) => x.id === id);
   if (!b) notFound();
   const isPast = past.some((p) => p.job.id === b.projectId);
@@ -41,7 +41,7 @@ export default async function BuildingPage({ params, searchParams }: { params: P
   const using = chosen.length ? chosen : past.filter((p) => closest.jobs.includes(p.job));
   const up = Math.min(amount(sp.up), 500);
   const land = amount(sp.land);
-  const r = ballpark(b.facts, using, up);
+  const r = ballpark(b.facts, using, up, quote);
   const names = using.map((p) => p.job.name).join(" and ");
   const sf = Number(b.facts.square_feet ?? 0);
 
