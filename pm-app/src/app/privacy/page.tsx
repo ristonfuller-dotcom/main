@@ -6,7 +6,7 @@ export default function Page() {
     <main style={{ maxWidth: 720, margin: "0 auto", padding: "32px 16px" }}>
       <div className="card stack">
         <h1 style={{ margin: 0 }}>Privacy policy</h1>
-        <p className="small muted" style={{ margin: 0 }}>Last updated December 30, 2026</p>
+        <p className="small muted" style={{ margin: 0 }}>Last updated December 31, 2026</p>
         <p>Job Manager is a private tool that Mars Investments LLC uses to run its own construction jobs. Only people we invite can sign in: our staff, our subcontractors and our clients.</p>
         <section>
           <h2>What we keep</h2>
@@ -18,7 +18,7 @@ export default function Page() {
         </section>
         <section>
           <h2>QuickBooks</h2>
-          <p>If the owner connects QuickBooks Online, Job Manager sends approved subcontractor invoices and client invoices to our own QuickBooks company and reads back the matching vendors, jobs, accounts and payments, plus expenses, bills, vendor credits and journal entries, which it keeps in our job costs. It does not share QuickBooks data with other subcontractors or clients beyond the status of their own invoices. It does not give data read from QuickBooks to the AI features. The owner can disconnect at any time, which deletes the saved QuickBooks sign-in.</p>
+          <p>If the owner connects QuickBooks Online, Job Manager sends approved subcontractor invoices and client invoices to our own QuickBooks company and reads back the matching vendors, jobs, accounts and payments, plus expenses, bills, vendor credits and journal entries, which it keeps in our job costs. It also compares bills with QuickBooks and keeps a list, for the owners only, of the ones that don&apos;t match. It does not share QuickBooks data with other subcontractors or clients beyond the status of their own invoices. It does not give data read from QuickBooks to the AI features. The owner can disconnect at any time, which deletes the saved QuickBooks sign-in.</p>
         </section>
         <section>
           <h2>Bank details</h2>

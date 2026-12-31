@@ -272,6 +272,24 @@ export async function qboClient(supabase: DB) {
     }
     return out;
   };
+  /** Whole records by QuickBooks id. One that was deleted there just isn't in the answer. */
+  const byIds = async <T,>(entity: string, ids: string[]): Promise<T[]> => {
+    const out: T[] = [];
+    for (let i = 0; i < ids.length; i += 100) {
+      out.push(...(await query<T>(entity, `Id IN (${ids.slice(i, i + 100).map((x) => `'${esc(x)}'`).join(", ")}) MAXRESULTS 1000`)));
+    }
+    return out;
+  };
+  /** The id behind each name, by lowercase name. Looks only: makes nothing. */
+  const idsByName = async (entity: "Vendor" | "Customer", names: string[]): Promise<Map<string, string>> => {
+    const all = [...new Set(names.map((n) => n.trim().slice(0, 100)))];
+    const out = new Map<string, string>();
+    for (let i = 0; i < all.length; i += 30) {
+      const rows = await query<{ Id: string; DisplayName: string }>(entity, `DisplayName IN (${all.slice(i, i + 30).map((n) => `'${esc(n)}'`).join(", ")}) MAXRESULTS 1000`);
+      for (const r of rows) out.set(r.DisplayName.trim().toLowerCase(), r.Id);
+    }
+    return out;
+  };
   const findByName = async (entity: "Account" | "Item", name: string): Promise<string | null> =>
     (await query<{ Id: string }>(entity, `Name = '${esc(name)}'`))[0]?.Id ?? null;
   const byName = async (entity: "Account" | "Item", name: string): Promise<string> => {
@@ -301,7 +319,7 @@ export async function qboClient(supabase: DB) {
     return own.Id;
   };
 
-  return { conn, call, query, queryAll, findOrCreate, findOrCreateJob, balances, findByName, byName, accountsNamed, accountByName, billAccount };
+  return { conn, call, query, queryAll, findOrCreate, findOrCreateJob, balances, byIds, idsByName, findByName, byName, accountsNamed, accountByName, billAccount };
 }
 
 export type BillInput = { vendor: string; job: string; client?: string | null; date: string; docNumber: string | null; amount: number; description: string };
