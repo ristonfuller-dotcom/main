@@ -5,6 +5,7 @@ import { date, money, todayLocal } from "@/lib/format";
 import { BID_STATUS_LABEL, ledger, type SubInvoice, type Subcontract } from "@/lib/subs";
 import { needsSignature } from "@/lib/subs";
 import { payBlockers } from "@/lib/pay-check";
+import { BillFields } from "@/components/BillFields";
 import { SubInvoiceTable } from "@/components/SubInvoiceTable";
 import { docsForInvoices } from "@/lib/files";
 import { vendorKey } from "@/lib/vendors";
@@ -255,19 +256,10 @@ export default async function SubPage({ params, searchParams }: { params: Promis
             <summary>Add an invoice they emailed or mailed you</summary>
             <form action={enterInvoice} className="stack" style={{ marginTop: "0.75rem" }}>
               <input type="hidden" name="back" value={back} />
+              <BillFields staff contracts={cs.map((c) => ({ id: c.id, label: `${jobName.get(c.project_id)}: ${c.title}`, left: ledger([c], inv.filter((i) => i.subcontract_id === c.id)).remaining }))} />
               <div className="form-grid">
-                <label className="wide">
-                  Job and contract
-                  <select name="subcontract_id" required>
-                    {cs.map((c) => (
-                      <option key={c.id} value={c.id}>{jobName.get(c.project_id)}: {c.title}</option>
-                    ))}
-                  </select>
-                </label>
-                <label>Invoice #<input name="invoice_no" /></label>
                 <label>Invoice date<input name="invoice_date" type="date" /></label>
                 <label>Due date<input name="due_date" type="date" /></label>
-                <label>Amount<input name="amount" inputMode="decimal" required /></label>
                 <label>Work from<input name="period_from" type="date" /></label>
                 <label>Work to<input name="period_to" type="date" /></label>
                 <label className="wide">What it covers<input name="description" placeholder="e.g. Rough-in complete" /></label>

@@ -157,6 +157,11 @@
   table[data-cards="on"] > tbody > tr.group-row > td { border: 0; padding: 0; }
   table[data-cards="on"] > tbody > tr.expand-detail { display: block; margin-top: -0.6rem; border-top: 0; border-top-left-radius: 0; border-top-right-radius: 0; background: var(--bg); }
   table[data-cards="on"] > tbody > tr.expand-detail > td { border: 0; padding: 0; }
+  /* A bill's extra work sits right under its card, not on top of the tick box spot. */
+  table[data-cards="on"] > tbody > tr:has(+ .extra-row) { margin-bottom: 0; border-bottom: 0; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+  table[data-cards="on"] > tbody > tr.extra-row { display: block; border-top-left-radius: 0; border-top-right-radius: 0; }
+  table[data-cards="on"] > tbody > tr.extra-row > td:first-child { display: block; position: static; padding: 0; border: 0; line-height: inherit; font-weight: inherit; }
+  table[data-cards="on"] > tbody > tr.extra-row input { width: 100% !important; }
   table[data-cards="on"] tr.awarded-row { border-color: var(--good); border-width: 2px; }
   table[data-cards="on"] tr.done-row td { text-decoration: none; }
   table[data-cards="on"] tr.done-row { opacity: 0.65; }
