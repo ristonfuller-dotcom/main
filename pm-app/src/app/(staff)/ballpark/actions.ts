@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireStaff } from "@/lib/auth";
-import { readFacts } from "@/lib/ballpark";
+import { QUESTIONS, readFacts } from "@/lib/ballpark";
 import { text } from "@/lib/form";
 import { createClient } from "@/lib/supabase/server";
 
@@ -56,4 +56,39 @@ export async function deleteBuilding(fd: FormData) {
   const { error } = await supabase.from("building_facts").delete().eq("id", id);
   revalidatePath("/ballpark");
   redirect(error ? `/ballpark/${id}?error=${encodeURIComponent(error.message)}` : "/ballpark?deleted=1");
+}
+
+/** Save the countertop supplier's quote that ballparks use. */
+export async function saveCounterQuote(fd: FormData) {
+  await requireStaff();
+  const amount = (key: string) => {
+    const raw = (text(fd, key) ?? "").replace(/[$,\s]/g, "");
+    return /^\d*\.?\d*$/.test(raw) && raw !== "." ? Number(raw) : NaN;
+  };
+  const supplier = text(fd, "supplier");
+  const sf_price = amount("sf_price");
+  const kitchen_sf = amount("kitchen_sf");
+  const sink_price = amount("sink_price");
+  const material = text(fd, "material");
+  const known = QUESTIONS.some((q) => q.key === "counter_top" && q.kind === "choice" && q.options.includes(material ?? ""));
+  let problem = "";
+  if (!supplier) problem = "Say who the quote is from.";
+  else if (!(sf_price > 0) || !(kitchen_sf > 0)) problem = "The price per square foot and the square feet both need a number above 0.";
+  else if (!(sink_price >= 0)) problem = "The sink cutout needs a number, or leave it blank.";
+  if (!problem) {
+    const row = {
+      item: "countertops",
+      supplier: supplier!.slice(0, 120),
+      quoted_on: text(fd, "quoted_on"),
+      material: known ? material : null,
+      sf_price,
+      kitchen_sf,
+      sink_price,
+      updated_at: new Date().toISOString(),
+    };
+    const { error } = await (await createClient()).from("ballpark_quotes").upsert(row, { onConflict: "item" });
+    if (error) problem = error.message;
+  }
+  revalidatePath("/ballpark");
+  redirect(problem ? `/ballpark?error=${encodeURIComponent(problem)}` : "/ballpark?quote=1");
 }

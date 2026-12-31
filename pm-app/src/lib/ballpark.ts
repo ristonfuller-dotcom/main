@@ -5,7 +5,9 @@
 //
 // Where the driver isn't known for both buildings, that share of the trade
 // falls back to square feet, so an unanswered question never blocks a number.
+import { effectiveType } from "./cost-groups";
 import { round2 } from "./estimate-math";
+import { wholeDollars } from "./format";
 import { BUILDING_TYPES, NO_TYPE, normalizeType, pricingGroup, tradeOf, TRADE_SECTIONS, UNDER_WAY, type JobSummary } from "./cost-history";
 
 export type Facts = Record<string, string | number>;
@@ -160,6 +162,43 @@ export const DRIVERS = {
 export type Driver = keyof typeof DRIVERS;
 
 const SITE_RUNNING = "Site running costs";
+const CABINETS_AND_TOPS = "Cabinets and countertops";
+
+/** A supplier's quote for kitchen countertops: price per square foot of top, how much top is in the kitchen it was for, and what each sink cutout adds. */
+export type CounterQuote = {
+  supplier: string;
+  quotedOn: string | null;
+  material: string | null;
+  sfPrice: number;
+  kitchenSf: number;
+  sinkPrice: number;
+};
+
+/** Countertops for every home in the building at the quote's price. An unmeasured kitchen counts as one the size of the quote's. Null when the number of homes isn't known. */
+export function quotedCountertops(q: CounterQuote, f: Facts): number | null {
+  const sf = countertopSf(f) ?? q.kitchenSf;
+  const one = sf > 0 ? sf * q.sfPrice + q.sinkPrice : 0;
+  const all = perHome(f, one);
+  return all === null ? null : round2(all);
+}
+
+/**
+ * What a job spent on countertops alone, from bills filed under cabinets and
+ * countertops. A bill that also names cabinets can't be split, so it stays
+ * with the cabinets.
+ */
+export function countertopSpend(bills: { category: string | null; cost_type?: string | null; description: string | null; amount: number | string }[]): number {
+  return round2(
+    bills
+      .filter((b) => tradeOf(b.category ?? "").trade === CABINETS_AND_TOPS && effectiveType(b) === "hard")
+      .filter((b) => {
+        const says = `${b.category} ${b.description ?? ""}`;
+        const own = /cabinet/i.test(b.category ?? "") ? (b.description ?? "") : says;
+        return /counter ?-?tops?/i.test(own) && !/cabinet/i.test(own);
+      })
+      .reduce((t, b) => t + Number(b.amount), 0),
+  );
+}
 
 /** What each trade's cost follows, as shares that add up to 1. Any trade not here follows square feet. */
 export const TRADE_DRIVERS: Record<string, Partial<Record<Driver, number>>> = {
@@ -177,6 +216,7 @@ export const TRADE_DRIVERS: Record<string, Partial<Record<Driver, number>>> = {
   Plumbing: { sf: 0.5, fixtures: 0.5 },
   "Plumbing and HVAC": { sf: 0.5, fixtures: 0.5 },
   "Cabinets and countertops": { counters: 0.75, fixtures: 0.25 },
+  Cabinets: { counters: 0.75, fixtures: 0.25 },
   Appliances: { units: 1 },
   "Doors and hardware": { sf: 0.5, bedrooms: 0.5 },
   Survey: { flat: 1 },
@@ -233,7 +273,12 @@ export function closestJobs(jobs: JobSummary[], type: string | number | undefine
   return kind.length ? { jobs: kind, match: "kind" } : { jobs: [], match: "none" };
 }
 
-export type PastBuilding = { job: JobSummary; facts: Facts };
+export type PastBuilding = {
+  job: JobSummary;
+  facts: Facts;
+  /** Spent on countertops alone (countertopSpend), when its bills say. */
+  countertops?: number;
+};
 
 export type JobBallpark = {
   id: string;
@@ -270,18 +315,35 @@ const follows = (trade: string) => {
     .replace(/^./, (c) => c.toUpperCase());
 };
 
-export function ballpark(next: Facts, past: PastBuilding[], increasePct = 0): Ballpark {
+/**
+ * With a countertop quote, a finished past job's countertop bills are taken out
+ * and the quote's price goes in. That needs bills that say countertops:
+ * otherwise the past cost already has them in it and the quote would count twice.
+ * The price increase is for the past jobs' prices, so it isn't put on the quote.
+ */
+export function ballpark(next: Facts, past: PastBuilding[], increasePct = 0, quote: CounterQuote | null = null): Ballpark {
   const up = 1 + increasePct / 100;
   const sf = n(next, "square_feet") ?? 0;
   const out = new Map<string, string>();
   const fell = new Set<string>();
   const missing = new Map<string, Set<Driver>>();
 
-  const jobs = past.map(({ job, facts }): JobBallpark => {
+  const quoted = quote && quotedCountertops(quote, next);
+  let usedQuote = false;
+
+  const jobs = past.map(({ job, facts, countertops }): JobBallpark => {
     const lines: JobBallpark["lines"] = new Map();
     const costs = new Map(job.byTrade);
     if (job.byType.site_running) costs.set(SITE_RUNNING, job.byType.site_running);
     const gaps = new Set<Driver>();
+    const both = costs.get(CABINETS_AND_TOPS) ?? 0;
+    // Still building: the budget may hold tops not billed yet, so it can't be split.
+    if (quoted !== null && job.status === "done" && countertops && countertops > 0 && countertops <= both) {
+      costs.delete(CABINETS_AND_TOPS);
+      if (both > countertops) costs.set("Cabinets", round2(both - countertops));
+      lines.set("Countertops", { past: countertops, here: quoted });
+      usedQuote = true;
+    }
     for (const [trade, cost] of costs) {
       const why = leftOut(trade, next);
       if (why) {
@@ -309,7 +371,11 @@ export function ballpark(next: Facts, past: PastBuilding[], increasePct = 0): Ba
   const biggest = (t: string) => Math.max(...jobs.map((j) => j.lines.get(t)?.here ?? 0));
   const trades = [...new Set(jobs.flatMap((j) => [...j.lines.keys()]))]
     .sort((a, b) => order(a) - order(b) || biggest(b) - biggest(a))
-    .map((trade) => ({ trade, follows: follows(trade), fellBack: fell.has(trade) }));
+    .map((trade) => ({
+      trade,
+      follows: trade === "Countertops" && quote ? quoteFollows(quote, countertopSf(next) !== null) : follows(trade),
+      fellBack: fell.has(trade),
+    }));
 
   const construction = avg((j) => j.construction);
   const gapQuestions = (ds: Iterable<Driver>, f: Facts) => [...ds].filter((d) => !DRIVERS[d].of(f)).map((d) => whatToAsk(d, f));
@@ -328,9 +394,14 @@ export function ballpark(next: Facts, past: PastBuilding[], increasePct = 0): Ba
     askPast: past
       .map(({ job, facts }) => ({ id: job.id, name: job.name, questions: [...new Set(gapQuestions(missing.get(job.id) ?? [], facts))] }))
       .filter((p) => p.questions.length),
-    cautions: cautions(next, past),
+    cautions: cautions(next, past, usedQuote ? quote : null),
   };
 }
+
+const quoteFollows = (q: CounterQuote, measured: boolean) => {
+  const sink = q.sinkPrice ? `, plus ${wholeDollars(q.sinkPrice)} a sink` : "";
+  return measured ? `${q.supplier} quote: ${wholeDollars(q.sfPrice)} a sq ft of top${sink}` : `${q.supplier} quote: one kitchen the size it was for${sink}`;
+};
 
 /** The question still to answer for a driver: per-home counts also need the number of homes. */
 function whatToAsk(d: Driver, f: Facts): string {
@@ -339,7 +410,7 @@ function whatToAsk(d: Driver, f: Facts): string {
 }
 
 /** Differences that change the price but that past costs can't put a number on. */
-function cautions(next: Facts, past: PastBuilding[]): string[] {
+function cautions(next: Facts, past: PastBuilding[], quote: CounterQuote | null): string[] {
   const list: string[] = [];
   const type = next.building_type;
   for (const { job } of past) {
@@ -356,6 +427,7 @@ function cautions(next: Facts, past: PastBuilding[]): string[] {
       ["counter_top", "countertops"],
       ["finish", "finish level"],
     ]) {
+      if (k === "counter_top" && quote) continue;
       if (next[k] && facts[k] && next[k] !== facts[k]) {
         list.push(`Different ${label}: ${String(next[k]).toLowerCase()} here, ${String(facts[k]).toLowerCase()} on ${job.name}. The price is not adjusted for that.`);
       }
@@ -370,6 +442,12 @@ function cautions(next: Facts, past: PastBuilding[]): string[] {
     if (next.sewer === "Septic" && !has(/[Ss]eptic/)) list.push(`${job.name} has no septic cost, so a septic is not in its number.`);
     if (next.driveway === "Paved" && !has(/^Paving$/)) list.push(`${job.name} has no paving cost, so paving is not in its number.`);
     if (UNDER_WAY.includes(job.status)) list.push(`${job.name} is still being built, so its costs are the budget, or what was spent where that is higher.`);
+  }
+  if (quote) {
+    list.push(`The ${quote.supplier} quote is for kitchen countertops. Bathroom vanity tops are not in this number.`);
+    if (next.counter_top && quote.material && next.counter_top !== quote.material) {
+      list.push(`Different countertops: ${String(next.counter_top).toLowerCase()} here, ${quote.material.toLowerCase()} in the ${quote.supplier} quote. The price is not adjusted for that.`);
+    }
   }
   return [...new Set(list)];
 }
