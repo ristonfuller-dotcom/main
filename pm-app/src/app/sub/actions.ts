@@ -91,15 +91,20 @@ export async function sendPaperwork(fd: FormData) {
   const me = await requireSub();
   const supabase = await createClient();
   let msg: string | null = null;
+  // "none" = no employees, "same" = on the liability certificate, "separate" = its own certificate.
+  const wcPick = text(fd, "workers_comp");
+  const covered = wcPick === "same" || wcPick === "separate";
   try {
     const { error } = await supabase.rpc("sub_update_paperwork", {
       p_insurance_expires: text(fd, "insurance_expires"),
-      p_workers_comp_expires: text(fd, "workers_comp_expires"),
-      p_workers_comp_exempt: fd.get("workers_comp_exempt") === "on",
+      p_workers_comp_expires: covered ? text(fd, "workers_comp_expires") : null,
+      p_workers_comp_exempt: wcPick ? wcPick === "none" : null, // not answered: leave it as it was,
     });
     if (error) throw new Error(error.message);
     const coi = pickedFile(fd, "insurance_file");
     if (coi) await attachToSub(supabase, coi, me.sub_id, "insurance");
+    const wc = wcPick === "separate" ? pickedFile(fd, "workers_comp_file") : null;
+    if (wc) await attachToSub(supabase, wc, me.sub_id, "workers_comp");
     const w9 = pickedFile(fd, "w9_file");
     if (w9) await attachToSub(supabase, w9, me.sub_id, "w9");
   } catch (e) {

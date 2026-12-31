@@ -4,6 +4,8 @@ import { sendPaperwork } from "../actions";
 
 export const metadata = { title: "Paperwork" };
 
+const KIND: Record<string, string> = { insurance: "Insurance", workers_comp: "Workers comp", w9: "W-9" };
+
 /** The sub's insurance, workers comp and W-9. Missing or expired = no invoices. */
 export default async function SubPaperworkPage({ searchParams }: { searchParams: Promise<{ error?: string; saved?: string }> }) {
   const { error, saved } = await searchParams;
@@ -12,7 +14,9 @@ export default async function SubPaperworkPage({ searchParams }: { searchParams:
     p.supabase.from("subs").select("insurance_expires, workers_comp_expires, workers_comp_exempt, w9_received").eq("id", p.me.sub_id).maybeSingle(),
     p.supabase.from("documents").select("id, file_name, doc_kind").eq("sub_id", p.me.sub_id).order("created_at", { ascending: false }),
   ]);
-  const docs = ((myDocs ?? []) as { id: string; file_name: string; doc_kind: string }[]).filter((d) => d.doc_kind === "insurance" || d.doc_kind === "w9");
+  const docs = ((myDocs ?? []) as { id: string; file_name: string; doc_kind: string }[]).filter((d) => d.doc_kind in KIND);
+  // What they told us last time; nothing picked until they've answered once.
+  const wcPick = mine?.workers_comp_exempt ? "none" : !mine?.workers_comp_expires ? null : docs.some((d) => d.doc_kind === "workers_comp") ? "separate" : "same";
   const expired = (d: unknown) => typeof d === "string" && d < p.today;
   const rows = [
     {
@@ -57,16 +61,35 @@ export default async function SubPaperworkPage({ searchParams }: { searchParams:
       <form action={sendPaperwork} className="card stack" id="paperwork">
         <h2 style={{ margin: 0 }}>Update it</h2>
         <p className="small muted" style={{ margin: 0 }}>
-          Your insurance agent can send you a certificate of insurance (COI). One certificate usually shows both your liability insurance and your
-          workers comp, with their end dates. On a phone you can take a photo of it.
+          Your insurance agent can send you a certificate of insurance (COI). On a phone you can take a photo of it.
         </p>
+        <h3 style={{ margin: 0 }}>1. Liability insurance</h3>
         <div className="form-grid">
-          <label>Liability insurance good until<input type="date" name="insurance_expires" defaultValue={(mine?.insurance_expires as string) ?? ""} /></label>
-          <label>Workers comp good until<input type="date" name="workers_comp_expires" defaultValue={(mine?.workers_comp_expires as string) ?? ""} /></label>
-          <label className="wide check">
-            <input type="checkbox" name="workers_comp_exempt" defaultChecked={!!mine?.workers_comp_exempt} /> I have no employees, so I don&apos;t carry workers comp
-          </label>
           <label>Certificate of insurance (PDF or photo)<input type="file" name="insurance_file" accept="application/pdf,image/jpeg,image/png" /></label>
+          <label>Liability insurance good until<input type="date" name="insurance_expires" defaultValue={(mine?.insurance_expires as string) ?? ""} /></label>
+        </div>
+        <h3 style={{ margin: 0 }}>2. Workers comp</h3>
+        <fieldset className="wc-pick stack">
+          <legend className="small">Pick the one that fits you. You don&apos;t need a second document unless you pick the last one.</legend>
+          <label className="check">
+            <input type="radio" name="workers_comp" value="none" defaultChecked={wcPick === "none"} />
+            <span><strong>I have no employees.</strong> Nothing else needed. It&apos;s fine if that part of your certificate is blank.</span>
+          </label>
+          <label className="check">
+            <input type="radio" name="workers_comp" value="same" defaultChecked={wcPick === "same"} />
+            <span><strong>It&apos;s on the certificate above.</strong> The &quot;Workers Compensation&quot; section has a policy number and dates. If it&apos;s blank, pick another answer.</span>
+          </label>
+          <label className="check">
+            <input type="radio" name="workers_comp" value="separate" defaultChecked={wcPick === "separate"} />
+            <span><strong>It&apos;s on a separate certificate.</strong></span>
+          </label>
+          <div className="form-grid wc-more">
+            <label>Workers comp good until<input type="date" name="workers_comp_expires" defaultValue={(mine?.workers_comp_expires as string) ?? ""} /></label>
+            <label className="wc-file">Workers comp certificate (PDF or photo)<input type="file" name="workers_comp_file" accept="application/pdf,image/jpeg,image/png" /></label>
+          </div>
+        </fieldset>
+        <h3 style={{ margin: 0 }}>3. W-9</h3>
+        <div className="form-grid">
           <label>
             W-9 (PDF or photo)
             {mine?.w9_received ? <span className="small" style={{ fontWeight: 400 }}> We have yours. Send a new one only if it changed.</span> : null}
@@ -77,7 +100,7 @@ export default async function SubPaperworkPage({ searchParams }: { searchParams:
           <div className="small">
             On file:{" "}
             {docs.map((d) => (
-              <a key={d.id} href={`/files/${d.id}`} target="_blank" rel="noopener noreferrer" style={{ marginRight: 8 }}>📄 {d.file_name}</a>
+              <a key={d.id} href={`/files/${d.id}`} target="_blank" rel="noopener noreferrer" style={{ marginRight: 8 }}>📄 {KIND[d.doc_kind]}: {d.file_name}</a>
             ))}
           </div>
         )}

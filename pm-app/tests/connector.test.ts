@@ -134,7 +134,7 @@ describe("the MCP server", () => {
     const list = (await call("tools/list"))!.result as { tools: { name: string; annotations: { readOnlyHint: boolean } }[] };
     expect(list.tools.map((t) => t.name)).toContain("get_my_list");
     const writers = list.tools.filter((t) => !t.annotations.readOnlyHint).map((t) => t.name).sort();
-    expect(writers).toEqual(["add_to_my_list", "move_list_item", "set_item_done"]);
+    expect(writers).toEqual(["add_to_my_list", "finish_email", "move_list_item", "set_item_done", "track_email"]);
     expect((await call("nope"))!.error?.code).toBe(-32601);
   });
 
