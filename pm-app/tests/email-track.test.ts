@@ -11,6 +11,7 @@ const { TOOLS } = await import("@/lib/mcp/tools");
 
 let owner = "";
 let crew = "";
+let partner = "";
 
 async function newStaff(email: string, role: string): Promise<string> {
   const { rows } = await asAdmin((db) => db.query<{ id: string }>("insert into auth.users (email) values ($1) returning id", [email]));
@@ -32,6 +33,7 @@ const openRows = async (userId: string) =>
 beforeAll(async () => {
   owner = await newStaff("owner@example.com", "owner");
   crew = await newStaff("crew@example.com", "crew");
+  partner = await newStaff("partner@example.com", "owner");
 }, 60000);
 
 describe("tracking a conversation", () => {
@@ -78,14 +80,22 @@ describe("tracking a conversation", () => {
 });
 
 describe("who sees an email item", () => {
-  it("owners do, crew only when it's handed to them, history included", async () => {
+  it("the person whose mailbox it is, and whoever it's handed to, history included", async () => {
     expect(await openRows(owner)).toBe(2);
     expect(await openRows(crew)).toBe(0);
+    // Another owner doesn't see it either.
+    expect(await openRows(partner)).toBe(0);
     const notes = () => asUser(crew, (tx) => tx.query("select id from public.waiting_item_notes")).then((r) => r.rows.length);
     expect(await notes()).toBe(0);
     await asUser(owner, (tx) => tx.query("update public.waiting_items set owner_id = $1 where email_key = 'conv-2'", [crew]));
     expect(await openRows(crew)).toBe(1);
     expect(await notes()).toBeGreaterThan(0);
+    // It's still theirs to see after handing it over, and crew can pass it back.
+    expect(await openRows(owner)).toBe(2);
+    await asUser(crew, (tx) => tx.query("update public.waiting_items set owner_id = $1 where email_key = 'conv-2'", [owner]));
+    expect(await openRows(owner)).toBe(2);
+    expect(await openRows(crew)).toBe(1);
+    expect(await openRows(partner)).toBe(0);
   });
 
   it("still shows crew the items that aren't emails", async () => {

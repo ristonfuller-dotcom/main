@@ -175,6 +175,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
           {w.project_id ? ` · ${jobName.get(w.project_id)}` : ""}
         </div>
       </div>
+      {w.email_state && w.link && <a href={w.link} target="_blank" rel="noreferrer noopener" className="btn small" title="Open the email" aria-label={`Open the email: ${w.title}`}>↗</a>}
     </li>
   );
 
