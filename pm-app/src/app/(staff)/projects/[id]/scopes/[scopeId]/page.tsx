@@ -8,6 +8,9 @@ import { growthOf, inviteHint, loadScorecardData, scorecards } from "@/lib/score
 import { awardBid, deleteScope, saveInvites, saveScope, setScopeStatus } from "../../../../subs/actions";
 import { deleteBidDoc, enterBidWithFile, inviteTrade, uploadBidDocs } from "../../../bid-actions";
 import { BidLeveling, ChecklistEditor, InviteTracker, type InviteRow } from "@/components/BidFollowUp";
+import { PastCosts } from "@/components/PastCosts";
+import { pastCosts } from "@/lib/plan-history";
+import { loadPastCosts } from "@/lib/plan-history-load";
 import { ContractStatus } from "@/components/ContractDoc";
 import type { ChecklistAnswer, ChecklistItem } from "@/lib/trades";
 
@@ -27,7 +30,7 @@ export default async function ScopePage({
   const { error, ok } = await searchParams;
   const supabase = await createClient();
   const [{ data: project }, { data: scope }] = await Promise.all([
-    supabase.from("projects").select("id, name, square_feet").eq("id", id).maybeSingle(),
+    supabase.from("projects").select("id, name, square_feet, project_type").eq("id", id).maybeSingle(),
     supabase.from("scopes").select("*").eq("id", scopeId).eq("project_id", id).maybeSingle(),
   ]);
   if (!project || !scope) notFound();
@@ -40,7 +43,7 @@ export default async function ScopePage({
     supabase.from("documents").select("id, file_name, sub_bid_id").eq("project_id", id).eq("doc_kind", "bid_doc").is("scope_id", null).order("created_at"),
   ]);
   const bids = (bidRows ?? []) as Bid[];
-  const [{ data: bidDocs }, { data: itemRows }, { data: answerRows }, { data: mailRows }, { data: contractRows }, scData] = await Promise.all([
+  const [{ data: bidDocs }, { data: itemRows }, { data: answerRows }, { data: mailRows }, { data: contractRows }, scData, pastJobs] = await Promise.all([
     bids.length
       ? supabase.from("documents").select("id, file_name, sub_bid_id").in("sub_bid_id", bids.map((b) => b.id))
       : Promise.resolve({ data: [] as Doc[] }),
@@ -51,6 +54,8 @@ export default async function ScopePage({
     supabase.from("email_log").select("sub_id, created_at, status, dedupe_key").eq("project_id", id).order("created_at"),
     supabase.from("subcontracts").select("id, sub_id, title, amount, sign_required, signed_at, signed_name, signed_how, sent_at").eq("scope_id", scopeId),
     loadScorecardData(supabase),
+    // To hold the bids against. A draft has none yet.
+    scope.status === "draft" ? Promise.resolve([]) : loadPastCosts(supabase, id),
   ]);
   const cards = new Map(scorecards(scData, todayLocal(), todayLocal(30)).map((c) => [c.sub.id, c]));
   const items = (itemRows ?? []) as ChecklistItem[];
@@ -335,6 +340,9 @@ export default async function ScopePage({
               </form>
             </details>
           )}
+          <div style={{ marginTop: "0.75rem" }}>
+            <PastCosts costs={pastCosts(trade ?? (scope.title as string), pastJobs, (project.project_type as string | null) ?? null)} />
+          </div>
         </section>
 
         {(contractRows ?? []).map((c) => (
