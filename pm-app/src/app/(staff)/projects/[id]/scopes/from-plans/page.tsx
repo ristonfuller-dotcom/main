@@ -6,6 +6,10 @@ import { aiEnabled } from "@/lib/ai-writeup";
 import { date, money } from "@/lib/format";
 import { clearStale, type PlanFile } from "@/lib/plan-reader";
 import { itemLine, needsLook, tradeKey, type PlanItem, type PlanResult } from "@/lib/plan-scopes";
+import { missingTrades, pastCosts, pastItems, type PastPackage } from "@/lib/plan-history";
+import { loadPastCosts, loadPastPackages } from "@/lib/plan-history-load";
+import type { JobSummary } from "@/lib/cost-history";
+import { PastCosts } from "@/components/PastCosts";
 import { PlanReadWait } from "@/components/PlanReadWait";
 import { makeFromPlans, readPlans } from "../../../plan-actions";
 
@@ -19,7 +23,7 @@ export default async function FromPlansPage({ params, searchParams }: { params: 
   const { error } = await searchParams;
   const me = await requireStaff();
   const supabase = await createClient();
-  const { data: project } = await supabase.from("projects").select("id, name").eq("id", id).maybeSingle();
+  const { data: project } = await supabase.from("projects").select("id, name, project_type").eq("id", id).maybeSingle();
   if (!project) notFound();
   await clearStale(id);
   const [{ data: docs }, { data: reads }, { data: scopes }] = await Promise.all([
@@ -30,6 +34,7 @@ export default async function FromPlansPage({ params, searchParams }: { params: 
   const list = (reads ?? []) as Read[];
   const reading = list.find((r) => r.status === "reading");
   const ready = list.find((r) => r.status === "ready" && r.result);
+  const [jobs, packages] = ready && !reading ? await Promise.all([loadPastCosts(supabase, id), loadPastPackages(supabase, id)]) : [[], []];
   const failed = list[0]?.status === "failed" ? list[0] : null;
   const pdfs = (docs ?? []).filter((d) => d.content_type === "application/pdf");
   const back = `/projects/${id}/scopes`;
@@ -71,7 +76,7 @@ export default async function FromPlansPage({ params, searchParams }: { params: 
       {reading ? <PlanReadWait since={reading.created_at} /> : !ready ? <section className="card">{picker}</section> : null}
       {ready && !reading && (
         <>
-          <Drafts read={ready} projectId={id} docIds={new Set((docs ?? []).map((d) => d.id as string))} scopes={(scopes ?? []) as { title: string; trade: string | null; status: string }[]} />
+          <Drafts read={ready} projectId={id} docIds={new Set((docs ?? []).map((d) => d.id as string))} scopes={(scopes ?? []) as { title: string; trade: string | null; status: string }[]} jobs={jobs} packages={packages} buildingType={(project.project_type as string | null) ?? null} />
           <details className="card">
             <summary>Plans changed? Read them again</summary>
             <div style={{ marginTop: "0.75rem" }}>{picker}</div>
@@ -82,7 +87,17 @@ export default async function FromPlansPage({ params, searchParams }: { params: 
   );
 }
 
-function Drafts({ read, projectId, docIds, scopes }: { read: Read; projectId: string; docIds: Set<string>; scopes: { title: string; trade: string | null; status: string }[] }) {
+type DraftsProps = {
+  read: Read;
+  projectId: string;
+  docIds: Set<string>;
+  scopes: { title: string; trade: string | null; status: string }[];
+  jobs: JobSummary[];
+  packages: PastPackage[];
+  buildingType: string | null;
+};
+
+function Drafts({ read, projectId, docIds, scopes, jobs, packages, buildingType }: DraftsProps) {
   const { sheets, missing, questions, trades } = read.result!;
   const bySheet = new Map(sheets.map((s) => [s.number, s]));
   const used = new Set(read.used.map(tradeKey));
@@ -108,6 +123,7 @@ function Drafts({ read, projectId, docIds, scopes }: { read: Read; projectId: st
       {i.basis === "counted" && <span className="badge open">Counted by Claude</span>}
     </>
   );
+  const left = missingTrades([...trades.map((t) => t.trade), ...scopes.map((s) => s.trade || s.title)], jobs);
   const open = trades.filter((t) => ["new", "draft"].includes(state(t.trade))).length;
 
   return (
@@ -131,6 +147,13 @@ function Drafts({ read, projectId, docIds, scopes }: { read: Read; projectId: st
           </ul>
         </section>
       )}
+      {left.length > 0 && (
+        <section className="card">
+          <h2 style={{ marginTop: 0 }}>Past jobs paid for these, but they aren&apos;t in the drafts</h2>
+          <ul style={{ margin: 0, paddingLeft: "1.25rem" }}>{left.map((t) => <li key={t.trade}><strong>{t.title}</strong> <span className="muted">({t.jobs.join(", ")})</span></li>)}</ul>
+          <p className="small muted" style={{ margin: "0.5rem 0 0" }}>If this job needs one, <Link href={`/projects/${projectId}/scopes#add`}>add the trade</Link>.</p>
+        </section>
+      )}
       <form action={makeFromPlans}>
         <input type="hidden" name="project_id" value={projectId} />
         <input type="hidden" name="read_id" value={read.id} />
@@ -138,6 +161,7 @@ function Drafts({ read, projectId, docIds, scopes }: { read: Read; projectId: st
           const st = state(t.trade);
           const locked = st === "used" || st === "out";
           const flagged = t.items.filter((i) => i.basis === "not_shown" || i.basis === "counted" || needsLook(i)).length;
+          const past = locked ? [] : pastItems(t.trade, [...t.items.map((i) => i.text), ...t.gaps], packages);
           return (
             <section key={t.trade} className="card plan-trade">
               <label className="check" style={{ fontSize: "1.1rem", fontWeight: 600 }}>
@@ -146,7 +170,7 @@ function Drafts({ read, projectId, docIds, scopes }: { read: Read; projectId: st
               </label>
               <div className="small muted">
                 {st === "used" ? "Already made into a package." : st === "out" ? "Already out for bids, so it's left alone." : st === "draft" ? "You have a draft for this trade. These go underneath what's there. " : ""}
-                {!locked && `${t.items.length} item${t.items.length === 1 ? "" : "s"}${flagged ? `, ${flagged} to check` : ""}${t.gaps.length ? `, ${t.gaps.length} not on the plans` : ""}`}
+                {!locked && `${t.items.length} item${t.items.length === 1 ? "" : "s"}${flagged ? `, ${flagged} to check` : ""}${t.gaps.length ? `, ${t.gaps.length} not on the plans` : ""}${past.length ? `, ${past.length} from past jobs` : ""}`}
               </div>
               {!locked && (
                 <details>
@@ -173,6 +197,21 @@ function Drafts({ read, projectId, docIds, scopes }: { read: Read; projectId: st
                         ))}
                       </>
                     )}
+                    {past.length > 0 && (
+                      <>
+                        <strong className="small">On your past jobs, not in this draft. Tick any this job needs.</strong>
+                        {past.map((g, n) => (
+                          <div key={n} className="plan-item">
+                            <input type="checkbox" name={`p_${ti}_${n}`} aria-label={`Add: ${g.label}`} />
+                            <div>
+                              <textarea name={`q_${ti}_${n}`} rows={2} defaultValue={g.label} aria-label="From a past job" />
+                              <div className="small muted">From {g.jobs.join(", ")}</div>
+                            </div>
+                          </div>
+                        ))}
+                      </>
+                    )}
+                    <PastCosts costs={pastCosts(t.trade, jobs, buildingType)} />
                   </div>
                 </details>
               )}
