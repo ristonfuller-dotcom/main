@@ -8,6 +8,7 @@ import { companyName } from "@/lib/contract";
 import { loadOwnerContract } from "@/lib/owner-contract";
 import { getProfile } from "@/lib/auth";
 import { lastSigner } from "@/lib/signature";
+import { KeepForm } from "@/components/KeepForm";
 import { OurSignature } from "@/components/OurSignature";
 import { KIND_LABEL, type OwnerContract, type OwnerContractKind } from "@/lib/owner-portal";
 import { ProjectTabs } from "../../ProjectTabs";
@@ -244,6 +245,7 @@ export default async function OwnerContractPage({
           ) : null}
         </>
       ) : null}
+      <KeepForm />
     </>
   );
 }

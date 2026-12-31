@@ -5,6 +5,7 @@ import { getProfile } from "@/lib/auth";
 import { money, date } from "@/lib/format";
 import { companyName, loadContract } from "@/lib/contract";
 import { lastSigner } from "@/lib/signature";
+import { KeepForm } from "@/components/KeepForm";
 import { OurSignature } from "@/components/OurSignature";
 import { ContractDoc, ContractStatus } from "@/components/ContractDoc";
 import { ContractForm } from "@/components/ContractForm";
@@ -137,7 +138,7 @@ export default async function StaffContractPage({
                   <input type="hidden" name="project_id" value={id} />
                   <input type="hidden" name="contract_id" value={contractId} />
                   <input type="hidden" name="change_id" value={w.id} />
-                  <input name="agreed_name" placeholder="Who agreed, by text or on paper" aria-label="Who agreed, by text or on paper" />
+                  <input name="agreed_name" placeholder="Who agreed" aria-label="Who agreed, by text or on paper" />
                   <button className="btn small" name="outcome" value="agreed">They agreed another way</button>
                   <button className="btn small danger" name="outcome" value="back">Take it back</button>
                 </form>
@@ -165,6 +166,7 @@ export default async function StaffContractPage({
         </ContractChanges>
       )}
       <ContractDoc c={c} />
+      <KeepForm />
     </>
   );
 }

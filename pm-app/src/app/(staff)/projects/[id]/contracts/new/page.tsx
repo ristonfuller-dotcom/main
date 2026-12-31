@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { getProfile } from "@/lib/auth";
 import { companyName } from "@/lib/contract";
 import { lastSigner } from "@/lib/signature";
+import { KeepForm } from "@/components/KeepForm";
 import { ContractForm } from "@/components/ContractForm";
 
 export const metadata = { title: "New subcontract" };
@@ -56,6 +57,7 @@ export default async function NewContractPage({
           finish_date: t.length ? t.map((x) => x.end_date).sort().at(-1)! : null,
         }}
       />
+      <KeepForm />
     </>
   );
 }
