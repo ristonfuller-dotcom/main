@@ -2,7 +2,8 @@ import { requireClient } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { PortalNav } from "@/components/PortalNav";
 import { Presence } from "@/components/Presence";
-import { loadOwnerJobs } from "@/lib/owner-portal";
+import { canSign, loadOwnerJobs } from "@/lib/owner-portal";
+import { walkReady } from "@/lib/owner-walkthrough";
 
 export default async function PortalLayout({ children }: { children: React.ReactNode }) {
   const profile = await requireClient();
@@ -11,14 +12,17 @@ export default async function PortalLayout({ children }: { children: React.React
   const cname = (company?.name as string | undefined)?.trim();
   const brand = cname && cname !== "Your Company" ? cname : "Your projects";
   const needs = jobs.reduce((s, j) => s + j.needs.length, 0);
-  const cosWaiting = jobs.reduce((s, j) => s + j.cos.filter((c) => c.status === "sent").length, 0);
+  const cosWaiting = jobs.reduce((s, j) => s + j.cos.filter(canSign).length, 0);
   const contractWaiting = jobs.filter((j) => j.contract?.sent_at && !j.contract.signed_at).length;
+  // Someone buying a finished building never gets an invoice here, so that page waits for the first one.
+  const invoiced = jobs.some((j) => j.invoices.some((i) => i.status !== "void"));
   // The first four are the tabs on a phone.
   const items = [
     { href: "/portal", label: "Home", count: needs },
     { href: "/portal/schedule", label: "Schedule" },
     { href: "/portal/change-orders", label: "Change orders", short: "Changes", count: cosWaiting },
-    { href: "/portal/invoices", label: "Invoices" },
+    ...(jobs.some((j) => j.walk) ? [{ href: "/portal/walk-through", label: "Walk-through list", short: "List", count: jobs.filter((j) => j.walk && walkReady(j.walk)).length }] : []),
+    ...(invoiced ? [{ href: "/portal/invoices", label: "Invoices" }] : []),
     { href: "/portal/contract", label: "Contract", count: contractWaiting },
     ...(jobs.some((j) => j.selections > 0) ? [{ href: "/portal/selections", label: "Selections" }] : []),
     { href: "/portal/files", label: "Photos and files" },

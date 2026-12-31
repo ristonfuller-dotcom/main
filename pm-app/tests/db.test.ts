@@ -1247,6 +1247,72 @@ d("database rules", () => {
       expect(seen).toContain("Cancelled after sending");
       for (const t of ["Draft", "Cancelled before sending", "Viking extra work"]) expect(seen).not.toContain(t);
     });
+
+    it("stops a change order once the work it changes has started", async () => {
+      const [t] = await as<{ id: string }>(crew, "insert into schedule_tasks (project_id, name, start_date, end_date) values ($1, 'SECRET framing', '2027-02-01', '2027-02-10') returning id", [job]);
+      const add = async (title: string) =>
+        (await as<{ id: string }>(crew, "insert into change_orders (project_id, title, price_change, before_task_id) values ($1, $2, 900, $3) returning id", [job, title, t.id]))[0].id;
+      const late = await add("Late one");
+      const draft = await add("Never sent");
+      await as(crew, "update change_orders set status = 'sent', sent_at = now() where id = $1", [late]);
+      const see = async () => (await as<Record<string, unknown>>(clientUser, "select *, to_char(work_starts, 'YYYY-MM-DD') as s from client_change_orders()")).find((c) => c.id === late)!;
+      expect(await see()).toMatchObject({ s: "2027-02-01", work_started: false });
+      await as(crew, "update schedule_tasks set status = 'in_progress' where id = $1", [t.id]);
+      expect(await see()).toMatchObject({ work_started: true });
+      expect(JSON.stringify(await see())).not.toContain("SECRET");
+      await expect(as(clientUser, "select client_approve_change_order($1, 'Jane Smith', null, null)", [late])).rejects.toThrow(/already started/);
+      await expect(as(crew, "update change_orders set status = 'sent', sent_at = now() where id = $1", [draft])).rejects.toThrow(/already started/);
+      // Signed on paper before the work started: staff can still record it.
+      await as(crew, "select approve_change_order($1, 'Jane Smith')", [late]);
+      // Work from another job can't be picked.
+      await expect(as(crew, "insert into change_orders (project_id, title, before_task_id) values ($1, 'Wrong job', $2)", [projectId, t.id])).rejects.toThrow(/isn't on this job/);
+    });
+
+    it("runs the walk-through list: the owner sees it once open, adds, sends back, then signs", async () => {
+      const [item] = await as<{ id: string }>(crew, "insert into todos (project_id, kind, title, notes, owner_shown, assigned_sub_id) values ($1, 'punch', 'Touch up paint', 'SECRET', true, (select sub_id from profiles where id = $2)) returning id", [job, subUser]);
+      await as(crew, "insert into todos (project_id, kind, title) values ($1, 'punch', 'Not for them')", [job]);
+      const view = (who: string) => as<Record<string, unknown>>(who, "select * from owner_walkthrough_view()");
+      const sign = (who: string) => as(who, "select sign_owner_walkthrough($1, 'Jane Smith', '1.1.1.1', 'phone')", [job]);
+      const addTo = (who: string, titles: string[]) => as(who, "select owner_add_walkthrough($1, $2, 'Shop')", [job, titles]);
+      const ready = () => as(crew, "update owner_walkthroughs set ready_at = now() where project_id = $1", [job]);
+      expect(await view(clientUser)).toEqual([]); // not open yet
+      await expect(addTo(clientUser, ["Too early"])).rejects.toThrow(/not found/);
+      await as(crew, "insert into owner_walkthroughs (project_id, walk_on) values ($1, '2027-03-01')", [job]);
+      expect((await view(clientUser)).map((r) => r.title)).toEqual(["Touch up paint"]);
+      expect(JSON.stringify(await view(clientUser))).not.toContain("SECRET");
+      expect(Object.keys((await view(clientUser))[0])).not.toContain("assigned_sub_id");
+      expect(await as(clientUser, "select id from todos")).toEqual([]);
+      // Nobody else's owner, and no sub.
+      for (const who of [otherClientUser, subUser]) {
+        expect(await view(who)).toEqual([]);
+        expect(await as(who, "select * from owner_walkthrough_view($1)", [job])).toEqual([]);
+        expect(await as(who, "select project_id from owner_walkthroughs")).toEqual([]);
+        await expect(addTo(who, ["Mine"])).rejects.toThrow(/not found/);
+        await expect(sign(who)).rejects.toThrow(/not found/);
+        await expect(as(who, "select owner_reopen_walkthrough_item($1, 'x')", [item.id])).rejects.toThrow(/not found/);
+      }
+      await expect(as(clientUser, "select my_open_walkthrough($1)", [job])).rejects.toThrow(/permission denied/);
+
+      await ready();
+      await addTo(clientUser, [" Door sticks ", ""]);
+      await expect(addTo(clientUser, [" "])).rejects.toThrow(/Type what/);
+      await expect(sign(clientUser)).rejects.toThrow(/still working/); // adding takes "ready" back
+      await ready();
+      await expect(sign(clientUser)).rejects.toThrow(/isn't finished/);
+      await as(crew, "update todos set done_at = now() where project_id = $1 and owner_shown", [job]);
+      await as(clientUser, "select owner_reopen_walkthrough_item($1, 'Still blotchy')", [item.id]);
+      expect((await view(clientUser)).find((r) => r.id === item.id)).toMatchObject({ done: false, owner_note: "Still blotchy" });
+      await as(crew, "update todos set done_at = now() where id = $1", [item.id]);
+      await ready();
+      // Staff can't write the signature in, only record it through the sign step.
+      await expect(as(crew, "update owner_walkthroughs set signed_at = now() where project_id = $1", [job])).rejects.toThrow(/owner signs/);
+      await sign(clientUser);
+      const [w] = await admin<{ signed_how: string; signed_items: unknown[] }>("select signed_how, signed_items from owner_walkthroughs where project_id = $1", [job]);
+      expect(w).toEqual({ signed_how: "portal", signed_items: [{ title: "Touch up paint", location: null }, { title: "Door sticks", location: "Shop" }] });
+      await expect(sign(clientUser)).rejects.toThrow(/already signed/);
+      await expect(addTo(clientUser, ["After"])).rejects.toThrow(/already signed/);
+      await expect(as(crew, "delete from owner_walkthroughs where project_id = $1", [job])).rejects.toThrow(/signed off/);
+    });
   });
 
   it("starts a new job like a past one in one step, and only for staff", async () => {

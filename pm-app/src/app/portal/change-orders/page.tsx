@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { date, money } from "@/lib/format";
-import { loadOwnerJobs, runningTotals } from "@/lib/owner-portal";
+import { canSign, loadOwnerJobs, runningTotals } from "@/lib/owner-portal";
 
 export const metadata = { title: "Change orders" };
 
@@ -21,6 +21,7 @@ export default async function PortalChangeOrders() {
         <h1>Change orders</h1>
         {jobs.length ? <Link className="btn" href="/portal/ask?kind=change">Ask for a change</Link> : null}
       </div>
+      <p className="small muted">A change has to be signed before that work starts. Once the work has started, it can&apos;t be changed.</p>
       {jobs.map((j) => {
         const run = runningTotals(j.money.original, j.cos);
         return (
@@ -49,7 +50,7 @@ export default async function PortalChangeOrders() {
                       </tr>
                     ) : null}
                     {j.cos.map((c) => {
-                      const [cls, label] = BADGE[c.status] ?? ["done", c.status];
+                      const [cls, label] = c.status === "sent" && !canSign(c) ? ["done", "Too late, work started"] : (BADGE[c.status] ?? ["done", c.status]);
                       const r = run.get(c.id);
                       return (
                         <tr key={c.id}>
@@ -58,7 +59,7 @@ export default async function PortalChangeOrders() {
                             <div className="small muted">{c.status === "approved" ? `Approved ${date(c.approved_at)}` : `Sent ${date(c.sent_at)}`}</div>
                           </td>
                           <td className="right nowrap">{c.price_change >= 0 ? "+" : ""}{money(c.price_change)}{c.days_change ? <div className="small muted">{c.days_change > 0 ? "+" : ""}{c.days_change} days</div> : null}</td>
-                          <td className="right">{c.status === "approved" || c.status === "sent" ? money(r?.after) : "—"}</td>
+                          <td className="right">{c.status === "approved" || canSign(c) ? money(r?.after) : "—"}</td>
                           <td><span className={`badge ${cls}`}>{label}</span></td>
                         </tr>
                       );

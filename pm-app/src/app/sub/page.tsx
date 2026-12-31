@@ -190,6 +190,7 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
                   <li key={t.id}>
                     <div>
                       <strong>{t.title}</strong>
+                      {t.owner_note ? <div className="small crit-note">Not right yet: {t.owner_note}</div> : null}
                       <div className="small muted">
                         {p.jobName.get(t.project_id)}
                         {t.location ? ` · ${t.location}` : ""}

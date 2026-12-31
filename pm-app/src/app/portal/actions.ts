@@ -5,6 +5,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { requireClient } from "@/lib/auth";
 import { bool, text } from "@/lib/form";
+import { todayLocal } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
 import { emailOwner, emailStaffOwners } from "@/lib/notify";
 import { ownerContractPdf, pdfName } from "@/lib/contract-pdf";
@@ -196,4 +197,56 @@ export async function clientAsk(fd: FormData) {
   });
   revalidatePath("/portal/ask");
   back(`asked=${kind}`);
+}
+
+const walkBack = (q: string): never => {
+  revalidatePath("/portal", "layout");
+  redirect(`/portal/walk-through?${q}`);
+};
+
+/** The owner puts something on the walk-through list. Staff hear about it once a day at most. */
+export async function clientAddWalkthrough(fd: FormData) {
+  await requireClient();
+  const projectId = text(fd, "project_id");
+  const titles = (text(fd, "titles") ?? "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("owner_add_walkthrough", { p_project: projectId, p_titles: titles, p_location: text(fd, "location") });
+  if (error) walkBack(`error=${encodeURIComponent(error.message)}`);
+  const { data: p } = await supabase.from("projects").select("name").eq("id", projectId!).maybeSingle();
+  await emailStaffOwners({
+    kind: "owner_walkthrough_added",
+    projectId: projectId!,
+    subject: `${p?.name ?? "Job"} - the owner added to the walk-through list`,
+    body: `New on the walk-through list for ${p?.name ?? "the job"}:\n\n${titles.join("\n")}\n\nAnything else they add today is on the job's Owner portal page.`,
+    dedupeKey: `owner_walkthrough_added:${projectId}:${todayLocal()}`,
+  });
+  walkBack("done=added");
+}
+
+/** Marked fixed, but the owner says it isn't right yet. */
+export async function clientReopenWalkthrough(fd: FormData) {
+  await requireClient();
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("owner_reopen_walkthrough_item", { p_id: text(fd, "id"), p_note: text(fd, "note") });
+  walkBack(error ? `error=${encodeURIComponent(error.message)}` : "done=reopened");
+}
+
+export async function clientSignWalkthrough(fd: FormData) {
+  await requireClient();
+  const projectId = text(fd, "project_id");
+  const name = text(fd, "signer_name");
+  if (!name) walkBack(`error=${encodeURIComponent("Type your full name to sign.")}`);
+  if (!bool(fd, "agree")) walkBack(`error=${encodeURIComponent("Tick the box to say everything is finished.")}`);
+  const from = await signedFrom();
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("sign_owner_walkthrough", { p_project: projectId, p_name: name, p_ip: from.ip, p_user_agent: from.userAgent });
+  if (error) walkBack(`error=${encodeURIComponent(error.message)}`);
+  const { data: p } = await supabase.from("projects").select("name").eq("id", projectId!).maybeSingle();
+  await emailStaffOwners({
+    kind: "owner_walkthrough_signed",
+    projectId: projectId!,
+    subject: `${p?.name ?? "Job"} - walk-through list signed off`,
+    body: `${name} signed off on the walk-through list for ${p?.name ?? "the job"}. Everything on it is finished.`,
+  });
+  walkBack("done=signed");
 }

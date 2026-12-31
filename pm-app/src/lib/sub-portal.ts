@@ -10,7 +10,7 @@ import type { SubPaySetup } from "./ach";
 export type PortalScope = { id: string; project_id: string; title: string; bid_due: string | null; status: string };
 export type PortalBid = { scope_id: string; amount: number; status: string };
 export type PortalTask = { id: string; project_id: string; name: string; start_date: string | null; end_date: string | null; status: string };
-export type PortalTodo = { id: string; project_id: string; kind: string; title: string; location: string | null; due_date: string | null };
+export type PortalTodo = { id: string; project_id: string; kind: string; title: string; location: string | null; due_date: string | null; owner_note: string | null };
 
 /**
  * Everything one sub's portal pages show, read once per request. Row-level
@@ -30,7 +30,7 @@ export const loadPortal = cache(async () => {
       supabase.from("sub_invoices").select("*").order("invoice_date", { ascending: false }),
       supabase.rpc("sub_projects"),
       supabase.from("schedule_tasks").select("id, project_id, name, start_date, end_date, status").neq("status", "done").order("start_date"),
-      supabase.from("todos").select("id, project_id, kind, title, location, due_date, done_at").is("done_at", null).order("due_date"),
+      supabase.from("todos").select("id, project_id, kind, title, location, due_date, done_at, owner_note").is("done_at", null).order("due_date"),
       supabase.from("sub_extra_requests").select("*").neq("status", "withdrawn").order("created_at", { ascending: false }),
       supabase.from("documents").select("id, file_name, extra_request_id").not("extra_request_id", "is", null),
       supabase.from("company_settings").select("name, phone, email").maybeSingle(),
