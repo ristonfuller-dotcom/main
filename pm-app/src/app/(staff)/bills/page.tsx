@@ -8,10 +8,11 @@ import { ExtraToAnswer, type ExtraFile } from "@/components/ExtraRequests";
 import { SubInvoiceTable } from "@/components/SubInvoiceTable";
 import { docsForInvoices } from "@/lib/files";
 import { payBlockers } from "@/lib/pay-check";
+import { supplierWaivers, waiverJobMissing } from "@/lib/waivers";
 import { getProfile } from "@/lib/auth";
 import { gatherBills } from "@/lib/qbo-sync";
 import { paysByAch, type SubPaySetup } from "@/lib/ach";
-import { enterInvoice } from "../subs/actions";
+import { enterInvoice, saveWaiverDetails } from "../subs/actions";
 import { markExportedAsSent, sendToQuickBooks } from "../settings/qbo-actions";
 
 const CLIENT_JOB_NOTE = "This is a client's job. The client isn't charged for this unless you also send them a change order.";
@@ -34,7 +35,7 @@ export default async function BillsPage({
     invQuery,
     supabase.from("subs").select("id, name, pay_method, ach_status"),
     supabase.from("subcontracts").select("id, sub_id, project_id, title, amount"),
-    supabase.from("projects").select("id, name, client_id"),
+    supabase.from("projects").select("id, name, client_id, property_owner, address, legal_description"),
     // The QuickBooks summary must not take the whole Bills page down if its read fails.
     gatherBills(supabase, true).catch(() => null),
     supabase.rpc("qbo_status"),
@@ -60,9 +61,13 @@ export default async function BillsPage({
   const paid = show === "all" ? paidAll : paidAll.slice(0, 15);
   const paidThisMonth = paidAll.filter((i) => (i.paid_date ?? "") >= monthStart);
   const rejected = rows.filter((i) => i.status === "rejected").slice(0, 10);
-  const [docs, blockers] = await Promise.all([
+  // Jobs with a waiver to sign that can't be filled in yet.
+  const needWaiver = new Set(rows.filter((i) => i.status !== "rejected" && i.waiver_status !== "unconditional").map((i) => i.project_id));
+  const incomplete = (projects ?? []).filter((p) => needWaiver.has(p.id as string)).map((p) => ({ p, missing: waiverJobMissing(p) })).filter((x) => x.missing.length);
+  const [docs, blockers, suppliers] = await Promise.all([
     docsForInvoices(supabase, [...toApprove, ...toPay, ...paid].map((i) => i.id)),
     payBlockers(supabase, toPay.map((i) => i.id)),
+    supplierWaivers(supabase, rows.map((i) => i.id)),
   ]);
   const notReady = toPay.filter((i) => (blockers.get(i.id)?.length ?? 0) > 0).length;
   const sum = (l: SubInvoice[]) => l.reduce((t, i) => t + Number(i.amount) - Number(i.retainage_held ?? 0), 0);
@@ -129,6 +134,24 @@ export default async function BillsPage({
         </a>
       </div>
 
+      {incomplete.map(({ p, missing }) => (
+        <form key={p.id as string} action={saveWaiverDetails} className="card stack waiver-details" id="waiver-details">
+          <input type="hidden" name="project_id" value={p.id as string} />
+          <input type="hidden" name="back" value={back} />
+          <div><strong>Lien waivers for {p.name as string} need the {missing.join(" and the ")}.</strong> The sub can&apos;t sign until it&apos;s in. You enter it once per job.</div>
+          <div className="form-grid">
+            {missing.includes("property owner") && <label className="wide">Property owner, exactly as on the deed<input name="property_owner" required placeholder="e.g. Example Holdings LLC" /></label>}
+            {missing.length > 1 || !missing.includes("property owner") ? (
+              <>
+                <label>Job address<input name="address" /></label>
+                <label>Or the legal description<input name="legal_description" placeholder="e.g. Lot 4, Block 2, Example Subdivision" /></label>
+              </>
+            ) : null}
+          </div>
+          <div><button className="btn primary">Save</button></div>
+        </form>
+      ))}
+
       <h2 id="approve">1. To approve</h2>
       <p className="small muted" style={{ marginTop: 0 }}>Open the PDF and check it. Approve what&apos;s right, or Reject with a reason the sub will see.</p>
       <ExtraToAnswer
@@ -141,7 +164,7 @@ export default async function BillsPage({
         {toApprove.length === 0 ? (
           <p className="muted" style={{ margin: 0 }}>Nothing to approve. When a sub sends an invoice, it shows up here and on Today.</p>
         ) : (
-          <SubInvoiceTable invoices={toApprove} back={back} docs={docs} showSub showJob={!job} bulk formKey="approve" extraSoFar={extraSoFar} />
+          <SubInvoiceTable invoices={toApprove} back={back} docs={docs} showSub showJob={!job} bulk formKey="approve" suppliers={suppliers} extraSoFar={extraSoFar} />
         )}
       </section>
 
@@ -200,11 +223,11 @@ export default async function BillsPage({
             {notReady > 0 && (
               <p className="notice small" style={{ marginTop: 0 }}>
                 <strong>{notReady} of {toPay.length} not ready to pay.</strong> Each bill shows what&apos;s missing: a signed contract, current paperwork, the
-                waiver for this invoice, or the unconditional waiver for the sub&apos;s last payment. The app fills in each waiver from the sub&apos;s invoice and the sub signs it in their portal. Got one on
+                waiver for this invoice, the unconditional waiver for the sub&apos;s last payment, or a waiver from one of their suppliers. The app fills in each waiver from the sub&apos;s invoice and the sub signs it in their portal. Got one on
                 paper? Add it under Lien waiver.
               </p>
             )}
-            <SubInvoiceTable invoices={toPay} back={back} docs={docs} showSub showJob={!job} bulk formKey="pay" blockers={blockers} achSubs={achSubs} />
+            <SubInvoiceTable invoices={toPay} back={back} docs={docs} showSub showJob={!job} bulk formKey="pay" suppliers={suppliers} blockers={blockers} achSubs={achSubs} />
           </>
         )}
       </section>
@@ -215,7 +238,7 @@ export default async function BillsPage({
           <p className="muted" style={{ margin: 0 }}>Nothing paid yet.</p>
         ) : (
           <>
-            <SubInvoiceTable invoices={paid} back={back} docs={docs} showSub showJob={!job} achSubs={achSubs} />
+            <SubInvoiceTable invoices={paid} back={back} docs={docs} showSub showJob={!job} suppliers={suppliers} achSubs={achSubs} />
             {paidAll.length > paid.length && (
               <p className="small" style={{ marginBottom: 0 }}>
                 <Link href={`${back}${back.includes("?") ? "&" : "?"}show=all#paid`}>Show all {paidAll.length} paid</Link>
@@ -250,6 +273,7 @@ export default async function BillsPage({
               <label className="wide">What it covers<input name="description" placeholder="e.g. Rough-in complete" /></label>
               <label className="wide">PDF or photo<input name="file" type="file" accept="application/pdf,image/jpeg,image/png" /></label>
             </div>
+            <label className="check"><input type="checkbox" name="is_final" /> This is the sub&apos;s last invoice on this contract</label>
             <div><button className="btn primary">Add invoice</button></div>
           </form>
         )}

@@ -85,7 +85,7 @@ async function crawl(who, start, viewport) {
   const s = await as(who, viewport);
   const seen = new Set();
   const queue = [start];
-  const skip = (p) => /signout|\/exports\/|\/files\/|\/look|\/qbo\/|\/mcp|\/oauth|\.well-known|\/auth\//.test(p);
+  const skip = (p) => /signout|\/pdf$|\/exports\/|\/files\/|\/look|\/qbo\/|\/mcp|\/oauth|\.well-known|\/auth\//.test(p);
   while (queue.length && seen.size < 400) {
     const p = queue.shift();
     if (seen.has(p)) continue;
@@ -213,14 +213,28 @@ try {
     check(/sent=1/.test(n.url()), `sending invoice ${no}: ${n.url()}`);
   }
   const signWaivers = async () => {
+    let count = 0;
     while (await n.page.locator('button:has-text("Sign waiver")').count()) {
-      const f = n.page.locator('form:has(button:has-text("Sign waiver"))').first();
-      await f.locator("input[type=checkbox]").check();
-      await f.locator("input[type=text], input:not([type])").first().fill("Pat North");
-      await n.submit('form:has(button:has-text("Sign waiver")) button:has-text("Sign waiver")');
+      const box = n.page.locator('details:has(button:has-text("Sign waiver"))').first();
+      if ((await box.getAttribute("open")) === null) await box.locator("summary").first().click();
+      for (const c of await box.locator("input[type=checkbox]").all()) await c.check();
+      await box.locator("input[name=owe][value=no]").check();
+      await box.locator("input[name=signed_name]").fill("Pat North");
+      await box.locator("input[name=signed_title]").fill("Owner");
+      await n.submit('details[open] button:has-text("Sign waiver")');
+      check(/waiver=1/.test(n.url()), "signing a waiver: " + n.url());
+      count++;
     }
+    return count;
   };
-  await signWaivers();
+  // The job has no property owner yet, so there's nothing to sign until the office fills it in on Bills.
+  check((await signWaivers()) === 0, "a waiver with no property owner on it shouldn't be signable");
+  await o.go("/bills");
+  await o.page.fill(".waiver-details input[name=property_owner]", "Smoke Holdings LLC");
+  if (await o.page.locator(".waiver-details input[name=address]").count()) await o.page.fill(".waiver-details input[name=address]", "1 Test Rd");
+  await o.submit('.waiver-details button:has-text("Save")');
+  await n.go(subContract);
+  check((await signWaivers()) === 2, "2 conditional waivers to sign");
   step("sub signed the contract, sent 2 invoices, signed 2 conditional waivers");
 
   // 5. Owner approves both and pays them with one check.
@@ -236,7 +250,7 @@ try {
 
   // 6. Sub signs the unconditional waivers; a change order moves the contract.
   await n.go(subContract);
-  await signWaivers();
+  check((await signWaivers()) === 2, "2 unconditional waivers to sign early");
   check(/Not paid yet\s*\$0\.00/i.test(await n.page.innerText("main")), "sub ledger should show nothing unpaid");
 
   // Extra work: one bill with both parts, and one asked about first.
@@ -277,6 +291,23 @@ try {
   await o.go(`/projects/${job}`);
   check(/signed papers \(1 contract/.test(await o.page.locator("details:has-text('Delete job')").last().textContent()), "a job with signed papers shouldn't offer Delete");
   step("unconditional waivers signed, change order agreed, job can't be deleted");
+
+  // Signed papers: the contract, the agreed change and all four waivers, and one zip with a PDF of each.
+  await o.go("/signed");
+  check(/Lien waivers \(4\)/.test(await o.page.innerText("main")), "Signed papers should list 4 waivers");
+  if (shots) await o.page.screenshot({ path: path.join(shots, "signed-papers.png"), fullPage: true });
+  const zip = Buffer.from(await (await o.ctx.request.get(`${BASE}/exports/signed`)).body()).toString("latin1");
+  check((zip.match(/%PDF-1\.4/g) ?? []).length === 6, "the signed papers zip should hold 6 PDFs");
+  check(zip.includes("/Subcontracts/") && zip.includes("/Change orders/") && zip.includes("Pat North, Owner"), "the zip should hold the signed contract and the agreed change order");
+
+  // The check that paid both bills bounces: both go back to unpaid, and one is paid again.
+  await o.go("/bills");
+  await o.page.locator('#paid ~ section summary:has-text("Payment came back")').first().click();
+  await o.submit('details[open] button:has-text("Yes, it came back")');
+  check(/All 2 bills/.test(o.url()), "a bounced check should put both bills back: " + o.url());
+  await o.go("/signed");
+  check(((await o.page.innerText("main")).match(/The payment came back/g) ?? []).length === 2, "both unconditional waivers should show as void");
+  step("signed papers page and zip, bounced payment");
 
   // A double click saves once.
   await o.go(`/projects/${job}/budget`);

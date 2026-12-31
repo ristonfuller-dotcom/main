@@ -62,6 +62,8 @@ export async function setRole(fd: FormData) {
   redirect(error ? `/settings?error=${encodeURIComponent(error.message)}` : "/settings?saved=1");
 }
 
+const WAIVER_TEXTS = ["waiver_conditional_text", "waiver_unconditional_text", "waiver_final_conditional_text", "waiver_final_unconditional_text"];
+
 /** Subs: automatic emails, signed contracts, and the pay checklist. */
 export async function saveSubRules(fd: FormData) {
   await requireOwner();
@@ -73,8 +75,9 @@ export async function saveSubRules(fd: FormData) {
       require_signed_contract: fd.get("require_signed_contract") === "on",
       require_pay_waivers: fd.get("require_pay_waivers") === "on",
       subcontract_terms: text(fd, "subcontract_terms") ?? "",
-      ...(text(fd, "waiver_conditional_text") ? { waiver_conditional_text: text(fd, "waiver_conditional_text") } : {}),
-      ...(text(fd, "waiver_unconditional_text") ? { waiver_unconditional_text: text(fd, "waiver_unconditional_text") } : {}),
+      supplier_waiver_min: Math.max(0, num(fd, "supplier_waiver_min", 5000)),
+      // A wording left blank stays as it was: a waiver can't be empty.
+      ...Object.fromEntries(WAIVER_TEXTS.map((k) => [k, text(fd, k)]).filter(([, v]) => v)),
     })
     .eq("id", true);
   revalidatePath("/settings");

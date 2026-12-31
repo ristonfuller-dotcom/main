@@ -38,6 +38,7 @@ export type Project = {
   property_owner?: string | null;
   signing_company?: string | null;
   signing_company_license?: string | null;
+  legal_description?: string | null;
   status: ProjectStatus;
   contract_type: "fixed_price" | "cost_plus";
   tax_rate: number;
@@ -175,6 +176,9 @@ export type CompanySettings = {
   subcontract_terms?: string;
   waiver_conditional_text?: string;
   waiver_unconditional_text?: string;
+  waiver_final_conditional_text?: string;
+  waiver_final_unconditional_text?: string;
+  supplier_waiver_min?: number;
   retainage_enabled?: boolean;
   client_features?: boolean;
   owner_contract_terms?: string;

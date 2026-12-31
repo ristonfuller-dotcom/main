@@ -5,7 +5,7 @@ import { loadPortal } from "@/lib/sub-portal";
 import { docsForInvoices } from "@/lib/files";
 import { DocLinks } from "@/components/DocLinks";
 import { WaiversNeeded } from "@/components/WaiversNeeded";
-import { sendWaiver, signWaiver } from "../actions";
+import { sendSupplierWaiver, sendWaiver, signWaiver } from "../actions";
 import { SendInvoiceForm } from "@/components/SendInvoiceForm";
 import { ExtraNote } from "@/components/ExtraNote";
 import { AskExtra } from "@/components/ExtraRequests";
@@ -25,7 +25,7 @@ export default async function SubMoneyPage({ searchParams }: { searchParams: Pro
       <h1>Money</h1>
       {error && <p className="error">{error}</p>}
       {sent && <p className="success">Invoice sent. Now sign the lien waiver we filled in from it (just below) so it can be paid.</p>}
-      {waiver && <p className="success">Thanks, your lien waiver is in.</p>}
+      {waiver && <p className="success">Thanks, the lien waiver is in. Signed here? We emailed you a link to your copy.</p>}
       {asked && <p className="success">Request sent. You&apos;ll get an email with the answer.</p>}
       {back && <p className="success">Taken back. Nobody will act on it.</p>}
       {pay === "ach" && <p className="success">Got it: direct deposit. Watch your email for a secure form from QuickBooks (Intuit) to add your bank.</p>}
@@ -39,7 +39,7 @@ export default async function SubMoneyPage({ searchParams }: { searchParams: Pro
         <div className="stat"><div className="label">Left to bill</div><div className="value">{money(t.remaining)}</div></div>
       </div>
 
-      <WaiversNeeded invoices={p.invoices} back="/sub/money" action={sendWaiver} signAction={signWaiver} titles={p.contractTitle} />
+      <WaiversNeeded invoices={p.invoices} back="/sub/money" today={p.today} action={sendWaiver} signAction={signWaiver} supplierAction={sendSupplierWaiver} titles={p.contractTitle} />
 
       <section className="card stack" id="invoice">
         <h2 style={{ margin: 0 }}>Send an invoice</h2>
@@ -71,7 +71,7 @@ export default async function SubMoneyPage({ searchParams }: { searchParams: Pro
             <li key={i.id} className="card">
               <div className="item-head">
                 <div>
-                  <Link href={`/sub/contracts/${i.subcontract_id}`} className="item-title">Invoice #{i.invoice_no ?? "—"}</Link>
+                  <Link href={`/sub/contracts/${i.subcontract_id}`} className="item-title">{i.is_retainage_release ? "Retainage" : `Invoice #${i.invoice_no ?? "—"}`}</Link>
                   <div className="small muted">{p.contractTitle.get(i.subcontract_id)} · {date(i.invoice_date)}</div>
                 </div>
                 <span className={`badge ${INVOICE_BADGE[i.status]}`}>{INVOICE_STATUS_LABEL[i.status]}</span>
@@ -85,6 +85,7 @@ export default async function SubMoneyPage({ searchParams }: { searchParams: Pro
                   ) : (
                     <span>Paid {date(i.paid_date)}{i.paid_ref ? ` (${i.paid_ref})` : ""}</span>
                   ))}
+                {i.status === "approved" && i.payment_returned_at && <span className="late">The payment came back. You&apos;ll be paid again.</span>}
                 {i.status === "rejected" && i.reject_reason && <span className="late">Sent back: {i.reject_reason}</span>}
                 <DocLinks docs={docs.get(i.id)} />
               </div>

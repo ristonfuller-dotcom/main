@@ -2,9 +2,9 @@ import { ContractChanges, type ContractChange } from "@/components/ContractChang
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { date, money } from "@/lib/format";
+import { date, money, todayLocal } from "@/lib/format";
 import { INVOICE_BADGE, INVOICE_STATUS_LABEL, ledger, type ExtraRequest, type SubInvoice, type Subcontract } from "@/lib/subs";
-import { answerChange, sendWaiver, signWaiver, signContract } from "../../actions";
+import { answerChange, sendSupplierWaiver, sendWaiver, signWaiver, signContract } from "../../actions";
 import { loadContract } from "@/lib/contract";
 import { ContractDoc } from "@/components/ContractDoc";
 import { needsSignature } from "@/lib/subs";
@@ -69,7 +69,7 @@ export default async function SubContractPage({
       {sent && <p className="success">Invoice sent. Sign the lien waiver we filled in from it (below) so it can be paid. You&apos;ll see it change to Approved, then Paid.</p>}
       {change && <p className="success">{change === "yes" ? "Thanks. The change is on your contract now." : "Got it. We'll be in touch about the change."}</p>}
       {signed && <p className="success">Thanks, your contract is signed. We emailed you a copy. {paper.blocked ? "Next, finish your paperwork so you can send invoices." : "You can send invoices now."}</p>}
-      {waiver && <p className="success">Thanks, your lien waiver is in.</p>}
+      {waiver && <p className="success">Thanks, the lien waiver is in. Signed here? We emailed you a link to your copy.</p>}
       {asked && <p className="success">Request sent. You&apos;ll get an email with the answer.</p>}
       {back && <p className="success">Taken back. Nobody will act on it.</p>}
       {unsigned && (
@@ -108,7 +108,7 @@ export default async function SubContractPage({
           ))}
         </section>
       )}
-      <WaiversNeeded invoices={inv} back={`/sub/contracts/${id}`} action={sendWaiver} signAction={signWaiver} titles={new Map([[contract.id, contract.title]])} />
+      <WaiversNeeded invoices={inv} back={`/sub/contracts/${id}`} today={todayLocal()} action={sendWaiver} signAction={signWaiver} supplierAction={sendSupplierWaiver} titles={new Map([[contract.id, contract.title]])} />
 
       <div className="stats" style={{ marginBottom: "1rem" }}>
         <div className="stat"><div className="label">Contract</div><div className="value">{money(l.contract)}</div></div>

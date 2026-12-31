@@ -263,23 +263,39 @@ export default async function SettingsPage({
             <textarea name="subcontract_terms" defaultValue={c.subcontract_terms ?? ""} style={{ minHeight: "12rem" }} />
           </label>
           <p className="small muted" style={{ margin: 0 }}>These terms are a plain starting point, not legal advice. Have your attorney look them over once.</p>
-          <h3 style={{ margin: "0.5rem 0 0" }} id="waiver-wording">Lien waiver wording</h3>
+          <h3 style={{ margin: "0.5rem 0 0" }} id="waiver-wording">Lien waivers</h3>
+          <div className="form-grid">
+            <label>
+              Ask for a waiver from any supplier the sub owes this much or more
+              <input name="supplier_waiver_min" inputMode="decimal" defaultValue={Number(c.supplier_waiver_min ?? 5000)} />
+            </label>
+          </div>
           <p className="small muted" style={{ margin: 0 }}>
-            When a sub sends an invoice, the app fills in a conditional waiver from it and the sub signs it in their portal. Once you mark the bill
-            paid, it fills in the unconditional waiver for that payment. The top of each waiver (sub, owner, job, address, invoice #, amount, work-through
-            date) is filled in for you. Blanks you can use below: {"{amount}"}, {"{through}"}, {"{check}"}, {"{paid_date}"}, {"{claimant}"}, {"{owner}"}, {"{job}"}.
-            Alaska has no required waiver form and no notary is needed, but a waiver can&apos;t cover work done after the day it&apos;s signed. Each signed
-            waiver keeps the wording it was signed with.
+            The app picks the right one of four waivers and fills it in. The sub signs a conditional one with each invoice (it counts only once
+            they have the money) and an unconditional one after the payment clears. The last payment on a contract, or the retainage, uses the
+            final pair. A signed waiver keeps the wording it was signed with.
           </p>
-          <label>
-            Conditional waiver (signed with each invoice)
-            <textarea name="waiver_conditional_text" defaultValue={c.waiver_conditional_text ?? ""} style={{ minHeight: "10rem" }} />
-          </label>
-          <label>
-            Unconditional waiver (signed after each payment)
-            <textarea name="waiver_unconditional_text" defaultValue={c.waiver_unconditional_text ?? ""} style={{ minHeight: "10rem" }} />
-          </label>
-          <p className="small muted" style={{ margin: 0 }}>This wording is a plain draft, not legal advice. Have your attorney look it over along with the subcontract terms.</p>
+          <details>
+            <summary>Change the wording</summary>
+            <div className="stack" style={{ marginTop: 8 }}>
+              <p className="small muted" style={{ margin: 0 }}>
+                The top of each waiver (sub, payer, owner, lender, job, property, contract, invoice, amount, dates) is filled in for you. Blanks you can use:{" "}
+                {"{payment} {through} {paid_by} {paid_date} {payer} {owner} {job} {claimant} {retainage} {unpaid_invoices} {open_items} {owed_list} {supplier_min} {final_contract} {paid_to_date} {total_paid} {left_over}"}.
+              </p>
+              {([
+                ["waiver_conditional_text", "Conditional, progress payment (signed with each invoice)"],
+                ["waiver_unconditional_text", "Unconditional, progress payment (signed after each payment clears)"],
+                ["waiver_final_conditional_text", "Conditional, final payment (signed before the last payment or retainage)"],
+                ["waiver_final_unconditional_text", "Unconditional, final payment (signed after it clears)"],
+              ] as const).map(([k, label]) => (
+                <label key={k}>
+                  {label}
+                  <textarea name={k} defaultValue={c[k] ?? ""} style={{ minHeight: "14rem" }} />
+                </label>
+              ))}
+            </div>
+          </details>
+          <p className="small muted" style={{ margin: 0 }}>This wording is a draft, not legal advice. Have your attorney approve it, along with the subcontract terms.</p>
           {!ro && <div><button className="btn primary">Save</button></div>}
         </fieldset>
       </form>

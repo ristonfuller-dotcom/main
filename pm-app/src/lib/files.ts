@@ -3,6 +3,7 @@
 import "server-only";
 import { randomUUID } from "crypto";
 import { createClient, isLocalMode } from "./supabase/server";
+import { waiverHref, waiverName, type LienWaiver } from "./waivers";
 
 type DB = Awaited<ReturnType<typeof createClient>>;
 
@@ -42,7 +43,7 @@ async function localPath(storagePath: string) {
 }
 
 /** Saves the file and records it against a sub invoice. Row-level security decides who may. */
-export async function attachToSubInvoice(supabase: DB, file: File, invoice: { id: string; project_id: string }, kind: "invoice" | "waiver" = "invoice") {
+export async function attachToSubInvoice(supabase: DB, file: File, invoice: { id: string; project_id: string }, kind: "invoice" | "waiver" | "supplier_waiver" = "invoice") {
   return attachDocument(supabase, file, { project_id: invoice.project_id, sub_invoice_id: invoice.id, doc_kind: kind });
 }
 
@@ -193,7 +194,7 @@ export async function removeStoredFiles(supabase: DB, storagePaths: string[]): P
 }
 
 /** href is set for things that aren't uploaded files, like a waiver signed in the portal. */
-export type DocLink = { id: string; file_name: string; sub_invoice_id: string | null; doc_kind?: string; href?: string };
+export type DocLink = { id: string; file_name: string; sub_invoice_id: string | null; doc_kind?: string; href?: string; note?: string | null };
 
 /** File links for a set of sub invoices, grouped by invoice. */
 export async function docsForInvoices(supabase: DB, invoiceIds: string[]): Promise<Map<string, DocLink[]>> {
@@ -201,17 +202,20 @@ export async function docsForInvoices(supabase: DB, invoiceIds: string[]): Promi
   if (!invoiceIds.length) return out;
   const [{ data }, { data: signed }] = await Promise.all([
     supabase.from("documents").select("id, file_name, sub_invoice_id, doc_kind").in("sub_invoice_id", invoiceIds),
-    supabase.from("lien_waivers").select("id, kind, sub_invoice_id").in("sub_invoice_id", invoiceIds).order("signed_at"),
+    supabase.from("lien_waivers").select("id, kind, final, kept, signed_how, document_id, voided_at, sub_invoice_id").in("sub_invoice_id", invoiceIds).order("signed_at"),
   ]);
-  // Waivers signed in the portal show up next to uploaded ones.
-  const waivers: DocLink[] = (signed ?? []).map((w) => ({
-    id: w.id as string,
-    file_name: `Signed ${w.kind as string} waiver`,
-    sub_invoice_id: w.sub_invoice_id as string,
+  // Every waiver on record, signed in the portal or on paper. Void ones stay, and say so.
+  const rows = (signed ?? []) as unknown as (Pick<LienWaiver, "id" | "kind" | "final" | "kept" | "signed_how" | "document_id" | "voided_at" | "sub_invoice_id">)[];
+  const waivers: DocLink[] = rows.map((w) => ({
+    id: w.id,
+    file_name: `${w.voided_at ? "Void: " : ""}${w.signed_how === "paper" ? "Paper " : "Signed "}${waiverName(w).toLowerCase()}`,
+    sub_invoice_id: w.sub_invoice_id,
     doc_kind: "waiver",
-    href: `/waivers/${w.id as string}`,
+    href: waiverHref(w),
+    note: w.voided_at ? null : w.kept,
   }));
-  for (const d of [...((data ?? []) as DocLink[]), ...waivers]) {
+  const recorded = new Set(rows.map((w) => w.document_id));
+  for (const d of [...((data ?? []) as DocLink[]).filter((x) => !recorded.has(x.id)), ...waivers]) {
     const list = out.get(d.sub_invoice_id!) ?? [];
     list.push(d);
     out.set(d.sub_invoice_id!, list);
