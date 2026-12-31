@@ -179,6 +179,7 @@ try {
   for (const [no, amount] of [["N-1", "15000"], ["N-2", "5000"]]) {
     await n.page.fill("input[name=invoice_no]", no);
     await n.page.fill("input[name=amount]", amount);
+    await n.page.check("input[name=extra][value=no]");
     await n.page.setInputFiles("input[name=file]", pdf);
     await n.submit('button:has-text("Send invoice")');
     check(/sent=1/.test(n.url()), `sending invoice ${no}: ${n.url()}`);
@@ -209,13 +210,34 @@ try {
   await n.go(subContract);
   await signWaivers();
   check(/Not paid yet\s*\$0\.00/i.test(await n.page.innerText("main")), "sub ledger should show nothing unpaid");
+
+  // Extra work: one bill with both parts, and one asked about first.
+  await n.page.fill("input[name=invoice_no]", "N-3");
+  await n.page.fill("input[name=amount]", "2,000");
+  await n.page.check("input[name=extra][value=yes]");
+  await n.page.fill("input[name=extra_amount]", "500");
+  await n.page.fill("input[name=extra_reason]", "Hit rock at the north wall");
+  await n.page.setInputFiles("input[name=file]", pdf);
+  await n.submit('button:has-text("Send invoice")');
+  check(/sent=1/.test(n.url()), "sending an invoice with extra work: " + n.url());
+  await n.page.click('summary:has-text("Ask for a change order")');
+  await n.page.fill("input[name=ask_amount]", "300");
+  await n.page.fill("input[name=ask_reason]", "Second hose bib");
+  await n.submit('button:has-text("Send request")');
+  check(/asked=1/.test(n.url()), "asking for a change order: " + n.url());
+  await o.go("/bills");
+  await o.submit('#extra button:has-text("Approve")');
+  await o.submit('button:has-text("Approve both, $2,000.00")');
+  await n.go(subContract);
+  check(/Contract now\s*\$40,300\.00/.test(await n.page.innerText("main")), "both extras should raise the contract to $40,300");
   await n.ctx.close();
+  step("sub billed extra work and asked for more, owner approved both");
   await o.go(contractPath);
   await o.page.click('summary:has-text("Add a change order")');
   await o.page.fill("#change-orders input[name=title]", "Extra hose bibs");
   await o.page.fill("#change-orders input[name=amount]", "1,250");
   await o.submit('button:has-text("Add change order")');
-  check(/Contract now\s*\$40,750\.00/.test(await o.page.innerText("main")), "change order should raise the contract to $40,750");
+  check(/Contract now\s*\$41,550\.00/.test(await o.page.innerText("main")), "change order should raise the contract to $41,550");
   step("unconditional waivers signed, change order added");
 
   // A double click saves once.

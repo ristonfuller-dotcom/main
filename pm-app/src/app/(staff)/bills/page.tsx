@@ -1,7 +1,9 @@
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { money, todayLocal } from "@/lib/format";
-import { ledger, type SubInvoice, type Subcontract } from "@/lib/subs";
+import { ledger, type ExtraRequest, type SubInvoice, type Subcontract } from "@/lib/subs";
+import { BillFields } from "@/components/BillFields";
+import { ExtraToAnswer, type ExtraFile } from "@/components/ExtraRequests";
 import { SubInvoiceTable } from "@/components/SubInvoiceTable";
 import { docsForInvoices } from "@/lib/files";
 import { payBlockers } from "@/lib/pay-check";
@@ -25,7 +27,7 @@ export default async function BillsPage({
   const isOwner = me?.role === "owner";
   let invQuery = supabase.from("sub_invoices").select("*").order("invoice_date", { ascending: false });
   if (job) invQuery = invQuery.eq("project_id", job);
-  const [{ data: invoices }, { data: subs }, { data: contracts }, { data: projects }, toQbo, { data: qboStatus }] = await Promise.all([
+  const [{ data: invoices }, { data: subs }, { data: contracts }, { data: projects }, toQbo, { data: qboStatus }, { data: openAsks }, { data: changes }] = await Promise.all([
     invQuery,
     supabase.from("subs").select("id, name, pay_method, ach_status"),
     supabase.from("subcontracts").select("id, sub_id, project_id, title, amount"),
@@ -33,6 +35,8 @@ export default async function BillsPage({
     // The QuickBooks summary must not take the whole Bills page down if its read fails.
     gatherBills(supabase, true).catch(() => null),
     supabase.rpc("qbo_status"),
+    supabase.from("sub_extra_requests").select("*").eq("status", "open").order("created_at"),
+    supabase.from("change_orders").select("subcontract_id, sub_change").eq("status", "approved"),
   ]);
   const qboConnected = !!(qboStatus as { connected?: boolean } | null)?.connected;
   const inv = (invoices ?? []) as SubInvoice[];
@@ -59,7 +63,27 @@ export default async function BillsPage({
   const sum = (l: SubInvoice[]) => l.reduce((t, i) => t + Number(i.amount) - Number(i.retainage_held ?? 0), 0);
   const back = job ? `/bills?job=${job}` : "/bills";
   const sentCounts = qbo_sent?.split(",");
-  const billable = cs.filter((c) => (!job || c.project_id === job) && ledger([c], inv.filter((i) => i.subcontract_id === c.id)).remaining > 0);
+  // Contracts with money left first. A used-up one can still be billed for extra work.
+  const billable = cs
+    .filter((c) => !job || c.project_id === job)
+    .map((c) => ({ id: c.id, label: `${subName.get(c.sub_id)} · ${jobName.get(c.project_id)}: ${c.title}`, left: ledger([c], inv.filter((i) => i.subcontract_id === c.id)).remaining }))
+    .sort((a, b) => Number(b.left > 0) - Number(a.left > 0) || a.label.localeCompare(b.label));
+  const contractOf = new Map(cs.map((c) => [c.id, c]));
+  const asks = ((openAsks ?? []) as ExtraRequest[]).filter((r) => !job || r.project_id === job);
+  const { data: askFiles } = asks.length
+    ? await supabase.from("documents").select("id, file_name, extra_request_id").in("extra_request_id", asks.map((r) => r.id))
+    : { data: [] };
+  // Next to a bill with extra work: what's already been added or asked, so the same work isn't approved twice.
+  const extraSoFar = new Map<string, string>();
+  for (const cid of new Set(toApprove.filter((i) => Number(i.extra_amount ?? 0) > 0).map((i) => i.subcontract_id))) {
+    const added = (changes ?? []).filter((x) => x.subcontract_id === cid && Number(x.sub_change) > 0);
+    const asked = asks.filter((r) => r.subcontract_id === cid);
+    const parts = [
+      added.length ? `${money(added.reduce((t, x) => t + Number(x.sub_change), 0))} already added in ${added.length} change order${added.length === 1 ? "" : "s"}` : "",
+      asked.length ? `${money(asked.reduce((t, r) => t + Number(r.amount), 0))} more asked for above` : "",
+    ].filter(Boolean);
+    if (parts.length) extraSoFar.set(cid, `On this contract: ${parts.join(", ")}. Check it isn't the same work.`);
+  }
 
   return (
     <>
@@ -97,11 +121,17 @@ export default async function BillsPage({
 
       <h2 id="approve">1. To approve</h2>
       <p className="small muted" style={{ marginTop: 0 }}>Open the PDF and check it. Approve what&apos;s right, or Reject with a reason the sub will see.</p>
+      <ExtraToAnswer
+        requests={asks}
+        files={(askFiles ?? []) as ExtraFile[]}
+        back={back}
+        who={(r) => ({ sub: subName.get(r.sub_id) ?? "A sub", work: `${jobName.get(r.project_id) ?? ""}: ${contractTitle.get(r.subcontract_id) ?? ""}`, contract: Number(contractOf.get(r.subcontract_id)?.amount ?? 0) })}
+      />
       <section className="card">
         {toApprove.length === 0 ? (
           <p className="muted" style={{ margin: 0 }}>Nothing to approve. When a sub sends an invoice, it shows up here and on Today.</p>
         ) : (
-          <SubInvoiceTable invoices={toApprove} back={back} docs={docs} showSub showJob={!job} bulk formKey="approve" />
+          <SubInvoiceTable invoices={toApprove} back={back} docs={docs} showSub showJob={!job} bulk formKey="approve" extraSoFar={extraSoFar} />
         )}
       </section>
 
@@ -197,26 +227,14 @@ export default async function BillsPage({
       <details className="card">
         <summary>Add an invoice a sub emailed or handed you</summary>
         {billable.length === 0 ? (
-          <p className="muted small">No sub contracts with money left to bill. Award a bid on a job&apos;s Bids tab first.</p>
+          <p className="muted small">No sub contracts yet. Award a bid on a job&apos;s Bids tab first.</p>
         ) : (
           <form action={enterInvoice} className="stack" style={{ marginTop: "0.75rem" }}>
             <input type="hidden" name="back" value={back} />
+            <BillFields contracts={billable} staff />
             <div className="form-grid">
-              <label className="wide">
-                Sub, job and contract
-                <select name="subcontract_id" required defaultValue="">
-                  <option value="" disabled>Pick one…</option>
-                  {billable.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {subName.get(c.sub_id)} · {jobName.get(c.project_id)}: {c.title}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>Invoice #<input name="invoice_no" /></label>
               <label>Invoice date<input name="invoice_date" type="date" /></label>
               <label>Due date<input name="due_date" type="date" /></label>
-              <label>Amount<input name="amount" inputMode="decimal" required /></label>
               <label>Work from<input name="period_from" type="date" /></label>
               <label>Work to<input name="period_to" type="date" /></label>
               <label className="wide">What it covers<input name="description" placeholder="e.g. Rough-in complete" /></label>

@@ -46,6 +46,11 @@ export async function attachToSubInvoice(supabase: DB, file: File, invoice: { id
   return attachDocument(supabase, file, { project_id: invoice.project_id, sub_invoice_id: invoice.id, doc_kind: kind });
 }
 
+/** The photo or PDF behind a sub's request for extra work. */
+export async function attachToExtraRequest(supabase: DB, file: File, request: { id: string; project_id: string }) {
+  return attachDocument(supabase, file, { project_id: request.project_id, extra_request_id: request.id, doc_kind: "file" });
+}
+
 /** A sub's insurance certificate, separate workers comp certificate, or W-9 (not tied to a job). */
 export async function attachToSub(supabase: DB, file: File, subId: string, kind: "insurance" | "workers_comp" | "w9") {
   return attachDocument(supabase, file, { project_id: null, sub_id: subId, doc_kind: kind });
@@ -117,7 +122,7 @@ export async function attachGreetingAudio(supabase: DB, fd: FormData, kind: Gree
 async function attachDocument(
   supabase: DB,
   file: File,
-  link: { project_id: string | null; sub_invoice_id?: string; daily_log_id?: string; sub_id?: string; scope_id?: string; sub_bid_id?: string; equipment_id?: string; doc_kind: string; shared_with_client?: boolean },
+  link: { project_id: string | null; sub_invoice_id?: string; daily_log_id?: string; sub_id?: string; scope_id?: string; sub_bid_id?: string; equipment_id?: string; extra_request_id?: string; doc_kind: string; shared_with_client?: boolean },
 ) {
   const safe = file.name.replace(/[^\w.\- ]+/g, "_").slice(-80) || "invoice.pdf";
   const folder =
