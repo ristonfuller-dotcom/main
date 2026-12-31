@@ -1255,6 +1255,19 @@ d("database rules", () => {
     expect(await admin("select 1 from building_facts")).toEqual([]);
   });
 
+  it("keeps the countertop quote for staff only, one at a time", async () => {
+    const add = "insert into ballpark_quotes (item, supplier, sf_price, kitchen_sf) values ('countertops', 'Example Stone', $1, 50)";
+    await as(crew, add, [50]);
+    await expect(as(crew, add, [60])).rejects.toThrow(/unique/);
+    await expect(as(crew, "update ballpark_quotes set kitchen_sf = 0")).rejects.toThrow(/check/);
+    expect(await as(owner, "select supplier from ballpark_quotes")).toEqual([{ supplier: "Example Stone" }]);
+    for (const uid of [stranger, clientUser]) {
+      expect(await as(uid, "select * from ballpark_quotes")).toEqual([]);
+      await expect(as(uid, add, [1])).rejects.toThrow();
+    }
+    await admin("delete from ballpark_quotes");
+  });
+
   it("records a QuickBooks payment once, only the new money, and only for staff", async () => {
     const [p] = await as<{ id: string }>(crew, "insert into projects (name) values ('QBO pay job') returning id");
     const [inv] = await as<{ id: string }>(crew, "insert into client_invoices (project_id) values ($1) returning id", [p.id]);
