@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireOwner, requireStaff } from "@/lib/auth";
 import { num, percentAsFraction, text } from "@/lib/form";
-import { createClient } from "@/lib/supabase/server";
+import { createClient, isLocalMode } from "@/lib/supabase/server";
 import { publicUrl } from "@/lib/notify";
 
 export async function saveCompany(fd: FormData) {
@@ -52,7 +52,12 @@ export async function setRole(fd: FormData) {
   if (current && (current.role === "sub" || current.role === "client") && role !== current.role) {
     redirect(`/settings?error=${encodeURIComponent("That's a sub or client login. Change it on the Subs page instead.")}#team`);
   }
-  const { error } = await supabase.from("profiles").update({ role, client_id: null }).eq("id", id);
+  const { data: changed, error } = await supabase.from("profiles").update({ role, client_id: null }).eq("id", id).select("email");
+  // "No access" also ends their sign-ins, so an old phone doesn't come back to life if they're let in again later.
+  if (!error && role === "pending" && isLocalMode() && changed?.[0]) {
+    const { signOutEverywhere } = await import("@/lib/local/db");
+    await signOutEverywhere(changed[0].email as string);
+  }
   revalidatePath("/settings");
   redirect(error ? `/settings?error=${encodeURIComponent(error.message)}` : "/settings?saved=1");
 }
@@ -172,12 +177,25 @@ export async function changeMyPassword(fd: FormData) {
   const problem = online.passwordProblem(pw, String(fd.get("again") ?? ""));
   if (problem) back("error=" + encodeURIComponent(problem));
   if (await online.hasPassword(me.email)) {
-    const ok = await online.checkPassword(me.email, current);
+    const ok = await online.checkPassword(me.email, current, await online.clientIp());
     if (ok === "locked") back("error=" + encodeURIComponent("Too many wrong tries. Wait 15 minutes."));
     if (ok !== "ok") back("error=" + encodeURIComponent("Your current password isn't right."));
   }
+  // The new password signs you out everywhere; stay signed in on this one.
   await online.setPassword(me.email, pw);
+  const { setSignInCookie } = await import("@/lib/local/client");
+  await setSignInCookie(me.id);
   back("saved=1");
+}
+
+/** "Sign out on all devices": ends every sign-in you have, this one too (online only). */
+export async function signOutAllDevices() {
+  const me = await requireStaff();
+  if (!isOnlineMode()) redirect("/settings");
+  const { signOutEverywhere } = await import("@/lib/local/db");
+  await signOutEverywhere(me.email);
+  await (await createClient()).auth.signOut();
+  redirect("/login?signedout=1");
 }
 
 export type PasswordLinkState = { ok?: string; error?: string; link?: string; email?: string } | null;

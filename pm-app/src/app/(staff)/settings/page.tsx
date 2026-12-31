@@ -6,7 +6,7 @@ import { createClient } from "@/lib/supabase/server";
 import { getProfile } from "@/lib/auth";
 import { ROLE_LABEL } from "@/lib/format";
 import type { CompanySettings, Profile } from "@/lib/types";
-import { cancelInvite, changeMyPassword, saveCompany, saveMyName, saveSubRules, setRole, saveJarvis } from "./actions";
+import { cancelInvite, changeMyPassword, saveCompany, saveMyName, saveSubRules, setRole, signOutAllDevices, saveJarvis } from "./actions";
 import { cookies } from "next/headers";
 import { LOOK_COOKIE, LOOKS, lookFor } from "@/lib/look";
 import { PasswordLinkButton } from "./PasswordLinkButton";
@@ -144,6 +144,19 @@ export default async function SettingsPage({
           <div>
             <button className="btn">Save password</button>
           </div>
+          <p className="small muted" style={{ margin: 0 }}>A new password signs you out on your other phones and computers.</p>
+        </form>
+      ) : null}
+
+      {online ? (
+        <form action={signOutAllDevices} className="card row" id="devices" style={{ alignItems: "center" }}>
+          <div style={{ flex: "1 1 260px" }}>
+            <h2 style={{ margin: 0 }}>Lost a phone?</h2>
+            <p className="small muted" style={{ margin: "0.25rem 0 0" }}>
+              This signs you out on every phone and computer, this one too. Then sign in again here. Only your own sign-ins end.
+            </p>
+          </div>
+          <button className="btn">Sign out on all devices</button>
         </form>
       ) : null}
 
