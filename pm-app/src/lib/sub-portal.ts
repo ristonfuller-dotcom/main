@@ -19,7 +19,7 @@ export type PortalTodo = { id: string; project_id: string; kind: string; title: 
 export const loadPortal = cache(async () => {
   const me = await requireSub();
   const supabase = await createClient();
-  const [{ data: sub }, paper, { data: scopes }, { data: bids }, { data: invites }, { data: contracts }, { data: invoices }, { data: jobs }, { data: tasks }, { data: todos }, { data: asks }, { data: askFiles }] =
+  const [{ data: sub }, paper, { data: scopes }, { data: bids }, { data: invites }, { data: contracts }, { data: invoices }, { data: jobs }, { data: tasks }, { data: todos }, { data: asks }, { data: askFiles }, { data: company }] =
     await Promise.all([
       supabase.from("subs").select("name, email, pay_method, pay_email, ach_status").eq("id", me.sub_id).maybeSingle(),
       paperworkStatus(supabase, me.sub_id),
@@ -33,6 +33,7 @@ export const loadPortal = cache(async () => {
       supabase.from("todos").select("id, project_id, kind, title, location, due_date, done_at").is("done_at", null).order("due_date"),
       supabase.from("sub_extra_requests").select("*").neq("status", "withdrawn").order("created_at", { ascending: false }),
       supabase.from("documents").select("id, file_name, extra_request_id").not("extra_request_id", "is", null),
+      supabase.from("company_settings").select("name, phone, email").maybeSingle(),
     ]);
   const cs = (contracts ?? []) as Subcontract[];
   const inv = (invoices ?? []) as SubInvoice[];
@@ -62,6 +63,12 @@ export const loadPortal = cache(async () => {
     me,
     supabase,
     subName: (sub?.name as string) || "Sub portal",
+    /** Who to call with a question. */
+    company: {
+      name: company?.name && company.name !== "Your Company" ? (company.name as string) : null,
+      phone: (company?.phone as string | null) ?? null,
+      email: (company?.email as string | null) ?? null,
+    },
     /** How they get paid: check, or direct deposit set up in QuickBooks. */
     pay: {
       pay_method: (sub?.pay_method as SubPaySetup["pay_method"]) ?? null,

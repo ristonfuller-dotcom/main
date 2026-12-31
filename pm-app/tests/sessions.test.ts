@@ -19,7 +19,7 @@ process.env.SESSION_SECRET = "test-secret-at-least-16-chars";
 
 import { LOCAL_COOKIE, createLocalClient, localSignIn, setSignInCookie, signedInUserId, viewingAs } from "@/lib/local/client";
 import { asAdmin, signOutEverywhere } from "@/lib/local/db";
-import { checkPassword, setPassword } from "@/lib/local/online";
+import { checkPassword, linkTarget, makeLoginLink, peekLink, redeemLoginLink, setPassword } from "@/lib/local/online";
 import { readSession, signSession } from "@/lib/local/session";
 import { VIEW_AS_COOKIE, signViewAs } from "@/lib/local/view-as";
 import { registerTestLogin } from "@/lib/test-logins";
@@ -127,5 +127,17 @@ describe("wrong passwords", () => {
     expect(await checkPassword(EMAIL, "right-password-1", "10.0.0.1")).toBe("locked");
     await setPassword(EMAIL, "right-password-2");
     expect(await checkPassword(EMAIL, "right-password-2", "10.0.0.1")).toBe("ok");
+  });
+});
+
+describe("an emailed link opened again", () => {
+  it("still says where it was headed, but never signs anyone in twice", async () => {
+    const link = await makeLoginLink("Sub@Example.com", "/sub/scopes/1", "http://localhost:3000");
+    const token = new URL(link).searchParams.get("t")!;
+    expect(await redeemLoginLink(token)).toEqual({ email: "sub@example.com", next: "/sub/scopes/1" });
+    expect(await redeemLoginLink(token)).toBeNull();
+    expect(await peekLink(token)).toBeNull();
+    expect(await linkTarget(token)).toEqual({ email: "sub@example.com", next: "/sub/scopes/1" });
+    expect(await linkTarget("not-a-real-token-at-all-000")).toBeNull();
   });
 });

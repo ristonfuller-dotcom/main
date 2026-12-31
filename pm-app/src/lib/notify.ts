@@ -50,9 +50,9 @@ export async function emailSub(msg: SubEmail, origin?: string): Promise<Result> 
         const seen = await db.query("select 1 from public.email_log where dedupe_key = $1", [msg.dedupeKey]);
         if (seen.rows.length) return { status: "skipped" as const, detail: "Already sent" };
       }
-      const { rows } = await db.query<{ email: string | null; name: string; email_subs: boolean }>(
-        `select s.email, s.name, coalesce((select email_subs from public.company_settings limit 1), true) as email_subs
-           from public.subs s where s.id = $1`,
+      const { rows } = await db.query<{ email: string | null; name: string; email_subs: boolean; co_name: string | null; co_phone: string | null; co_email: string | null }>(
+        `select s.email, s.name, coalesce(c.email_subs, true) as email_subs, c.name as co_name, c.phone as co_phone, c.email as co_email
+           from public.subs s left join public.company_settings c on true where s.id = $1`,
         [msg.subId],
       );
       const sub = rows[0];
@@ -90,12 +90,15 @@ export async function emailSub(msg: SubEmail, origin?: string): Promise<Result> 
           body += `\nSign in at ${base}/login with this email and your password.\n`;
         }
       }
-      body += "\nThanks.";
+      // Who it's from and how to reach them. Replies go to the company email, never to the sending address.
+      const from = sub.co_name && sub.co_name !== "Your Company" ? sub.co_name : null;
+      const ask = [sub.co_email ? "reply to this email" : null, sub.co_phone ? `call ${sub.co_phone}` : null].filter(Boolean).join(" or ");
+      body += `\n${ask ? `Questions? ${ask[0].toUpperCase()}${ask.slice(1)}.\n\n` : ""}Thanks${from ? `,\n${from}` : "."}`;
       // The log is visible in Settings. Never keep the sub's working sign-in link there.
       const logged = link ? body.replace(link, "(sign-in link)") : body;
       try {
         const { sendEmail } = await import("./local/online");
-        await sendEmail(to, msg.subject, body);
+        await sendEmail(to, msg.subject, body, sub.co_email);
         await log("sent", null, logged);
         return { status: "sent" as const };
       } catch (e) {

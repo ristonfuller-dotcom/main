@@ -868,3 +868,15 @@ form[aria-busy="true"] button, form[aria-busy="true"] .btn { opacity: 0.6; curso
 .extra-row td { border-top: 0; padding-top: 0; }
 /* Holds the "numbers don't add up" message; only there so the browser won't send the form. */
 .extra-q .sr-check { position: absolute; left: 50%; bottom: 0; width: 1px; height: 1px; min-height: 0; padding: 0; border: 0; opacity: 0; pointer-events: none; }
+
+/* Bid checklist: the whole box picks it, not just the small circle. */
+.bid-check td { position: relative; }
+.bid-check .tap { display: inline-block; margin: 0; }
+.bid-check .tap::after { content: ""; position: absolute; inset: 0; cursor: pointer; }
+.bid-check input { position: relative; z-index: 1; }
+
+/* Invoice tables: the buttons on the right must fit on a laptop. */
+.invoice-table .badge { white-space: normal; }
+.invoice-table input, .invoice-table select { max-width: 100%; }
+.item-facts .badge, table[data-cards="on"] .badge { white-space: normal; }
+.sub-help { margin: 1.5rem 0 0; }

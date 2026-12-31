@@ -92,6 +92,15 @@ export async function peekLink(token: string): Promise<{ email: string; needsPas
   return r ? { email: r.email, needsPassword: r.purpose === "password" || !r.has_pw } : null;
 }
 
+/** Who a link was for and where it went, even if it's used or expired. It signs nobody in. */
+export async function linkTarget(token: string): Promise<{ email: string; next: string } | null> {
+  if (!/^[A-Za-z0-9_-]{20,}$/.test(token)) return null;
+  const { rows } = await asAdmin((db) =>
+    db.query<{ email: string; next_path: string | null }>("select email, next_path from public.login_tokens where token_hash = $1", [hash(token)]),
+  );
+  return rows[0] ? { email: rows[0].email, next: rows[0].next_path || "/" } : null;
+}
+
 // ---- Passwords -------------------------------------------------------------
 
 export const MIN_PASSWORD = 8;
@@ -218,10 +227,10 @@ export async function clientIp(): Promise<string | null> {
 }
 
 /** Send an email through Resend. Throws with a plain message when it fails. */
-export async function sendEmail(to: string, subject: string, text: string): Promise<void> {
+export async function sendEmail(to: string, subject: string, text: string, replyTo?: string | null): Promise<void> {
   // For testing: write the email to the server log instead of sending it.
   if (process.env.PM_MAIL_TO_LOG === "1") {
-    console.log(`[mail] to=${to} subject=${subject}\n${text}`);
+    console.log(`[mail] to=${to} subject=${subject}${replyTo ? ` reply-to=${replyTo}` : ""}\n${text}`);
     return;
   }
   const key = process.env.RESEND_API_KEY;
@@ -229,7 +238,7 @@ export async function sendEmail(to: string, subject: string, text: string): Prom
   const res = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ from: process.env.MAIL_FROM || "Job Manager <onboarding@resend.dev>", to: [to], subject, text }),
+    body: JSON.stringify({ from: process.env.MAIL_FROM || "Job Manager <onboarding@resend.dev>", to: [to], subject, text, ...(replyTo ? { reply_to: replyTo } : {}) }),
   });
   if (!res.ok) {
     const body = await res.text().catch(() => "");
