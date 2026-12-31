@@ -831,6 +831,7 @@ form[aria-busy="true"] button, form[aria-busy="true"] .btn { opacity: 0.6; curso
 .todo-ready { color: var(--good); font-weight: 600; margin-top: 0.25rem; }
 .todo-when { padding-top: 0.15rem; }
 .todo-buttons { display: flex; gap: 0.3rem; flex: none; }
+.order-by { display: flex; flex-direction: column; text-align: right; white-space: nowrap; }
 .todo-kids { margin: 0.5rem 0 0 0.75rem; padding-left: 1.1rem; border-left: 3px solid var(--gold); }
 .todo-kids .task-row:first-child { border-top: 0; }
 .todo-notes { white-space: pre-line; overflow-wrap: anywhere; margin: 0.4rem 0 0 2.2rem; padding-left: 0.7rem; border-left: 1px solid var(--border); }
@@ -862,6 +863,7 @@ form[aria-busy="true"] button, form[aria-busy="true"] .btn { opacity: 0.6; curso
   .todo-line .grow { flex: 1 0 calc(100% - 2.85rem); }
   .todo-when { padding: 0 0 0 2.85rem; }
   .todo-buttons { margin-left: auto; }
+  .order-by { text-align: left; }
   .todo-kids { margin-left: 0.3rem; padding-left: 0.7rem; }
   .todo-edit, .todo-notes { margin-left: 0; }
   .todo-switch a, .todo-switch button { min-height: 44px; }

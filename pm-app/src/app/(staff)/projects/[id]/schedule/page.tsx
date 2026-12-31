@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { date, todayLocal } from "@/lib/format";
+import { date, localDate, todayLocal } from "@/lib/format";
 import { Gantt } from "@/components/Gantt";
 import { MiniCalendar } from "@/components/MiniCalendar";
 import { EditDetails } from "@/components/EditDetails";
@@ -12,6 +12,7 @@ import { criticalPath, isDated, jobProgress } from "@/lib/schedule";
 import { ProjectHeader } from "@/components/ProjectHeader";
 import { SubDates } from "@/components/SubDates";
 import { answerState, type DateAnswer } from "@/lib/task-answers";
+import { OrderAhead } from "@/components/OrderAhead";
 import { TaskDates } from "@/components/TaskDates";
 import { TaskPercent } from "@/components/TaskPercent";
 import { delayTask, deleteTask, saveTask, shiftTasks } from "../../field-actions";
@@ -26,13 +27,14 @@ export default async function SchedulePage({ params, searchParams }: { params: P
   const supabase = await createClient();
   const { data: project } = await supabase.from("projects").select("id, name").eq("id", id).maybeSingle();
   if (!project) notFound();
-  const [{ data: rows }, { data: subs }, { data: shares }, clientsOn, { data: answers }, { data: logins }] = await Promise.all([
+  const [{ data: rows }, { data: subs }, { data: shares }, clientsOn, { data: answers }, { data: logins }, { data: orders }] = await Promise.all([
     supabase.from("schedule_tasks").select("*").eq("project_id", id).order("start_date").order("sort"),
     supabase.from("subs").select("id, name").order("name"),
     supabase.from("owner_schedule").select("*").eq("project_id", id),
     clientFeaturesOn(),
     supabase.from("task_date_answers").select("task_id, sub_id, start_date, end_date, can_make_it, note, by_office"),
     supabase.from("profiles").select("sub_id").eq("role", "sub"),
+    supabase.from("todos").select("id, order_item, lead_weeks, needed_for_task_id, order_sub_id, due_date, done_at").eq("project_id", id).not("lead_weeks", "is", null).order("done_at", { ascending: false }),
   ]);
   const tasks = (rows ?? []) as Task[];
   const subName = new Map((subs ?? []).map((s) => [s.id as string, s.name as string]));
@@ -248,6 +250,19 @@ export default async function SchedulePage({ params, searchParams }: { params: P
           </div>
           <p className="small muted" style={{ margin: 0 }}>These stay off the chart and calendar until they get a start date. Tasks set to start after one of these get their dates automatically when it does.</p>
         </section>
+      )}
+
+      {(tasks.length > 0 || (orders ?? []).length > 0) && (
+        <OrderAhead
+          projectId={id}
+          today={today}
+          tasks={tasks.map((t) => ({ id: t.id, name: t.name, start_date: t.start_date, done: t.status === "done" }))}
+          subs={(subs ?? []).map((s) => ({ id: s.id as string, name: s.name as string }))}
+          orders={(orders ?? []).map((o) => ({
+            id: o.id as string, item: o.order_item as string, weeks: Number(o.lead_weeks), taskId: o.needed_for_task_id as string | null,
+            subId: o.order_sub_id as string | null, orderBy: o.due_date as string | null, orderedOn: o.done_at ? localDate(o.done_at as string) : null,
+          }))}
+        />
       )}
 
       <div className="grid-2">

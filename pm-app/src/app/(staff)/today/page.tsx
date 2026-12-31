@@ -14,6 +14,7 @@ import { GoodNightButton } from "@/components/MorningGreeting";
 import { greetingFiles } from "@/lib/files";
 import { guessJob } from "@/lib/guess-job";
 import { answerState, type DateAnswer } from "@/lib/task-answers";
+import { orderWhy, type OrderFields } from "@/lib/order-ahead";
 import { dueBy, myList, needsAttention } from "@/lib/today";
 import { loadBudget } from "@/lib/budget";
 import { barParts, isOver, type JobForecast } from "@/lib/forecast";
@@ -22,7 +23,7 @@ import { carryAll, deleteItem, moveItem, quickAdd, setDone, setJob } from "./act
 
 export const metadata = { title: "Today" };
 
-type Todo = { id: string; parent_id: string | null; project_id: string | null; kind: string; title: string; location: string | null; assigned_sub_id: string | null; due_date: string | null; planned_for: string | null; done_at: string | null; created_at: string };
+type Todo = OrderFields & { id: string; parent_id: string | null; project_id: string | null; kind: string; title: string; location: string | null; assigned_sub_id: string | null; due_date: string | null; planned_for: string | null; done_at: string | null; created_at: string };
 type Task = { id: string; project_id: string; name: string; start_date: string; end_date: string; status: string; sub_id: string | null };
 type R = Record<string, unknown>;
 
@@ -81,6 +82,10 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
 
   const everyTask = (tasks.data ?? []) as (Task & ProgressTask)[];
   const allTasks = everyTask.filter((t) => t.status !== "done");
+  // Something to order ahead: what it's for, linked to the schedule its date comes from.
+  const orderNote = (t: Todo) => t.lead_weeks ? (
+    <div className="small muted"><Link href={`/projects/${t.project_id}/schedule#order-ahead`}>{orderWhy(t, everyTask.find((k) => k.id === t.needed_for_task_id))}</Link></div>
+  ) : null;
   const onNow = allTasks.filter((t) => t.start_date <= today && t.end_date >= today);
   const starting = allTasks.filter((t) => t.start_date > today && t.start_date <= in3);
   const late = allTasks.filter((t) => t.end_date < today);
@@ -194,10 +199,10 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
         <button className="tick" aria-label="Done" title="Done">✓</button>
       </form>
       <div className="grow">
-        <div>{t.kind === "punch" && <span className="small muted">Punch: </span>}{t.title}{partOf(t)}</div>
+        <div>{t.kind === "punch" && <span className="small muted">Punch: </span>}{t.title}{partOf(t)}{orderNote(t)}</div>
         <div className="small muted">
-          {/* A subtask is always on its main task's job. */}
-          {t.parent_id ? <span>{(t.project_id && jobName.get(t.project_id)) || "General"}</span> : <JobPicker action={setJob} id={t.id} value={t.project_id} jobs={pickJobs} />}
+          {/* A subtask is always on its main task's job, an order on its schedule's. */}
+          {t.parent_id || t.lead_weeks ? <span>{(t.project_id && jobName.get(t.project_id)) || "General"}</span> : <JobPicker action={setJob} id={t.id} value={t.project_id} jobs={pickJobs} />}
           {!t.project_id && !t.parent_id && (() => {
             const g = guessJob(t.title, pickJobs);
             return g && (
@@ -209,7 +214,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
           })()}
           {t.project_id && <Link href={`/projects/${t.project_id}/todos`} className="job-open" title="Open this job's list">↗</Link>}
           {t.location ? ` · ${t.location}` : ""}
-          {dueBy(t)! < today && <span className="late"> · from {dayName(dueBy(t)!)} {date(dueBy(t)!)}</span>}
+          {dueBy(t)! < today && <span className="late"> · {t.lead_weeks && !t.planned_for ? "order by" : "from"} {dayName(dueBy(t)!)} {date(dueBy(t)!)}</span>}
         </div>
       </div>
       <div className="row move">
@@ -330,7 +335,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
               <ul className="today-list">{waitSomeday.map(waitRow)}{someday.map((t) => (
                 <li key={t.id} className="today-item">
                   <form action={setDone}><input type="hidden" name="id" value={t.id} /><input type="hidden" name="done" value="1" /><button className="tick" aria-label="Done">✓</button></form>
-                  <div className="grow">{t.title}{partOf(t)}<div className="small muted">{t.project_id ? jobName.get(t.project_id) : "General"}</div></div>
+                  <div className="grow">{t.title}{partOf(t)}{orderNote(t)}<div className="small muted">{t.project_id ? jobName.get(t.project_id) : "General"}</div></div>
                   <form action={moveItem} className="row move"><input type="hidden" name="id" value={t.id} /><input type="hidden" name="when" value="today" /><button className="btn small">Today</button></form>
                   <form action={deleteItem}><input type="hidden" name="id" value={t.id} /><button className="btn small danger" aria-label="Delete">×</button></form>
                 </li>
