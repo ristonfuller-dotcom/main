@@ -1,18 +1,20 @@
 import Link from "next/link";
 import { date, money } from "@/lib/format";
 import { daysUntil, loadPortal, whenText } from "@/lib/sub-portal";
+import { DateAsk, DatesSaved, movedText, type AskTask } from "@/components/DateAsk";
+import { dayRange } from "@/lib/task-answers";
 import { setMyTodoDone } from "./actions";
 
 export const metadata = { title: "Home" };
 
-type Step = { key: string; tone: "bad" | "do" | "info"; title: string; detail: string; href: string; cta: string };
+type Step = { key: string; tone: "bad" | "do" | "info"; title: string; detail: string; href: string; cta: string; ask?: AskTask };
 
 /**
  * Sub home: one numbered "Do this next" list, in the order that gets them paid
  * (paperwork, contracts, waivers, fixes, then bids), then this week's work.
  */
-export default async function SubHome({ searchParams }: { searchParams: Promise<{ error?: string; done?: string }> }) {
-  const { error, done } = await searchParams;
+export default async function SubHome({ searchParams }: { searchParams: Promise<{ error?: string; done?: string; dates?: string }> }) {
+  const { error, done, dates } = await searchParams;
   const p = await loadPortal();
   const { today } = p;
 
@@ -78,6 +80,19 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
       cta: "Choose how I get paid",
     });
   }
+  // Dates to say yes or no to, right here in one tap.
+  for (const { task, answer } of p.toConfirm) {
+    const moved = movedText(answer);
+    steps.push({
+      key: `date-${task.id}`,
+      tone: "do",
+      title: `Can you make it? ${task.name}: ${dayRange(task.start_date!, task.end_date!)}`,
+      detail: `${p.jobName.get(task.project_id) ?? ""} · Starts ${whenText(task.start_date!, today)}${moved ? ` · ${moved}` : ""}`,
+      href: "/sub/schedule",
+      cta: "See schedule",
+      ask: task,
+    });
+  }
   for (const s of p.toBid) {
     const late = s.bid_due ? daysUntil(s.bid_due, today) < 0 : false;
     steps.push({
@@ -91,6 +106,7 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
   }
 
   const soon = p.tasks.filter((t) => t.start_date && t.end_date && t.end_date >= today && daysUntil(t.start_date, today) <= 14);
+  const stateOf = new Map(p.dates.map((d) => [d.task.id, d.state]));
   const canBill = p.billable.length > 0 && !p.paper.blocked;
 
   return (
@@ -98,6 +114,7 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
       <h1>Home</h1>
       {error && <p className="error">{error}</p>}
       {done && <p className="success">Marked done. Thanks.</p>}
+      <DatesSaved dates={dates} />
 
       <section className="card stack" aria-labelledby="next-h">
         <h2 id="next-h" style={{ margin: 0 }}>
@@ -114,7 +131,7 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
                   <strong>{s.title}</strong>
                   <div className="small">{s.detail}</div>
                 </div>
-                <Link className={`btn${s.tone === "info" ? "" : " primary"}`} href={s.href}>{s.cta}</Link>
+                {s.ask ? <DateAsk task={s.ask} back="/sub" /> : <Link className={`btn${s.tone === "info" ? "" : " primary"}`} href={s.href}>{s.cta}</Link>}
               </li>
             ))}
           </ol>
@@ -154,6 +171,8 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
                     <div>
                       <strong>{t.name}</strong>
                       {now && <span className="badge active" style={{ marginLeft: 6 }}>Now</span>}
+                      {stateOf.get(t.id) === "yes" && <span className="small date-yes"> ✓ Confirmed</span>}
+                      {stateOf.get(t.id) === "no" && <span className="small date-no"> You can&apos;t make it</span>}
                       <div className="small muted">{p.jobName.get(t.project_id)}</div>
                     </div>
                     <div className="small nowrap">{now ? `Until ${date(t.end_date)}` : `Starts ${date(t.start_date)}`}</div>

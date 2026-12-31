@@ -112,6 +112,21 @@ export async function withdrawExtra(fd: FormData) {
   go(subPath(text(fd, "back")), error ? `error=${encodeURIComponent(error.message)}` : "back=1#extra");
 }
 
+/** One tap: these dates work, or they don't (with a few words on when they could). */
+export async function answerDates(fd: FormData) {
+  await requireSub();
+  const supabase = await createClient();
+  const yes = text(fd, "answer") === "yes";
+  const { error } = await supabase.rpc("answer_task_dates", {
+    p_task_id: text(fd, "task_id"),
+    p_start: text(fd, "start_date"),
+    p_end: text(fd, "end_date"),
+    p_can_make_it: yes,
+    p_note: yes ? null : text(fd, "note"),
+  });
+  go(subPath(text(fd, "back")), error ? `error=${encodeURIComponent(error.message)}` : `dates=${yes ? "yes" : "no"}`);
+}
+
 /** Mark one of my to-do / punch items done (or not). */
 export async function setMyTodoDone(fd: FormData) {
   await requireSub();

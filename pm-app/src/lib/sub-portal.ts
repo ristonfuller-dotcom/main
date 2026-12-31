@@ -6,10 +6,11 @@ import { paperworkStatus } from "./sub-paperwork";
 import { todayLocal } from "./format";
 import { ledger, needsSignature, waiversToSign, type ExtraRequest, type SubInvoice, type Subcontract } from "./subs";
 import type { SubPaySetup } from "./ach";
+import { ASK_DAYS, answerState, needsAnswer, type DateAnswer } from "./task-answers";
 
 export type PortalScope = { id: string; project_id: string; title: string; bid_due: string | null; status: string };
 export type PortalBid = { scope_id: string; amount: number; status: string };
-export type PortalTask = { id: string; project_id: string; name: string; start_date: string | null; end_date: string | null; status: string };
+export type PortalTask = { id: string; project_id: string; sub_id: string | null; name: string; start_date: string | null; end_date: string | null; status: string; percent_complete: number };
 export type PortalTodo = { id: string; project_id: string; kind: string; title: string; location: string | null; due_date: string | null };
 
 /**
@@ -19,7 +20,7 @@ export type PortalTodo = { id: string; project_id: string; kind: string; title: 
 export const loadPortal = cache(async () => {
   const me = await requireSub();
   const supabase = await createClient();
-  const [{ data: sub }, paper, { data: scopes }, { data: bids }, { data: invites }, { data: contracts }, { data: invoices }, { data: jobs }, { data: tasks }, { data: todos }, { data: asks }, { data: askFiles }] =
+  const [{ data: sub }, paper, { data: scopes }, { data: bids }, { data: invites }, { data: contracts }, { data: invoices }, { data: jobs }, { data: tasks }, { data: todos }, { data: asks }, { data: askFiles }, { data: answers }] =
     await Promise.all([
       supabase.from("subs").select("name, email, pay_method, pay_email, ach_status").eq("id", me.sub_id).maybeSingle(),
       paperworkStatus(supabase, me.sub_id),
@@ -29,10 +30,11 @@ export const loadPortal = cache(async () => {
       supabase.from("subcontracts").select("*").order("created_at"),
       supabase.from("sub_invoices").select("*").order("invoice_date", { ascending: false }),
       supabase.rpc("sub_projects"),
-      supabase.from("schedule_tasks").select("id, project_id, name, start_date, end_date, status").neq("status", "done").order("start_date"),
+      supabase.from("schedule_tasks").select("id, project_id, sub_id, name, start_date, end_date, status, percent_complete").neq("status", "done").order("start_date"),
       supabase.from("todos").select("id, project_id, kind, title, location, due_date, done_at").is("done_at", null).order("due_date"),
       supabase.from("sub_extra_requests").select("*").neq("status", "withdrawn").order("created_at", { ascending: false }),
       supabase.from("documents").select("id, file_name, extra_request_id").not("extra_request_id", "is", null),
+      supabase.from("task_date_answers").select("task_id, sub_id, start_date, end_date, can_make_it, note, by_office"),
     ]);
   const cs = (contracts ?? []) as Subcontract[];
   const inv = (invoices ?? []) as SubInvoice[];
@@ -58,6 +60,14 @@ export const loadPortal = cache(async () => {
     (i) => i.status === "rejected" && !inv.some((n) => n.subcontract_id === i.subcontract_id && n.status !== "rejected" && n.created_at > i.created_at),
   );
   const contractTitle = new Map(cs.map((c) => [c.id, `${jobName.get(c.project_id) ?? ""}: ${c.title}`]));
+  // Their upcoming work, each with where its dates stand (said yes, can't, moved since, no answer yet).
+  const today = todayLocal();
+  const answerOf = new Map(((answers ?? []) as DateAnswer[]).map((a) => [a.task_id, a]));
+  const dates = ((tasks ?? []) as PortalTask[]).flatMap((task) => {
+    const answer = answerOf.get(task.id) ?? null;
+    const state = answerState(task, answer, today);
+    return state ? [{ task, answer, state }] : [];
+  });
   return {
     me,
     supabase,
@@ -70,7 +80,10 @@ export const loadPortal = cache(async () => {
       email: (sub?.email as string | null) ?? null,
     },
     paper,
-    today: todayLocal(),
+    today,
+    dates,
+    /** Starting soon with no answer for its dates: Home asks about these. */
+    toConfirm: dates.filter((d) => needsAnswer(d.state) && daysUntil(d.task.start_date!, today) <= ASK_DAYS),
     jobName,
     contractTitle,
     myBid,

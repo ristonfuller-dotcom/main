@@ -14,7 +14,7 @@ export default async function SubLayout({ children }: { children: React.ReactNod
     { href: "/sub/jobs", label: "Jobs", count: p.toSign.length },
     { href: "/sub/money", label: "Money", count: p.waivers.length + p.rejected.length },
     { href: "/sub/paperwork", label: p.paper.blocked ? "Paperwork 🔒" : "Paperwork", count: p.paper.blocked ? 1 : 0 },
-    { href: "/sub/schedule", label: "Schedule" },
+    { href: "/sub/schedule", label: "Schedule", count: p.toConfirm.length },
   ];
   return (
     <div className="shell sub-portal">

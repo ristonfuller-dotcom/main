@@ -1,6 +1,7 @@
 // What the Today page shows, as plain functions over rows, so the page and the
 // Claude connector (src/app/mcp) always agree on "My list" and "Needs you".
 import { date, money } from "./format";
+import { answerState, type AnswerTask, type DateAnswer } from "./task-answers";
 
 type R = Record<string, unknown>;
 
@@ -50,12 +51,26 @@ export type NeedsInput = {
   ownerRequests?: R[] | null;
   draws?: R[] | null;
   subs?: R[] | null;
+  /** Open schedule tasks and what subs said about their dates. */
+  tasks?: (AnswerTask & { name: string; project_id: string })[] | null;
+  dateAnswers?: DateAnswer[] | null;
 };
 
 /** Things waiting on you, built from the jobs themselves. */
 export function needsAttention(i: NeedsInput): Need[] {
   const { today, in3, in30, jobName, subName, subsLate } = i;
   const needs: Need[] = [];
+  // A sub who can't make their dates comes first: the job is waiting on a new plan.
+  const answers = new Map((i.dateAnswers ?? []).map((a) => [a.task_id, a]));
+  for (const t of i.tasks ?? []) {
+    const a = answers.get(t.id);
+    if (!a || !jobName.has(t.project_id) || answerState(t, a, today) !== "no") continue;
+    needs.push({
+      text: `${subName.get(t.sub_id as string) ?? "The sub"} can't make ${t.name}, set to start ${date(t.start_date)} (${jobName.get(t.project_id)})${a.note ? `. They said: "${a.note}"` : ""}`,
+      href: `/projects/${t.project_id}/schedule#task-${t.id}`,
+      tone: "bad",
+    });
+  }
   const invs = (i.subInvoices ?? []) as R[];
   const toApprove = invs.filter((v) => v.status === "submitted");
   const toPay = invs.filter((v) => v.status === "approved");
