@@ -880,3 +880,11 @@ form[aria-busy="true"] button, form[aria-busy="true"] .btn { opacity: 0.6; curso
 .invoice-table input, .invoice-table select { max-width: 100%; }
 .item-facts .badge, table[data-cards="on"] .badge { white-space: normal; }
 .sub-help { margin: 1.5rem 0 0; }
+/* Drafts from the plans: one tick and one editable line per scope item. */
+.plan-trade details { margin-top: 0.5rem; }
+.plan-item { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.6rem; align-items: start; }
+.plan-item > input { margin-top: 0.7rem; }
+/* Grows to fit the line, so nothing is hidden on a phone. */
+.plan-trade textarea { width: 100%; min-height: 0; field-sizing: content; }
+.plan-flags { gap: 0.35rem; margin-top: 0.25rem; }
+.plan-flags .badge { white-space: normal; }
