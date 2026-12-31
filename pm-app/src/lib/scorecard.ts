@@ -5,6 +5,7 @@
 // The grade only uses the parts a sub has history for. Each part is a plain
 // 0-100 score with the reason next to it, so the grade is never a mystery.
 import { round2 } from "./estimate-math";
+import { pendingExtra } from "./subs";
 import { TRADES, tradeMatches } from "./trades";
 
 // ---- input rows (what the pages and the connector load) --------------------
@@ -23,7 +24,7 @@ export type SCInvite = { scope_id: string; sub_id: string; sent_at: string | nul
 export type SCBid = { id: string; scope_id: string; sub_id: string; amount: number | string; status: string; submitted_at: string };
 export type SCContract = { id: string; sub_id: string; scope_id: string | null; project_id: string; title: string; amount: number | string };
 export type SCChangeOrder = { subcontract_id: string | null; sub_change: number | string; status: string };
-export type SCInvoice = { subcontract_id: string; sub_id: string; amount: number | string; status: string; is_retainage_release?: boolean | null };
+export type SCInvoice = { subcontract_id: string; sub_id: string; amount: number | string; status: string; is_retainage_release?: boolean | null; extra_amount?: number | string | null };
 export type SCTask = {
   sub_id: string | null;
   project_id: string;
@@ -257,7 +258,7 @@ export function scorecards(d: ScorecardData, today: string, soon: string): Score
         const billed = round2(
           d.invoices
             .filter((i) => i.subcontract_id === c.id && i.status !== "rejected" && !i.is_retainage_release)
-            .reduce((s, i) => s + n(i.amount), 0),
+            .reduce((s, i) => s + n(i.amount) - pendingExtra(i), 0),
         );
         return { id: c.id, project_id: c.project_id, scope_id: c.scope_id, title: c.title, bid, current, changeOrders: cos.length, changeOrderTotal: coTotal, billed, over: round2(Math.max(0, billed - current)) };
       });
@@ -449,7 +450,7 @@ export async function loadScorecardData(supabase: unknown): Promise<ScorecardDat
     get<SCBid>("sub_bids", "id, scope_id, sub_id, amount, status, submitted_at"),
     get<SCContract>("subcontracts", "id, sub_id, scope_id, project_id, title, amount"),
     get<SCChangeOrder>("change_orders", "subcontract_id, sub_change, status"),
-    get<SCInvoice>("sub_invoices", "subcontract_id, sub_id, amount, status, is_retainage_release"),
+    get<SCInvoice>("sub_invoices", "subcontract_id, sub_id, amount, status, is_retainage_release, extra_amount"),
     get<SCTask>("schedule_tasks", "sub_id, project_id, name, start_date, end_date, baseline_end, actual_finish, status"),
   ]);
   return { subs, scopes, invites, bids, contracts, changeOrders, invoices, tasks };

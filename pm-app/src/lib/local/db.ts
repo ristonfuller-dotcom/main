@@ -111,6 +111,17 @@ export async function asAdmin<T>(fn: (db: PGlite) => Promise<T>): Promise<T> {
   return fn(await getLocalDb());
 }
 
+/** End every sign-in this person has, on every device. No login with that email yet: nothing to do. */
+export async function signOutEverywhere(email: string): Promise<void> {
+  await asAdmin((db) =>
+    db.query(
+      `insert into public.session_epochs (user_id, epoch) select id, 1 from auth.users where lower(email) = $1
+       on conflict (user_id) do update set epoch = public.session_epochs.epoch + 1, updated_at = now()`,
+      [email.trim().toLowerCase()],
+    ),
+  );
+}
+
 /** The whole database plus uploaded files, as one .tar.gz. */
 export async function dumpBackup(): Promise<Blob> {
   const db = await getLocalDb();
@@ -167,6 +178,12 @@ export async function restoreBackup(backup: Blob): Promise<{ keptAt: string }> {
   if (current) await (await current.catch(() => null))?.close().catch(() => {});
   if (fs.existsSync(dir)) fs.renameSync(dir, kept);
   fs.renameSync(incoming, dir);
-  await getLocalDb(); // reopens and brings an older backup up to date
+  const db = await getLocalDb(); // reopens and brings an older backup up to date
+  // The backup's sign-out numbers are old, which would let signed-out devices back in.
+  // Seconds since 1970 is always higher, so everyone signs in again.
+  await db.query(
+    `insert into public.session_epochs (user_id, epoch) select id, extract(epoch from now())::bigint from auth.users
+     on conflict (user_id) do update set epoch = excluded.epoch, updated_at = now()`,
+  );
   return { keptAt: kept };
 }

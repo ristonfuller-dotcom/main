@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { summarizeJob, type HistoryJob } from "@/lib/cost-history";
 import { roughDollars } from "@/lib/format";
-import { ballpark, canPrice, closestJobs, countertopSf, factsForJob, fixtures, readFacts, scaleFor, TRADE_DRIVERS, type Facts } from "@/lib/ballpark";
+import { ballpark, canPrice, closestJobs, countertopSf, countertopSpend, quotedCountertops, type CounterQuote, factsForJob, fixtures, readFacts, scaleFor, TRADE_DRIVERS, type Facts } from "@/lib/ballpark";
 
 const job = (o: Partial<HistoryJob> = {}) =>
   summarizeJob({
@@ -137,6 +137,59 @@ describe("ballpark", () => {
   });
   it("is zero, not broken, with no past jobs", () => {
     expect(ballpark(house, [])).toMatchObject({ construction: 0, low: 0, high: 0, perSf: 0, cautions: [] });
+  });
+});
+
+describe("countertop quote", () => {
+  // Made-up numbers: $50 a sq ft and $100 a sink.
+  const quote: CounterQuote = { supplier: "Example Stone", quotedOn: "2026-01-15", material: "Quartz", sfPrice: 50, kitchenSf: 50, sinkPrice: 100 };
+  const withTops = job({ rows: [{ label: "Cabinets & Countertops", amount: 80000 }, { label: "Drywall", amount: 160000 }] });
+  const past = [{ job: withTops, facts: pastFacts, countertops: 30000 }];
+
+  it("prices the top by its own square feet, for every home", () => {
+    expect(quotedCountertops(quote, house)).toBe(69 * 50 + 100);
+    expect(quotedCountertops(quote, { ...house, units: 2 })).toBe(2 * (69 * 50 + 100));
+    expect(quotedCountertops(quote, { counter_lf: 0 })).toBe(0);
+  });
+  it("uses the quoted kitchen when this one isn't measured, and gives up without a number of homes", () => {
+    expect(quotedCountertops(quote, { units: 3 })).toBe(7800);
+    expect(quotedCountertops(quote, { building_type: "Multifamily", counter_lf: 10 })).toBeNull();
+  });
+  it("swaps the past countertop bills for the quote and keeps the cabinets", () => {
+    const r = ballpark(house, past, 0, quote);
+    const lines = r.jobs[0].lines;
+    expect(lines.get("Countertops")).toEqual({ past: 30000, here: 3550 });
+    expect(lines.get("Cabinets")?.past).toBe(50000);
+    expect(lines.has("Cabinets and countertops")).toBe(false);
+    expect(r.trades.find((t) => t.trade === "Countertops")?.follows).toBe("Example Stone quote: $50 a sq ft of top, plus $100 a sink");
+    expect(r.cautions.join()).toMatch(/vanity tops are not/);
+  });
+  it("doesn't put the price increase on the quote", () => {
+    const lines = ballpark(house, past, 10, quote).jobs[0].lines;
+    expect(lines.get("Countertops")?.here).toBe(3550);
+    expect(lines.get("Cabinets")?.here).toBeCloseTo(ballpark(house, past, 0, quote).jobs[0].lines.get("Cabinets")!.here * 1.1, 1);
+  });
+  it("changes nothing where the past countertops can't be told apart, so they never count twice", () => {
+    const same = (p: Parameters<typeof ballpark>[1]) => expect(ballpark(house, p, 0, quote)).toEqual(ballpark(house, p));
+    same([{ job: withTops, facts: pastFacts, countertops: 0 }]);
+    same([{ job: withTops, facts: pastFacts, countertops: 90000 }]);
+    same([{ job: job({ status: "active", rows: [{ label: "Cabinets & Countertops", amount: 80000 }] }), facts: pastFacts, countertops: 30000 }]);
+  });
+  it("warns when the material isn't what was quoted", () => {
+    expect(ballpark({ ...house, counter_top: "Granite" }, past, 0, quote).cautions.join()).toMatch(/granite here, quartz in the Example Stone quote/);
+  });
+  it("counts only bills that are for countertops alone", () => {
+    const bill = (category: string, description: string | null, amount: number, cost_type: string | null = null) => ({ category, description, amount, cost_type });
+    expect(
+      countertopSpend([
+        bill("Cabinets & Countertops", "Building A Down Payment Countertops", 100),
+        bill("Countertops", null, 10),
+        bill("Cabinets & Countertops", "Cabinets and countertops, unit 4", 1000),
+        bill("Cabinets & Countertops", "Shipping cabinets", 1000),
+        bill("Interior Finishes", "Countertop caulk", 1000),
+        bill("Cabinets & Countertops", "Countertops after move-in", 1000, "not_job_cost"),
+      ]),
+    ).toBe(110);
   });
 });
 

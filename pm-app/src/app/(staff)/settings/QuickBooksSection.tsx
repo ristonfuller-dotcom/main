@@ -2,9 +2,9 @@ import { createClient } from "@/lib/supabase/server";
 import { qboConfig } from "@/lib/qbo";
 import { gatherBills, gatherInvoices } from "@/lib/qbo-sync";
 import { date } from "@/lib/format";
-import { disconnectQbo, markExportedAsSent, saveQboSettings, sendToQuickBooks } from "./qbo-actions";
+import { checkQbo, disconnectQbo, markExportedAsSent, saveQboSettings, sendToQuickBooks } from "./qbo-actions";
 
-type Status = { connected: boolean; realm_id?: string; connected_at?: string; expense_account?: string; income_item?: string; refresh_expires_at?: string };
+type Status = { connected: boolean; realm_id?: string; connected_at?: string; expense_account?: string; income_item?: string; refresh_expires_at?: string; auto_send_bills?: boolean };
 
 export async function QuickBooksSection({ isOwner, params }: { isOwner: boolean; params: Record<string, string | undefined> }) {
   const supabase = await createClient();
@@ -13,13 +13,24 @@ export async function QuickBooksSection({ isOwner, params }: { isOwner: boolean;
   // A failed read shows a note here instead of breaking Settings. Sending checks again and stops on failure.
   const [bills, invoices] = await Promise.all([gatherBills(supabase, true).catch(() => null), gatherInvoices(supabase, true).catch(() => null)]);
   const unknown = !bills || !invoices;
-  const ready = !!qboConfig();
+  const config = qboConfig();
+  const ready = !!config;
+  const practice = !!config?.sandbox;
   const sent = params.qbo_sent?.split(",");
 
   return (
     <section className="card stack" id="quickbooks">
       <h2 style={{ margin: 0 }}>QuickBooks Online</h2>
       {params.qbo === "connected" && <p className="success">QuickBooks is connected.</p>}
+      {params.qbo === "disconnected" && <p className="success">QuickBooks is disconnected.</p>}
+      {params.qbo === "disconnected-here" && (
+        <p className="success">Disconnected here. QuickBooks didn&apos;t confirm it, so also remove Job Manager under Apps in QuickBooks.</p>
+      )}
+      {params.qbo === "checked" && <p className="success">The link works. Company: <strong>{params.qbo_company}</strong>.</p>}
+      {params.qbo_missing && (
+        <p className="error">QuickBooks has no {params.qbo_missing}. Add it in QuickBooks, or type a name it does have below and press Save.</p>
+      )}
+      {practice && <p className="notice">Practice mode: this links to a pretend QuickBooks company. Nothing can be sent.</p>}
       {params.qbo === "failed" && <p className="error">Connecting to QuickBooks didn&apos;t work{params.why ? `: ${params.why}` : ""}.</p>}
       {sent && <p className="success">Sent {sent[0]} bill(s) and {sent[1]} invoice(s) to QuickBooks.{sent[2] ? ` ${sent[2]} sub invoice(s) paid in QuickBooks are now marked paid here.` : ""}{sent[3] ? ` ${sent[3]} client payment(s) recorded from QuickBooks.` : ""}</p>}
       {params.qbo_marked && <p className="success">Marked {params.qbo_marked} item(s) as entered in QuickBooks.</p>}
@@ -43,17 +54,27 @@ export async function QuickBooksSection({ isOwner, params }: { isOwner: boolean;
       {st.connected ? (
         <>
           <p className="small muted" style={{ margin: 0 }}>
-            Connected {date(st.connected_at)} (company {st.realm_id}).
+            Connected {date(st.connected_at)} (company {st.realm_id}). Automatic sending is {st.auto_send_bills ? "on" : "off"}.
             {st.refresh_expires_at ? ` Reconnect before ${date(st.refresh_expires_at)}.` : ""}
           </p>
           {isOwner && (
             <>
-              <form action={sendToQuickBooks}>
-                <button className="btn primary">Send to QuickBooks and check payments</button>
-              </form>
+              <div className="row">
+                {!practice && (
+                  <form action={sendToQuickBooks}>
+                    <button className="btn primary">Send to QuickBooks and check payments</button>
+                  </form>
+                )}
+                <form action={checkQbo}><button className="btn">Check the link (sends nothing)</button></form>
+                {ready && <a className="btn" href="/qbo/connect">Connect again</a>}
+              </div>
               <form action={saveQboSettings} className="row">
                 <label>Expense account for sub bills<input name="expense_account" defaultValue={st.expense_account} /></label>
                 <label>Product/service for client invoices<input name="income_item" defaultValue={st.income_item} /></label>
+                <label className="check">
+                  <input type="checkbox" name="auto_send_bills" defaultChecked={!!st.auto_send_bills} />
+                  Send each sub bill to QuickBooks when I approve it (turn on after a test bill looks right)
+                </label>
                 <button className="btn">Save</button>
               </form>
               <form action={disconnectQbo}><button className="btn danger small">Disconnect</button></form>

@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { requireOwner } from "@/lib/auth";
 import { text } from "@/lib/form";
 import { gatherBills, gatherInvoices, sendAllToQuickBooks } from "@/lib/qbo-sync";
+import { checkConnection, qboConfig, removeConnection } from "@/lib/qbo";
 import { createClient } from "@/lib/supabase/server";
 
 const back = (q: string, to?: string | null): never => {
@@ -21,7 +22,7 @@ export async function saveQboSettings(fd: FormData) {
   const supabase = await createClient();
   const { error } = await supabase
     .from("qbo_connection")
-    .update({ expense_account: text(fd, "expense_account") ?? "", income_item: text(fd, "income_item") ?? "" })
+    .update({ expense_account: text(fd, "expense_account") ?? "", income_item: text(fd, "income_item") ?? "", auto_send_bills: fd.get("auto_send_bills") === "on" })
     .eq("id", true);
   back(error ? `qbo_error=${encodeURIComponent(error.message)}` : "qbo=saved");
 }
@@ -29,13 +30,34 @@ export async function saveQboSettings(fd: FormData) {
 export async function disconnectQbo() {
   await requireOwner();
   const supabase = await createClient();
-  await supabase.from("qbo_connection").delete().eq("id", true);
-  back("qbo=disconnected");
+  let q: string;
+  try {
+    q = (await removeConnection(supabase)).revoked ? "qbo=disconnected" : "qbo=disconnected-here";
+  } catch (e) {
+    q = `qbo_error=${encodeURIComponent((e as Error).message)}`;
+  }
+  back(q);
+}
+
+/** Reads the company name and checks the two names below exist. Writes nothing in QuickBooks. */
+export async function checkQbo() {
+  await requireOwner();
+  const supabase = await createClient();
+  let q: string;
+  try {
+    const r = await checkConnection(supabase);
+    q = `qbo=checked&qbo_company=${encodeURIComponent(r.company)}${r.missing.length ? `&qbo_missing=${encodeURIComponent(r.missing.join(" and "))}` : ""}`;
+  } catch (e) {
+    q = `qbo_error=${encodeURIComponent((e as Error).message)}`;
+  }
+  back(q);
 }
 
 export async function sendToQuickBooks(fd?: FormData) {
   await requireOwner();
   const to = fd ? text(fd, "back") : null;
+  // Sending to a practice company would mark real bills as sent, and they'd never reach the real books.
+  if (qboConfig()?.sandbox) back(`qbo_error=${encodeURIComponent("This is a practice QuickBooks company, so nothing was sent.")}`, to);
   const supabase = await createClient();
   let q: string;
   try {

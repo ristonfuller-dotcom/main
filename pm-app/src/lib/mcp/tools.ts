@@ -156,6 +156,7 @@ const getNeedsAttention: Tool = {
         subName: new Map(subs.map((s) => [s.id as string, s.name as string])),
         subsLate: subsLate as { project_id: string | null }[],
         subInvoices: await q("select id, amount, status from public.sub_invoices where status in ('submitted','approved')"),
+        extraAsks: await q("select id, amount from public.sub_extra_requests where status = 'open'"),
         selections: await q("select id, project_id, item, status, due_date from public.selections where status <> 'approved'"),
         scopes: await q("select id, project_id, title, bid_due, status from public.scopes where status = 'bidding'"),
         bids: await q("select scope_id, status from public.sub_bids where status = 'submitted'"),
@@ -549,7 +550,7 @@ const getSubScorecard: Tool = {
         bids: await rows(tx, `select id, scope_id, sub_id, amount::float8 as amount, status::text as status, ${ISO("submitted_at")} as submitted_at from public.sub_bids`),
         contracts: await rows(tx, "select id, sub_id, scope_id, project_id, title, amount::float8 as amount from public.subcontracts"),
         changeOrders: await rows(tx, "select subcontract_id, sub_change::float8 as sub_change, status::text as status from public.change_orders"),
-        invoices: await rows(tx, "select subcontract_id, sub_id, amount::float8 as amount, status::text as status, is_retainage_release from public.sub_invoices"),
+        invoices: await rows(tx, "select subcontract_id, sub_id, amount::float8 as amount, status::text as status, is_retainage_release, extra_amount::float8 as extra_amount from public.sub_invoices"),
         tasks: await rows(tx, "select sub_id, project_id, name, start_date::text as start_date, end_date::text as end_date, baseline_end::text as baseline_end, actual_finish::text as actual_finish, status::text as status from public.schedule_tasks where sub_id is not null"),
       };
       const all = scorecards(data, todayLocal(), todayLocal(30));
@@ -1408,7 +1409,8 @@ const getBills: Tool = {
       const bills = await rows(
         tx,
         `select i.id, s.name as sub, p.name as job, i.invoice_no, i.invoice_date::text as invoice_date, i.amount::float8 as amount,
-                i.status, i.paid_date::text as paid_date, i.paid_ref, i.waiver_status, i.description
+                i.status, i.paid_date::text as paid_date, i.paid_ref, i.waiver_status, i.description,
+                nullif(i.extra_amount, 0)::float8 as extra_work, i.extra_reason as extra_work_for
            from public.sub_invoices i join public.subs s on s.id = i.sub_id join public.projects p on p.id = i.project_id
           where ${where.join(" and ")} order by i.invoice_date desc limit ${MAX_ROWS}`,
         params,

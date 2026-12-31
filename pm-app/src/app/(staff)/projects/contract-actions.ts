@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { pendingExtra } from "@/lib/subs";
 import { requireStaff } from "@/lib/auth";
 import { bool, num, text } from "@/lib/form";
 import { createClient } from "@/lib/supabase/server";
@@ -153,8 +154,8 @@ export async function addSubChangeOrder(fd: FormData) {
   if (!c || c.project_id !== projectId) coFail("Contract not found.");
   if (Number(c!.amount) + amount <= 0) coFail("That credit is more than the whole contract.");
   if (amount < 0) {
-    const { data: bills } = await supabase.from("sub_invoices").select("amount, status, is_retainage_release").eq("subcontract_id", contractId);
-    const billed = (bills ?? []).filter((b) => b.status !== "rejected" && !b.is_retainage_release).reduce((s, b) => s + Number(b.amount), 0);
+    const { data: bills } = await supabase.from("sub_invoices").select("amount, status, is_retainage_release, extra_amount").eq("subcontract_id", contractId);
+    const billed = (bills ?? []).filter((b) => b.status !== "rejected" && !b.is_retainage_release).reduce((s, b) => s + Number(b.amount) - pendingExtra(b as { status: string; extra_amount: number }), 0);
     if (Number(c!.amount) + amount < billed - 0.005) {
       coFail(`The sub has already billed $${billed.toLocaleString("en-US", { minimumFractionDigits: 2 })}, so the contract can't go below that.`);
     }

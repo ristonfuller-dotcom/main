@@ -5,7 +5,7 @@
 // or a new one. Nobody can sign in by just typing an email.
 import "server-only";
 import crypto from "crypto";
-import { asAdmin } from "./db";
+import { asAdmin, signOutEverywhere } from "./db";
 
 export const isOnline = () => process.env.PM_LOCAL === "1" && process.env.PM_ONLINE === "1";
 
@@ -127,6 +127,7 @@ export async function checkPasswordHash(pw: string, stored: string): Promise<boo
   return got.length === want.length && crypto.timingSafeEqual(got, want);
 }
 
+/** Save a new password. Ends every sign-in this person has, so sign them in again where they did it. */
 export async function setPassword(email: string, pw: string): Promise<void> {
   const clean = email.trim().toLowerCase();
   const h = await hashPassword(pw);
@@ -141,6 +142,9 @@ export async function setPassword(email: string, pw: string): Promise<void> {
   await asAdmin((db) =>
     db.query("update public.login_tokens set used_at = now() where email = $1 and purpose = 'password' and used_at is null", [clean]),
   );
+  clearFails(clean);
+  // Whoever was signed in with the old password isn't anymore, on any device.
+  await signOutEverywhere(clean);
 }
 
 export async function hasPassword(email: string): Promise<boolean> {
@@ -150,30 +154,67 @@ export async function hasPassword(email: string): Promise<boolean> {
   return rows.length > 0;
 }
 
-// Slow down password guessing: after 8 wrong tries for one email, that email
-// is locked for 15 minutes. Kept in memory (one server).
+// Slow down password guessing. Wrong tries are counted for 15 minutes, in memory (one server):
+// - 8 on one email from one internet address locks that email from that address only, so a
+//   stranger guessing at the owner's email locks out themselves, not the owner.
+// - 30 from one address, across any emails, locks that address.
+// - 100 on one email from everywhere locks that email (a big, spread-out attack).
+// Setting a new password from an emailed link always gets the right person back in.
 const FAILS = new Map<string, { n: number; until: number }>();
-const MAX_FAILS = 8;
 const LOCK_MS = 15 * 60 * 1000;
 
 export type PasswordCheck = "ok" | "wrong" | "no_password" | "locked";
 
-/** Check an email + password. Wrong email and wrong password look the same to the caller. */
-export async function checkPassword(email: string, pw: string): Promise<PasswordCheck> {
+function failLimits(email: string, ip: string | null) {
+  const limits = [
+    { key: `both|${email}|${ip ?? ""}`, max: 8 },
+    { key: `email|${email}`, max: 100 },
+  ];
+  // With no known address, everyone would share one count and lock each other out.
+  if (ip) limits.push({ key: `ip|${ip}`, max: 30 });
+  return limits;
+}
+
+function noteFail(email: string, ip: string | null) {
+  const now = Date.now();
+  if (FAILS.size > 5000) for (const [k, f] of FAILS) if (f.until <= now) FAILS.delete(k);
+  for (const { key } of failLimits(email, ip)) {
+    const f = FAILS.get(key);
+    FAILS.set(key, { n: f && f.until > now ? f.n + 1 : 1, until: now + LOCK_MS });
+  }
+}
+
+/** Forget the wrong tries on this email, from every address. */
+function clearFails(email: string) {
+  for (const k of FAILS.keys()) if (k === `email|${email}` || k.startsWith(`both|${email}|`)) FAILS.delete(k);
+}
+
+/** Check an email + password from one internet address. Wrong email and wrong password look the same to the caller. */
+export async function checkPassword(email: string, pw: string, ip: string | null): Promise<PasswordCheck> {
   const clean = email.trim().toLowerCase();
-  const f = FAILS.get(clean);
-  if (f && f.n >= MAX_FAILS && f.until > Date.now()) return "locked";
+  const now = Date.now();
+  const locked = failLimits(clean, ip).some(({ key, max }) => {
+    const f = FAILS.get(key);
+    return !!f && f.n >= max && f.until > now;
+  });
+  if (locked) return "locked";
   const { rows } = await asAdmin((db) =>
     db.query<{ password_hash: string }>("select password_hash from public.login_passwords where email = $1", [clean]),
   );
   const stored = rows[0]?.password_hash;
   if (stored && (await checkPasswordHash(pw, stored))) {
-    FAILS.delete(clean);
+    FAILS.delete(`both|${clean}|${ip ?? ""}`);
     return "ok";
   }
-  const n = f && f.until > Date.now() ? f.n + 1 : 1;
-  FAILS.set(clean, { n, until: Date.now() + LOCK_MS });
+  noteFail(clean, ip);
   return stored ? "wrong" : "no_password";
+}
+
+/** The visitor's internet address. Railway sets X-Real-IP itself, so a visitor can't make one up. */
+export async function clientIp(): Promise<string | null> {
+  const { headers } = await import("next/headers");
+  const h = await headers();
+  return h.get("x-real-ip")?.trim() || h.get("x-forwarded-for")?.split(",")[0]?.trim() || null;
 }
 
 /** Send an email through Resend. Throws with a plain message when it fails. */

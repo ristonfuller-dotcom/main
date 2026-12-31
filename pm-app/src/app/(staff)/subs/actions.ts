@@ -3,14 +3,15 @@
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { requireStaff } from "@/lib/auth";
+import { getProfile, requireStaff } from "@/lib/auth";
 import { num, safePath, text } from "@/lib/form";
 import { todayLocal } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
 import { submitInvoiceFromForm } from "@/lib/sub-invoice";
 import { attachToSub, attachToSubInvoice, pickedFile } from "@/lib/files";
-import { emailAwardResults, emailInvites, emailInvoiceStatus } from "@/lib/sub-emails";
+import { emailAwardResults, emailExtraAnswer, emailInvites, emailInvoiceStatus } from "@/lib/sub-emails";
 import { requestOrigin } from "@/lib/origin";
+import { autoSendBills, sentToQuickBooks } from "@/lib/qbo-sync";
 import { paidRef, resolvePaidMethod, type SubPaySetup } from "@/lib/ach";
 
 const go = (path: string, error?: string): never => {
@@ -159,12 +160,40 @@ export async function awardBid(fd: FormData) {
 // Sub invoices
 // ---------------------------------------------------------------------------
 
+const autoSend = async (supabase: Awaited<ReturnType<typeof createClient>>, ids: string[]) =>
+  autoSendBills(supabase, ids, (await getProfile())?.role === "owner");
+
 export async function approveInvoice(fd: FormData) {
   await requireStaff();
   const supabase = await createClient();
-  const { error } = await supabase.rpc("approve_sub_invoice", { p_invoice_id: text(fd, "invoice_id") });
-  if (!error) await emailInvoiceStatus(text(fd, "invoice_id")!, await requestOrigin());
-  done(backTo(fd, "/subs"), error?.message, "Approved. It's in the job's costs. Pay it, then press Mark paid.");
+  // "Approve without the extra" takes the extra work off the bill first.
+  const deny = fd.get("deny_extra") === "1" ? text(fd, "extra_reason") ?? "" : null;
+  const id = text(fd, "invoice_id")!;
+  const { error } = await supabase.rpc("approve_sub_invoice", { p_invoice_id: id, p_deny_extra_reason: deny });
+  let sent: Awaited<ReturnType<typeof autoSend>> = null;
+  if (!error) {
+    await emailInvoiceStatus(id, await requestOrigin());
+    sent = await autoSend(supabase, [id]);
+  }
+  const ok = deny !== null ? "Approved without the extra. The sub was told why." : "Approved. It's in the job's costs.";
+  done(
+    backTo(fd, "/subs"),
+    error?.message ?? (sent && !sent.ok ? sent.note : null),
+    sent ? `${ok} ${sent.note}` : deny !== null ? ok : `${ok} Pay it, then press Mark paid.`,
+  );
+}
+
+/** Yes or no to extra work a sub asked about before billing it. */
+export async function answerExtra(fd: FormData) {
+  await requireStaff();
+  const id = text(fd, "id")!;
+  const answer = text(fd, "answer");
+  const back = backTo(fd, "/bills");
+  if (answer !== "yes" && answer !== "no") go(back, "Approve it or deny it.");
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("answer_sub_extra", { p_id: id, p_approve: answer === "yes", p_note: text(fd, "note") });
+  if (!error) await emailExtraAnswer(id, await requestOrigin());
+  done(back, error?.message, answer === "yes" ? "Approved. It's on their contract now, and they can bill it." : "Denied. The sub was told why.");
 }
 
 export async function rejectInvoice(fd: FormData) {
@@ -175,7 +204,13 @@ export async function rejectInvoice(fd: FormData) {
     p_reason: text(fd, "reason") ?? "",
   });
   if (!error) await emailInvoiceStatus(text(fd, "invoice_id")!, await requestOrigin());
-  done(backTo(fd, "/subs"), error?.message, "Sent back to the sub with your reason.");
+  // A bill already sent stays in QuickBooks until someone deletes it there, so say so.
+  const inQbo = error ? null : await sentToQuickBooks(supabase, text(fd, "invoice_id")!);
+  done(
+    backTo(fd, "/subs"),
+    error?.message ?? (inQbo ? `Sent back to the sub. ${inQbo}` : null),
+    "Sent back to the sub with your reason.",
+  );
 }
 
 /**
@@ -243,13 +278,20 @@ export async function approveInvoices(fd: FormData) {
   if (!ids.length) go(backTo(fd, "/subs"), "Tick the invoices to approve.");
   const supabase = await createClient();
   const failed: string[] = [];
+  const approved: string[] = [];
   for (const id of ids) {
     const { error } = await supabase.rpc("approve_sub_invoice", { p_invoice_id: id });
     if (error) failed.push(error.message);
-    else await emailInvoiceStatus(id, await requestOrigin());
+    else {
+      approved.push(id);
+      await emailInvoiceStatus(id, await requestOrigin());
+    }
   }
   const back = backTo(fd, "/subs");
-  if (failed.length) go(back, `${ids.length - failed.length} approved, ${failed.length} not: ${failed[0]}`);
+  const sent = await autoSend(supabase, approved);
+  if (sent && !failed.length) done(back, sent.ok ? null : sent.note, `Approved ${approved.length}. ${sent.note}`);
+  if (sent) failed.push(sent.note);
+  if (failed.length) go(back, `${approved.length} approved, ${ids.length - approved.length} not: ${failed.join(" ")}`);
   revalidatePath(back);
   redirect(`${back}${back.includes("?") ? "&" : "?"}approved=${ids.length}`);
 }
@@ -348,8 +390,10 @@ export async function saveWaiver(fd: FormData) {
 export async function releaseRetainage(fd: FormData) {
   await requireStaff();
   const supabase = await createClient();
-  const { error } = await supabase.rpc("release_retainage", { p_subcontract_id: text(fd, "subcontract_id") });
-  go(backTo(fd, "/subs"), error?.message);
+  const { data, error } = await supabase.rpc("release_retainage", { p_subcontract_id: text(fd, "subcontract_id") });
+  // The release is a bill that's approved from the start, so it goes over like any other.
+  const sent = error || !data ? null : await autoSend(supabase, [data as string]);
+  go(backTo(fd, "/subs"), error?.message ?? (sent && !sent.ok ? sent.note : undefined));
 }
 
 export async function setRetainage(fd: FormData) {

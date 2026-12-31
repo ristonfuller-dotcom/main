@@ -36,6 +36,8 @@ export type NeedsInput = {
   subName: Map<string, string>;
   subsLate: { project_id: string | null }[];
   subInvoices?: R[] | null;
+  /** Extra work subs asked about before billing it, not answered yet. */
+  extraAsks?: R[] | null;
   /** Approved bills that can't be paid yet (waiver, paperwork or contract missing). Unknown = all ready. */
   notReadyToPay?: Set<string>;
   selections?: R[] | null;
@@ -56,6 +58,8 @@ export function needsAttention(i: NeedsInput): Need[] {
   const toApprove = invs.filter((v) => v.status === "submitted");
   const toPay = invs.filter((v) => v.status === "approved");
   if (toApprove.length) needs.push({ text: `${toApprove.length} sub invoice${toApprove.length > 1 ? "s" : ""} to approve (${money(toApprove.reduce((s, v) => s + Number(v.amount), 0))})`, href: "/bills#approve" });
+  const asks = (i.extraAsks ?? []) as R[];
+  if (asks.length) needs.push({ text: `${asks.length} sub${asks.length > 1 ? " requests" : " request"} for extra work to answer (${money(asks.reduce((s, v) => s + Number(v.amount), 0))})`, href: "/bills#extra" });
   const held = toPay.filter((v) => i.notReadyToPay?.has(v.id as string));
   const ready = toPay.filter((v) => !held.includes(v));
   const sum = (l: R[]) => money(l.reduce((s, v) => s + Number(v.amount), 0));

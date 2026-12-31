@@ -92,3 +92,61 @@ describe("QuickBooks jobs and payments", () => {
     expect(calls.at(-1)!.url).toContain("select * from Bill where Id IN ('7')");
   });
 });
+
+describe("QuickBooks connect, check and disconnect", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+  const setup = (expires = "2999-01-01") => {
+    vi.stubEnv("QBO_CLIENT_ID", "abc");
+    vi.stubEnv("QBO_CLIENT_SECRET", "s");
+    vi.stubEnv("QBO_REDIRECT_URI", "https://jobs.example.com/qbo/callback");
+    const deleted: string[] = [];
+    const row = { realm_id: "1", access_token: "t", refresh_token: "secret-r", access_expires_at: expires, expense_account: "Subs", income_item: "Construction" };
+    const db = {
+      from: (t: string) => ({
+        select: () => ({ maybeSingle: async () => ({ data: row }) }),
+        delete: () => ({ eq: async () => (deleted.push(t), { error: null }) }),
+      }),
+    };
+    return { db: db as never, deleted };
+  };
+
+  it("forgets the sign-in here even when Intuit doesn't confirm the disconnect", async () => {
+    const { db, deleted } = setup();
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { removeConnection } = await import("@/lib/qbo");
+    vi.stubGlobal("fetch", async () => new Response("", { status: 200 }));
+    expect(await removeConnection(db)).toEqual({ revoked: true });
+    vi.stubGlobal("fetch", async () => new Response("", { status: 500, headers: { intuit_tid: "tid-9" } }));
+    expect(await removeConnection(db)).toEqual({ revoked: false });
+    expect(deleted).toEqual(["qbo_connection", "qbo_connection"]);
+    const logged = log.mock.calls.flat().join(" ");
+    expect(logged).toContain("intuit_tid=tid-9");
+    expect(logged).not.toContain("secret-r");
+  });
+
+  it("says to connect again when the saved sign-in ran out", async () => {
+    const { db } = setup("2000-01-01");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubGlobal("fetch", async () => new Response('{"error":"invalid_grant"}', { status: 400 }));
+    const { checkConnection } = await import("@/lib/qbo");
+    await expect(checkConnection(db)).rejects.toThrow(/connect again/);
+  });
+
+  it("checks the link with reads only, and names what QuickBooks is missing", async () => {
+    const { db } = setup();
+    const methods: string[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      methods.push(init.method!);
+      const u = decodeURIComponent(url);
+      if (u.includes("/companyinfo/1")) return new Response(JSON.stringify({ CompanyInfo: { CompanyName: "Example Co" } }));
+      return new Response(JSON.stringify({ QueryResponse: u.includes("from Account") ? { Account: [{ Id: "7" }] } : {} }));
+    });
+    const { checkConnection } = await import("@/lib/qbo");
+    expect(await checkConnection(db)).toEqual({ company: "Example Co", missing: ['product/service "Construction"'] });
+    expect(new Set(methods)).toEqual(new Set(["GET"]));
+  });
+});

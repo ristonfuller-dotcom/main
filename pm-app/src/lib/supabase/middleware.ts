@@ -1,8 +1,9 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
+// /privacy and /terms are plain pages anyone may read (Intuit checks them for the QuickBooks link).
 // /mcp, /oauth and /.well-known check their own sign-in (tokens, or the Allow screen).
-const PUBLIC_PATHS = ["/login", "/auth", "/mcp", "/oauth", "/.well-known"];
+const PUBLIC_PATHS = ["/login", "/auth", "/mcp", "/oauth", "/.well-known", "/privacy", "/terms"];
 
 /** Refreshes the login session on every request and sends signed-out people to /login. */
 export async function updateSession(request: NextRequest) {
