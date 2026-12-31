@@ -18,9 +18,11 @@ export type PlanItem = {
   basis: Basis;
   /** Worth its own line on the checklist every bidder answers. */
   checklist: boolean;
+  /** The smaller pieces rolled into this line, for staff to check. Subs don't see them. Older readings have none. */
+  detail?: string[];
 };
-export type PlanTrade = { trade: string; title: string; summary: string; items: PlanItem[]; gaps: string[] };
-export type PlanResult = { sheets: Sheet[]; missing: { sheet: string; why: string }[]; questions: string[]; trades: PlanTrade[] };
+export type PlanTrade = { trade: string; title: string; summary: string; items: PlanItem[]; gaps: string[]; /** Code rules, coordination and "verify" reminders: one line in the package. */ notes?: string[] };
+export type PlanResult = { sheets: Sheet[]; missing: { sheet: string; why: string }[]; questions: string[]; trades: PlanTrade[]; /** Overall sizes printed on the plans, for the top of every package. */ sizes?: string[] };
 
 const str = { type: "string" } as const;
 const obj = <P extends Record<string, unknown>>(properties: P) => ({ type: "object", properties, required: Object.keys(properties), additionalProperties: false }) as const;
@@ -28,6 +30,7 @@ const list = <T>(items: T) => ({ type: "array", items }) as const;
 
 export const PLAN_SCHEMA = obj({
   sheets: list(obj({ file: { type: "integer" }, page: { type: "integer" }, number: str, title: str, readable: { type: "string", enum: ["yes", "partly", "no"] } })),
+  sizes: list(obj({ text: str, sheets: list(str) })),
   missing: list(obj({ sheet: str, why: str })),
   questions: list(str),
   trades: list(
@@ -35,7 +38,8 @@ export const PLAN_SCHEMA = obj({
       trade: str,
       title: str,
       summary: str,
-      items: list(obj({ text: str, sheets: list(str), quantity: str, basis: { type: "string", enum: ["printed", "counted", "not_shown", "none"] }, checklist: { type: "boolean" } })),
+      items: list(obj({ text: str, sheets: list(str), quantity: str, basis: { type: "string", enum: ["printed", "counted", "not_shown", "none"] }, checklist: { type: "boolean" }, detail: list(str) })),
+      notes: list(str),
       gaps: list(str),
     }),
   ),
@@ -48,16 +52,22 @@ First go through every page of every file and list the sheets: file number, page
 Then write one draft per trade that has work on these plans.
 - Trade names: use one from this list when it fits: ${TRADES.map((t) => t.trade).join(", ")}. Work that fits none of them gets a short new trade name, such as Demolition.
 - Put each piece of work under one trade only. Where two trades meet (blocking, fire caulking, flashing, trenching, equipment hookups), choose the usual one and say so in the item, so nobody is paid twice and nothing is left out.
-- On a remodel or addition, only new, changed or removed work goes in. Existing work that stays is not scope. Say "existing" where it matters.
+- On a remodel or addition, only new, changed or removed work goes in. Existing work that stays is not scope. Say "existing" where it matters. Before you include a room, check which side of the new/existing line it is on.
 - Include work written in notes, schedules, details and assemblies, not only what is drawn.
 
-Each item is one short line a sub can price: what the work is, the material, size, rating or spec the plans give, and where it is.
+Keep it short. A sub should read a trade in under a minute. Aim for 5 to 8 items per trade, fewer for a small trade, and more only when the work truly can't be combined.
+Each item is one line, about 30 words at most, that a sub would put its own price on: what the work is, the material, size, rating or spec the plans give, and where it is.
+- Combine small pieces of the same work in the same place into one item. Everything for the entry covers in one trade is one item, not four.
+- Never drop what protects the price: counts, fire ratings, work that is excluded or belongs to another trade, and anything unusual stays in the item's text.
+- "detail" holds the pieces you combined, one short phrase each with its sheet number, so the contractor can check nothing was lost. Leave it empty when there was nothing to combine.
+- "notes" is per trade, for things that aren't priced by themselves: code editions, "verify on site", coordination, record drawings. At most 4, a few words each. Never put priced work here.
 - "sheets" holds the sheet numbers it came from, written exactly as in your sheet list. Every item needs at least one. Never cite a sheet you were not given.
 - Quantities: "printed" when the number or size is written on a sheet (a schedule count, a dimension, a square footage). "counted" when you counted marks or symbols on a drawing yourself. "not_shown" when a bidder needs a quantity and the plans don't give one: leave "quantity" empty. "none" when no quantity applies.
 - Never scale a drawing, work out an area or length, or estimate a quantity. If you are unsure of a count, use "not_shown". Put quantities in "quantity" with the unit ("12 doors"), not in "text".
-- "checklist": true for at most 6 items per trade that bidders often leave out or that two trades might both assume the other has.
+- "checklist": true for at most 3 items per trade that bidders often leave out or that two trades might both assume the other has.
 
-"gaps" are things this trade needs to know or price that these plans don't show, one short line each: missing sizes, finishes "by others", work that points to a sheet you don't have. Don't fill them in from general knowledge.
+"gaps" are things this trade needs to know or price that these plans don't show, one short line each: missing sizes, finishes "by others", work that points to a sheet you don't have. Don't fill them in from general knowledge. At most 4 per trade, only the ones that change the price, and don't repeat one that is already in "questions" or "missing".
+"sizes" are the overall sizes printed on the plans that most bidders start from: total and new floor area, outside dimensions, wall and parapet heights. At most 5, copied as printed with their sheets. Never work one out.
 "summary" is one or two plain sentences saying what this trade is doing on this job.
 "missing" lists sheets the drawing index or a note refers to that are not in the files, and what that leaves open.
 "questions" are conflicts or unclear things to ask the designer, naming the sheets. At most 10, the most costly first.
@@ -104,25 +114,35 @@ export function readPlanResult(raw: unknown, fileCount: number): PlanResult {
           quantity: basis === "printed" || basis === "counted" ? quantity : "",
           basis,
           checklist: i.checklist === true,
+          detail: strings(i.detail, 20, 300),
         };
       })
       .filter((i) => i.text);
     const gaps = strings(t.gaps, 20, 300);
+    const notes = strings(t.notes, 8, 200).map((n) => n.replace(/[.;,]+$/, ""));
     if (!items.length && !gaps.length) continue;
     const key = tradeKey(known?.trade ?? said);
     const have = trades.get(key);
     if (have) {
       have.items.push(...items);
       have.gaps = [...new Set([...have.gaps, ...gaps])];
+      have.notes = [...new Set([...(have.notes ?? []), ...notes])];
     } else {
-      trades.set(key, { trade: known?.trade ?? said, title: known?.title ?? (clean(t.title, 80) || said), summary: clean(t.summary, 500), items, gaps });
+      trades.set(key, { trade: known?.trade ?? said, title: known?.title ?? (clean(t.title, 80) || said), summary: clean(t.summary, 500), items, gaps, notes });
     }
   }
   const order = (t: PlanTrade) => {
     const i = TRADES.findIndex((x) => x.trade === t.trade);
     return i < 0 ? -1 : i; // Demolition and other extras come first.
   };
+  // A size with no sheet behind it isn't passed on.
+  const sizes = arr(r.sizes).slice(0, 5).flatMap((s) => {
+    const from = strings(s.sheets, 6, 40).flatMap((n) => byKey.get(sheetKey(n)) ?? []);
+    const said = clean(s.text, 160).replace(/[.;,]+$/, "");
+    return said && from.length ? [`${said} (${[...new Set(from)].join(", ")})`] : [];
+  });
   return {
+    sizes,
     sheets,
     missing: arr(r.missing).slice(0, 60).map((m) => ({ sheet: clean(m.sheet, 80), why: clean(m.why, 300) })).filter((m) => m.sheet),
     questions: strings(r.questions, 10, 400),
@@ -134,10 +154,9 @@ export function readPlanResult(raw: unknown, fileCount: number): PlanResult {
 export function itemLine(i: PlanItem): string {
   const sheets = i.sheets.length ? ` (${i.sheets.join(", ")})` : "";
   const qty =
-    i.basis === "printed" ? `: ${i.quantity} per plans`
-    : i.basis === "counted" ? `: ${i.quantity}, counted off the drawing, bidder to confirm`
-    : i.basis === "not_shown" ? ": quantity not on the plans, bidder to measure"
-    : "";
+    i.basis === "printed" ? `: ${i.quantity}`
+    : i.basis === "counted" ? `: ${i.quantity}, counted, please confirm`
+    : ""; // Said once, at the top of the list.
   return `${i.text}${qty}${sheets}`;
 }
 
@@ -145,11 +164,13 @@ export function itemLine(i: PlanItem): string {
 export const needsLook = (i: PlanItem) => i.sheets.length === 0;
 
 /** The package's "What's included", in the plain-text shape subs already see. */
-export function packageText(summary: string, items: string[], gaps: string[], past: string[] = []): string {
+export function packageText({ summary, items, gaps, past = [], notes = "", sizes = "" }: { summary: string; items: string[]; gaps: string[]; past?: string[]; notes?: string; sizes?: string }): string {
   return [
     summary.trim(),
-    items.length ? `From the plans:\n${items.map((i) => `- ${i}`).join("\n")}` : "",
+    sizes ? `Building sizes on the plans: ${sizes}` : "",
+    items.length ? `From the plans (measure your own quantities unless one is given):\n${items.map((i) => `- ${i}`).join("\n")}` : "",
     past.length ? `Also include:\n${past.map((i) => `- ${i}`).join("\n")}` : "",
+    notes ? `Notes: ${notes}` : "",
     gaps.length ? `Not shown on the plans:\n${gaps.map((g) => `- ${g}`).join("\n")}` : "",
   ]
     .filter(Boolean)
