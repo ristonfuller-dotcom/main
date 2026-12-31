@@ -11,6 +11,7 @@ type Res = { data: unknown[] | null; error: { message: string } | null };
 /** A stand-in for the database: each table answers with a fixed result and records inserts. */
 function fakeDb(tables: Record<string, Res>, inserts: unknown[] = []) {
   return {
+    rpc: async () => ({ data: { connected: false }, error: null }),
     from(table: string) {
       const res = tables[table] ?? { data: [], error: null };
       const q: Record<string, unknown> = {};
@@ -91,7 +92,7 @@ describe("QuickBooks never makes the same thing twice", () => {
 });
 
 describe("Sending a bill when it's approved", () => {
-  const world = (on: boolean) => {
+  const world = (on: boolean, jobs = ["p1"]) => {
     const posts: string[] = [];
     const accounts: (string | null)[] = [];
     const links: Record<string, unknown>[] = [];
@@ -103,7 +104,7 @@ describe("Sending a bill when it's approved", () => {
     }) as unknown as { from: (t: string) => Record<string, unknown>; rpc?: unknown };
     const from = db.from.bind(db);
     db.from = (t) => Object.assign(from(t), { upsert: (row: Record<string, unknown>) => (links.push(row), Promise.resolve({ error: null })) });
-    db.rpc = async () => ({ data: { connected: true, auto_send_bills: on } });
+    db.rpc = async () => ({ data: { connected: true, auto_send_bills: on, job_ids: jobs } });
     vi.mocked(qboConfig).mockReturnValue({ sandbox: false } as never);
     vi.mocked(qboClient).mockResolvedValue({
       conn: { expense_account: "Subs" },
@@ -124,6 +125,21 @@ describe("Sending a bill when it's approved", () => {
     expect(on.posts).toEqual(["/bill"]);
     expect(on.accounts).toEqual(["Electrical"]);
     expect(on.links).toMatchObject([{ local_id: "a", qbo_id: "55" }]);
+  });
+
+  it("leaves a job alone until the owner picks it for QuickBooks", async () => {
+    for (const jobs of [[], ["another job"]]) {
+      const w = world(true, jobs);
+      expect(await gatherBills(w.db, true)).toEqual([]);
+      expect((await autoSendBills(w.db, ["a"], true))?.note).toMatch(/isn't picked/);
+      expect(w.posts).toEqual([]);
+    }
+  });
+
+  it("sends nothing when it can't read which jobs were picked", async () => {
+    const w = world(true) as unknown as { db: { rpc: unknown } };
+    w.db.rpc = async () => ({ data: null, error: { message: "timeout" } });
+    await expect(gatherBills(w.db as never, true)).rejects.toThrow(/which jobs/);
   });
 
   it("sends nothing to a practice company or for crew", async () => {

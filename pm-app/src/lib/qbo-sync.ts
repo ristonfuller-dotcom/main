@@ -34,15 +34,29 @@ async function synced(supabase: DB, entity: string): Promise<Set<string>> {
   return new Set(data.filter((r) => r.qbo_id).map((r) => r.local_id as string));
 }
 
+/**
+ * Which jobs go to QuickBooks: the ones the owner picked in Settings, so a job still in
+ * Yardi isn't entered twice. With no connection the CSV files hold every job, as before.
+ */
+async function goesToQuickBooks(supabase: DB): Promise<(projectId: unknown) => boolean> {
+  const { data, error } = await supabase.rpc("qbo_status");
+  if (error) throw new Error(`Couldn't read which jobs go to QuickBooks: ${error.message}`);
+  const st = data as { connected?: boolean; job_ids?: string[] } | null;
+  if (!st?.connected) return () => true;
+  const picked = new Set(st.job_ids ?? []);
+  return (id) => picked.has(id as string);
+}
+
 /** Approved or paid sub invoices, as bills. */
 export async function gatherBills(supabase: DB, onlyUnsent: boolean): Promise<(BillInput & { id: string; unresolved: boolean; tradeAccount: string | null })[]> {
-  const [invRes, subsRes, projectsRes, contractsRes, scopesRes, done] = await Promise.all([
+  const [invRes, subsRes, projectsRes, contractsRes, scopesRes, done, goes] = await Promise.all([
     supabase.from("sub_invoices").select("*").in("status", ["approved", "paid"]).order("invoice_date"),
     supabase.from("subs").select("id, name, trade"),
     supabase.from("projects").select("id, name, client_id"),
     supabase.from("subcontracts").select("id, title, scope_id"),
     supabase.from("scopes").select("id, trade"),
     onlyUnsent ? synced(supabase, "sub_invoice") : Promise.resolve(new Set<string>()),
+    goesToQuickBooks(supabase),
   ]);
   // Names become the QuickBooks vendor and job: a failed read must not send a bill to "Unknown sub".
   const invs = must(invRes, "sub invoices");
@@ -57,7 +71,7 @@ export async function gatherBills(supabase: DB, onlyUnsent: boolean): Promise<(B
   const clientOf = await clientNames(supabase, projects);
   const title = new Map(contracts.map((c) => [c.id as string, c.title as string]));
   return invs
-    .filter((i) => !done.has(i.id as string))
+    .filter((i) => !done.has(i.id as string) && goes(i.project_id))
     .map((i) => ({
       id: i.id as string,
       unresolved: !sub.has(i.sub_id as string) || !job.has(i.project_id as string),
@@ -81,13 +95,14 @@ export async function gatherBills(supabase: DB, onlyUnsent: boolean): Promise<(B
 
 /** Sent or paid client invoices. */
 export async function gatherInvoices(supabase: DB, onlyUnsent: boolean): Promise<(InvoiceInput & { id: string; unresolved: boolean })[]> {
-  const [invRes, projectsRes, clientsRes, done] = await Promise.all([
+  const [invRes, projectsRes, clientsRes, done, goes] = await Promise.all([
     supabase.from("client_invoices").select("*").in("status", ["sent", "paid"]).order("invoice_date"),
     supabase.from("projects").select("id, name, number, client_id"),
     supabase.from("clients").select("id, name"),
     onlyUnsent ? synced(supabase, "client_invoice") : Promise.resolve(new Set<string>()),
+    goesToQuickBooks(supabase),
   ]);
-  const list = must(invRes, "client invoices").filter((i) => !done.has(i.id as string));
+  const list = must(invRes, "client invoices").filter((i) => !done.has(i.id as string) && goes(i.project_id));
   const ids = list.map((i) => i.id as string);
   // An invoice must never go out with its lines missing.
   const lines = ids.length
@@ -126,11 +141,10 @@ async function record(supabase: DB, entity: string, localId: string, qboId: stri
 const unlinked = (what: string, qboId: string, why: string) =>
   `${what} was made in QuickBooks (#${qboId}) but Job Manager couldn't mark it sent (${why}). Sending stopped so nothing is made twice. Check QuickBooks before sending again.`;
 
-/** Sends approved bills not sent yet: all of them, or only the ones in `only`. `stopped` means don't send anything more. */
-async function sendBills(supabase: DB, qb: Awaited<ReturnType<typeof qboClient>>, only?: string[]): Promise<{ bills: number; errors: string[]; stopped: boolean }> {
+/** Sends these approved bills. `stopped` means don't send anything more. */
+async function sendBills(supabase: DB, qb: Awaited<ReturnType<typeof qboClient>>, billList: Awaited<ReturnType<typeof gatherBills>>): Promise<{ bills: number; errors: string[]; stopped: boolean }> {
   const errors: string[] = [];
   let bills = 0;
-  const billList = (await gatherBills(supabase, true)).filter((b) => !only || only.includes(b.id));
   if (billList.length) {
     for (const b of billList) {
       if (b.unresolved) {
@@ -171,9 +185,11 @@ export async function autoSendBills(supabase: DB, ids: string[], isOwner: boolea
     if (!config || config.sandbox || !ids.length) return null;
     const { data } = await supabase.rpc("qbo_status");
     if (!(data as { auto_send_bills?: boolean } | null)?.auto_send_bills) return null;
+    const bills = (await gatherBills(supabase, true)).filter((b) => ids.includes(b.id));
+    if (!bills.length) return { ok: true, note: "Not sent to QuickBooks: this job isn't picked in Settings." };
     // Only an owner may use the saved QuickBooks sign-in.
     if (!isOwner) return { ok: true, note: "An owner still needs to send it to QuickBooks from Bills." };
-    const r = await sendBills(supabase, await qboClient(supabase), ids);
+    const r = await sendBills(supabase, await qboClient(supabase), bills);
     if (r.errors.length) return { ok: false, note: `Approved, but it didn't all reach QuickBooks: ${r.errors.slice(0, 2).join(" · ")}` };
     return { ok: true, note: r.bills === 1 ? "Sent to QuickBooks." : `Sent ${r.bills} bills to QuickBooks.` };
   } catch (e) {
@@ -191,7 +207,7 @@ export async function sentToQuickBooks(supabase: DB, id: string): Promise<string
 /** Sends everything not sent yet. Returns counts and the first error, if any. */
 export async function sendAllToQuickBooks(supabase: DB): Promise<{ bills: number; invoices: number; errors: string[]; paidBills: number; paidInvoices: number }> {
   const qb = await qboClient(supabase);
-  const sent = await sendBills(supabase, qb);
+  const sent = await sendBills(supabase, qb, await gatherBills(supabase, true));
   const { bills, errors } = sent;
   if (sent.stopped) return { bills, invoices: 0, errors, paidBills: 0, paidInvoices: 0 };
 
