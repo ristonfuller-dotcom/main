@@ -4,7 +4,7 @@ import { gatherBills, gatherInvoices } from "@/lib/qbo-sync";
 import { date } from "@/lib/format";
 import { checkQbo, disconnectQbo, markExportedAsSent, saveQboSettings, sendToQuickBooks } from "./qbo-actions";
 
-type Status = { connected: boolean; realm_id?: string; connected_at?: string; expense_account?: string; income_item?: string; refresh_expires_at?: string; auto_send_bills?: boolean };
+type Status = { connected: boolean; connected_at?: string; expense_account?: string; income_item?: string; refresh_expires_at?: string; auto_send_bills?: boolean };
 
 export async function QuickBooksSection({ isOwner, params }: { isOwner: boolean; params: Record<string, string | undefined> }) {
   const supabase = await createClient();
@@ -54,7 +54,7 @@ export async function QuickBooksSection({ isOwner, params }: { isOwner: boolean;
       {st.connected ? (
         <>
           <p className="small muted" style={{ margin: 0 }}>
-            Connected {date(st.connected_at)} (company {st.realm_id}). Automatic sending is {st.auto_send_bills ? "on" : "off"}.
+            Connected {date(st.connected_at)}. Automatic sending is {st.auto_send_bills ? "on" : "off"}.
             {st.refresh_expires_at ? ` Reconnect before ${date(st.refresh_expires_at)}.` : ""}
           </p>
           {isOwner && (

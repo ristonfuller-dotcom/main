@@ -10,6 +10,6 @@ export async function GET() {
   const profile = await getProfile();
   if (profile?.role !== "owner" || !qboConfig()) return await redirectTo("/settings?qbo=unavailable", 307);
   const state = randomBytes(16).toString("hex");
-  (await cookies()).set("qbo_state", state, { httpOnly: true, sameSite: "lax", path: "/qbo", maxAge: 600 });
+  (await cookies()).set("qbo_state", state, { httpOnly: true, sameSite: "lax", path: "/qbo", maxAge: 600, secure: process.env.PM_ONLINE === "1" });
   return NextResponse.redirect(authorizeUrl(state));
 }
