@@ -129,6 +129,27 @@ export async function dumpBackup(): Promise<Blob> {
 }
 
 /**
+ * The backup format cuts paths off at 99 characters, so uploads with long names
+ * come back with the end of the name missing. The database has every full name,
+ * and the unique id at the front of a file name is never cut, so match on those.
+ */
+async function reconnectCutNames(db: PGlite, dir: string) {
+  const has = await db.query<{ ok: boolean }>("select to_regclass('public.documents') is not null as ok");
+  if (!has.rows[0]?.ok) return;
+  const base = path.join(dir, "files");
+  const { rows } = await db.query<{ storage_path: string }>("select storage_path from public.documents");
+  for (const { storage_path } of rows) {
+    const full = path.join(base, storage_path);
+    if (!full.startsWith(base + path.sep) || fs.existsSync(full)) continue;
+    const folder = path.dirname(full);
+    const name = path.basename(full);
+    if (!fs.existsSync(folder)) continue;
+    const cut = fs.readdirSync(folder).find((f) => f.length > 36 && f.startsWith(name.slice(0, 36)) && name.startsWith(f));
+    if (cut) fs.renameSync(path.join(folder, cut), full);
+  }
+}
+
+/**
  * Replace everything with a backup. The backup is opened and checked in a new
  * folder first; the current data is renamed (never deleted) to
  * "<folder>-before-restore-<time>" so it can be put back by hand.
@@ -146,7 +167,11 @@ export async function restoreBackup(backup: Blob): Promise<{ keptAt: string }> {
     await check.close().catch(() => {});
     throw new Error("That file isn't a Job Manager backup.");
   }
-  await check.close();
+  try {
+    await reconnectCutNames(check, incoming);
+  } finally {
+    await check.close();
+  }
 
   const current = holder.__pmLocalDb!.db;
   holder.__pmLocalDb!.db = undefined;
