@@ -873,7 +873,7 @@ form[aria-busy="true"] button, form[aria-busy="true"] .btn { opacity: 0.6; curso
 .bid-check td { position: relative; }
 .bid-check .tap { display: inline-block; margin: 0; }
 .bid-check .tap::after { content: ""; position: absolute; inset: 0; cursor: pointer; }
-.bid-check input[inputmode] { position: relative; z-index: 1; }
+.bid-check input { position: relative; z-index: 1; }
 
 /* Invoice tables: the buttons on the right must fit on a laptop. */
 .invoice-table .badge { white-space: normal; }
