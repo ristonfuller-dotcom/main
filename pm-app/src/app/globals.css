@@ -839,3 +839,13 @@ form[aria-busy="true"] button, form[aria-busy="true"] .btn { opacity: 0.6; curso
   .todo-filters form { width: 100%; flex-wrap: nowrap; }
 }
 @media print { .todo-buttons, .todo-filters, .quick-add { display: none; } }
+
+/* Ballpark: scan plans, look up the lot, and where each answer came from */
+.fill-in { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 0.75rem; align-items: start; }
+.answer { display: flex; flex-direction: column; gap: 0.3rem; min-width: 0; }
+.from { border-left: 3px solid var(--good); padding-left: 0.45rem; color: var(--text); overflow-wrap: anywhere; }
+.from.check, .from.differs { border-left-color: var(--gold); }
+.site-lines { margin: 0; display: grid; gap: 0.3rem; }
+.site-lines > div { display: grid; grid-template-columns: minmax(6rem, 22%) 1fr; gap: 0.5rem; align-items: baseline; }
+.site-lines dt { color: var(--muted); font-size: 0.85rem; }
+.site-lines dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }

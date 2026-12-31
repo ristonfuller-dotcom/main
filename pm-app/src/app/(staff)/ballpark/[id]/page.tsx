@@ -1,8 +1,10 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { aiEnabled } from "@/lib/ai-writeup";
 import { answered, ballpark, closestJobs, COUNTED } from "@/lib/ballpark";
 import { loadBallpark } from "@/lib/ballpark-load";
 import { roughDollars, wholeDollars } from "@/lib/format";
+import { hasSite, readSite, siteCautions } from "@/lib/site";
 import { createClient } from "@/lib/supabase/server";
 import { deleteBuilding } from "../actions";
 import { Questionnaire } from "../Questionnaire";
@@ -28,7 +30,8 @@ export default async function BuildingPage({ params, searchParams }: { params: P
       name={b.name}
       projectId={b.projectId}
       facts={b.facts}
-      jobs={jobs.filter((j) => !taken.has(j.id)).map((j) => ({ id: j.id, name: j.name }))}
+      jobs={jobs.filter((j) => !taken.has(j.id)).map((j) => ({ id: j.id, name: j.name, address: j.address }))}
+      canScan={aiEnabled()}
     />
   );
 
@@ -44,6 +47,8 @@ export default async function BuildingPage({ params, searchParams }: { params: P
   const r = ballpark(b.facts, using, up);
   const names = using.map((p) => p.job.name).join(" and ");
   const sf = Number(b.facts.square_feet ?? 0);
+  const site = readSite(b.facts.site);
+  const watch = [...siteCautions(site, b.facts), ...r.cautions];
 
   const priceFrom = (
     <form className="card stack" method="get" style={{ margin: "1rem 0" }}>
@@ -166,11 +171,11 @@ export default async function BuildingPage({ params, searchParams }: { params: P
             ) : null}
           </div>
 
-          {r.cautions.length || r.leftOut.length ? (
+          {watch.length || r.leftOut.length ? (
             <>
               <h2>Watch for</h2>
               <ul className="card" style={{ paddingLeft: "2rem" }}>
-                {r.cautions.map((c) => (
+                {watch.map((c) => (
                   <li key={c}>{c}</li>
                 ))}
                 {r.leftOut.map((l) => (
@@ -242,7 +247,7 @@ export default async function BuildingPage({ params, searchParams }: { params: P
         </>
       )}
 
-      <h2 id="questions">The questions</h2>
+      <h2 id="questions">{hasSite(site) ? "The lot and the questions" : "The questions"}</h2>
       {questionnaire}
       <details style={{ marginTop: "1.5rem" }}>
         <summary className="small muted">Delete these answers</summary>

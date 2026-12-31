@@ -5,7 +5,7 @@ import { canPrice, factsForJob, type Facts, type PastBuilding } from "./ballpark
 
 type DB = Awaited<ReturnType<typeof createClient>>;
 type Row = { id: string; name: string; project_id: string | null; facts: Facts | null };
-type Job = { id: string; name: string; status: string; project_type: string | null; square_feet: number | null; units: number | null };
+type Job = { id: string; name: string; status: string; address: string | null; project_type: string | null; square_feet: number | null; units: number | null };
 
 export type Building = { id: string; name: string; projectId: string | null; facts: Facts };
 
@@ -13,7 +13,7 @@ export type Building = { id: string; name: string; projectId: string | null; fac
 export async function loadBallpark(supabase: DB): Promise<{ buildings: Building[]; jobs: Job[]; past: PastBuilding[] }> {
   const [saved, projects, { all }] = await Promise.all([
     supabase.from("building_facts").select("id, name, project_id, facts").order("created_at", { ascending: false }),
-    supabase.from("projects").select("id, name, status, project_type, square_feet, units").neq("status", "lost").order("number", { ascending: false }),
+    supabase.from("projects").select("id, name, status, address, project_type, square_feet, units").neq("status", "lost").order("number", { ascending: false }),
     loadHistory(supabase, { expected: true }),
   ]);
   // Without these the page would show a wrong number, so stop instead.

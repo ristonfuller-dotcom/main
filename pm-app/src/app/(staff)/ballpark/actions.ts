@@ -5,6 +5,8 @@ import { redirect } from "next/navigation";
 import { requireStaff } from "@/lib/auth";
 import { readFacts } from "@/lib/ballpark";
 import { text } from "@/lib/form";
+import { hasSite, readSite, type LotReport } from "@/lib/site";
+import { findLots, LookupError, lookUpLot, type LotMatch } from "@/lib/site-lookup";
 import { createClient } from "@/lib/supabase/server";
 
 export type SaveState = { error?: string };
@@ -15,6 +17,9 @@ export async function saveBuilding(_prev: SaveState, fd: FormData): Promise<Save
   const id = text(fd, "id");
   const projectId = text(fd, "project_id");
   const { facts, problems } = readFacts((k) => fd.get(k));
+  // What the maps and the site plan said about the lot is kept with the answers, as text.
+  const site = readSite(fd.get("site"));
+  if (hasSite(site)) facts.site = JSON.stringify(site);
   const supabase = await createClient();
 
   let name = text(fd, "name");
@@ -56,4 +61,35 @@ export async function deleteBuilding(fd: FormData) {
   const { error } = await supabase.from("building_facts").delete().eq("id", id);
   revalidatePath("/ballpark");
   redirect(error ? `/ballpark/${id}?error=${encodeURIComponent(error.message)}` : "/ballpark?deleted=1");
+}
+
+export type LotState = { error?: string; matches?: LotMatch[]; lot?: LotReport };
+
+/** Look a lot up on public maps by its address or tax account number. Saves nothing: the page shows it, and Save keeps it. */
+export async function findLot(typed: string): Promise<LotState> {
+  await requireStaff();
+  try {
+    const matches = await findLots(String(typed ?? "").slice(0, 120));
+    if (!matches.length) return { error: "The borough has no lot at that address. Check the spelling, or use the tax account number." };
+    if (matches.length > 1) return { matches };
+    return { lot: await lookUpLot(matches[0].account, matches[0].label) };
+  } catch (e) {
+    return { error: lotProblem(e) };
+  }
+}
+
+/** The one picked from several matches. */
+export async function pickLot(account: string, label: string): Promise<LotState> {
+  await requireStaff();
+  try {
+    return { lot: await lookUpLot(String(account ?? ""), String(label ?? "")) };
+  } catch (e) {
+    return { error: lotProblem(e) };
+  }
+}
+
+function lotProblem(e: unknown): string {
+  if (e instanceof LookupError) return e.message;
+  console.error("[lot-lookup]", e);
+  return "The lookup hit a problem. Try again in a minute.";
 }
