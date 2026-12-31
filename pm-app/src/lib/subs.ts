@@ -1,5 +1,5 @@
 import { achArrivesBy } from "./ach";
-import type { SplitPart } from "./bill-split";
+import type { SplitNote, SplitPart } from "./bill-split";
 import { round2 } from "./estimate-math";
 
 export type SubInvoice = {
@@ -36,8 +36,12 @@ export type SubInvoice = {
   /** Extra work taken off this bill when it was approved, and why. */
   extra_denied_amount?: number | null;
   extra_denied_reason?: string | null;
+  /** Which trade the extra work is in, on a contract with a price for each trade. */
+  extra_account?: string | null;
   /** The bill's parts by trade. Null = all the contract's own trade. */
   split?: SplitPart[] | null;
+  /** Where a new bill's split came from and what to check. Null once the office saves its own. */
+  split_note?: SplitNote | null;
 };
 
 /** Extra work a sub asked about before billing it. */
@@ -76,6 +80,8 @@ export type Subcontract = {
   start_date?: string | null;
   finish_date?: string | null;
   special_terms?: string | null;
+  /** Each trade's price, on a contract that covers several. */
+  trade_prices?: SplitPart[] | null;
 };
 
 /** Does this contract still need the sub's signature? */
