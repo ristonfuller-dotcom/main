@@ -20,8 +20,8 @@ export const RESERVE_CENTS = Math.ceil(MAX_QUESTION_CENTS + MAX_SPOKEN_CHARS * S
 
 export type Claim = { ok: true; id: string } | { ok: false; reason: string };
 
-/** Take one question from today's allowance, or say why not. */
-export async function claimQuestion(userId: string, how: "voice" | "typed" | "briefing"): Promise<Claim> {
+/** Take one question from today's allowance, or say why not. holdCents is the most it could cost. */
+export async function claimQuestion(userId: string, how: "voice" | "typed" | "briefing" | "plans", holdCents = RESERVE_CENTS): Promise<Claim> {
   return asAdmin((db) =>
     db.transaction(async (tx) => {
       await tx.query("select pg_advisory_xact_lock(hashtextextended('jarvis:' || $1::text, 0))", [userId]);
@@ -35,10 +35,14 @@ export async function claimQuestion(userId: string, how: "voice" | "typed" | "br
       const today = rows[0]?.today ?? 0;
       const month = Number(rows[0]?.month_cents ?? 0);
       if (today >= dailyLimit()) return { ok: false as const, reason: `That's ${dailyLimit()} questions today, Jarvis's daily limit. Ask again tomorrow.` };
-      if (month + RESERVE_CENTS > monthlyCapCents()) {
+      if (month + holdCents > monthlyCapCents()) {
+        const cap = `$${(monthlyCapCents() / 100).toFixed(0)}`;
+        if (how === "plans") {
+          return { ok: false as const, reason: `Reading plans shares Jarvis's ${cap} monthly AI cap. $${(month / 100).toFixed(2)} is used, and a reading needs $${(holdCents / 100).toFixed(2)} free to start. It resets on the 1st.` };
+        }
         return { ok: false as const, reason: `Jarvis has reached this month's spending cap ($${(monthlyCapCents() / 100).toFixed(0)}). It resets on the 1st.` };
       }
-      const ins = await tx.query<{ id: string }>("insert into public.jarvis_questions (user_id, how, cost_cents) values ($1, $2, $3) returning id", [userId, how, RESERVE_CENTS]);
+      const ins = await tx.query<{ id: string }>("insert into public.jarvis_questions (user_id, how, cost_cents) values ($1, $2, $3) returning id", [userId, how, holdCents]);
       return { ok: true as const, id: ins.rows[0].id };
     }),
   );
