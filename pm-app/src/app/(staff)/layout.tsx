@@ -114,6 +114,7 @@ export default async function StaffLayout({
     { href: "/ballpark", label: "Ballpark a building" },
     { href: "/bid-helper", label: "Bid helper ($/sf)" },
     { href: "/vendors", label: "Vendor ledgers" },
+    { href: "/quickbooks-costs", label: "QuickBooks costs" },
     { href: "/schedule/history", label: "Schedule history" },
     { href: "/wind", label: "Wind" },
     { href: "/subs/paperwork", label: "Sub paperwork report" },
