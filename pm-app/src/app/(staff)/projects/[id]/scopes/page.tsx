@@ -20,7 +20,7 @@ export default async function ScopesPage({ params, searchParams }: { params: Pro
   const supabase = await createClient();
   const { data: project } = await supabase.from("projects").select("id, name, number, square_feet").eq("id", id).maybeSingle();
   if (!project) notFound();
-  const [{ data: scopes }, { data: lines }, { data: subs }, { data: contracts }, { data: invoices }, { data: jobDocs }, { data: otherJobs }] = await Promise.all([
+  const [{ data: scopes }, { data: lines }, { data: subs }, { data: contracts }, { data: invoices }, { data: jobDocs }, { data: otherJobs }, { data: planReads }] = await Promise.all([
     supabase.from("scopes").select("id, title, trade, status, bid_due, budget_line_id").eq("project_id", id).order("created_at"),
     supabase.from("budget_lines").select("id, name, category, budgeted_cost").eq("project_id", id).order("sort"),
     supabase.from("subs").select("id, name, trade").order("name"),
@@ -28,6 +28,7 @@ export default async function ScopesPage({ params, searchParams }: { params: Pro
     supabase.from("sub_invoices").select("*").eq("project_id", id).order("invoice_date", { ascending: false }),
     supabase.from("documents").select("id, file_name, size_bytes").eq("project_id", id).eq("doc_kind", "bid_doc").is("scope_id", null).order("created_at"),
     supabase.from("projects").select("id, name").neq("id", id).order("created_at", { ascending: false }),
+    supabase.from("plan_reads").select("status").eq("project_id", id).order("created_at", { ascending: false }).limit(1),
   ]);
   const scopeList = (scopes ?? []) as Scope[];
   const scopeIds = scopeList.map((s) => s.id);
@@ -49,6 +50,7 @@ export default async function ScopesPage({ params, searchParams }: { params: Pro
   const docs = await docsForInvoices(supabase, inv.map((i) => i.id));
   const contractTitle = new Map(cs.map((c) => [c.id, c.title]));
   const back = `/projects/${id}/scopes`;
+  const planRead = (planReads?.[0]?.status as string | undefined) ?? null;
   const sf = Number(project.square_feet) || 0;
   const perSf = (n: number | null) => (sf && n != null ? `${money(n / sf)}/sf` : "");
   const have = new Set(scopeList.map((s) => (s.trade ?? "").toLowerCase()));
@@ -97,7 +99,7 @@ export default async function ScopesPage({ params, searchParams }: { params: Pro
       )}
       <ol className="notice small" style={{ margin: "0 0 1rem", paddingLeft: "1.75rem" }}>
         <li className={scopeList.length ? "muted" : ""}><a href="#add">Add the trades</a> you need bids for. They start as drafts: nothing is sent.</li>
-        <li className={(jobDocs ?? []).length ? "muted" : ""}>Upload the plans for the whole job (below). Every invited sub will see them.</li>
+        <li className={(jobDocs ?? []).length ? "muted" : ""}>Upload the plans for the whole job (below). Every invited sub will see them. Claude can draft the trades from them.</li>
         <li>Open each trade and fill it out: what&apos;s included, your scope of work PDF, the due date, and who gets it.</li>
         <li className={scopeList.length && !drafts ? "muted" : ""}>
           Press <strong>Review and send</strong>. You see each package and who gets it, then confirm. Only then does it go out.
@@ -145,6 +147,14 @@ export default async function ScopesPage({ params, searchParams }: { params: Pro
           <button className="btn">Upload</button>
           <span className="small muted">PDFs or photos, up to 95 MB each. Pick several at once.</span>
         </form>
+        {((jobDocs ?? []).length > 0 || planRead) && (
+          <div className="row">
+            <Link className="btn" href={`${back}/from-plans`}>
+              {planRead === "reading" ? "Reading the plans…" : planRead === "ready" ? "Open the drafts from the plans" : "Draft the trades from these plans"}
+            </Link>
+            <span className="small muted">Claude reads the plans and drafts a scope for each trade, with the sheet each item is on. You check it before anything is made.</span>
+          </div>
+        )}
       </section>
 
       <h2>Trades out to bid</h2>

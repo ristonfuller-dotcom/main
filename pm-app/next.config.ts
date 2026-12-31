@@ -17,8 +17,9 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   // PGlite loads its own files at runtime; exceljs reaches for optional packages it does not need.
   serverExternalPackages: ["@electric-sql/pglite", "exceljs"],
-  // Spreadsheet imports are sent through server actions.
-  experimental: { serverActions: { bodySizeLimit: "100mb" } },
+  // Plans (up to 95 MB) and spreadsheet imports are sent through server actions. The middleware has its own limit,
+  // 10 MB unless set, and silently cuts anything bigger, so both have to be raised together.
+  experimental: { serverActions: { bodySizeLimit: "100mb" }, middlewareClientMaxBodySize: "100mb" },
   async headers() {
     return [{ source: "/((?!_next/|icon.svg|manifest.webmanifest).*)", headers: HEADERS }];
   },

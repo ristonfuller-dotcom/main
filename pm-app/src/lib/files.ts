@@ -167,6 +167,15 @@ export async function readStoredFile(supabase: DB, storagePath: string): Promise
   return Buffer.from(await data.arrayBuffer());
 }
 
+/** A stored file to send on somewhere, without loading a big plan set into memory (local mode reads it from disk as it goes). */
+export async function storedFileBlob(supabase: DB, storagePath: string, name: string, type: string): Promise<File> {
+  if (isLocalMode()) {
+    const fs = await import("fs");
+    return new File([await fs.openAsBlob(await localPath(storagePath), { type })], name, { type });
+  }
+  return new File([new Uint8Array(await readStoredFile(supabase, storagePath))], name, { type });
+}
+
 /** Deletes stored files. Tries every one; throws afterwards if any couldn't be deleted. Already gone is fine. */
 export async function removeStoredFiles(supabase: DB, storagePaths: string[]): Promise<void> {
   if (!storagePaths.length) return;
