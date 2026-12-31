@@ -1,6 +1,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { qboConfig } from "@/lib/qbo";
 import { gatherBills, gatherInvoices } from "@/lib/qbo-sync";
+import { readQboNote } from "@/lib/qbo-note";
 import { date } from "@/lib/format";
 import { checkQbo, disconnectQbo, markExportedAsSent, saveQboSettings, sendToQuickBooks } from "./qbo-actions";
 
@@ -13,6 +14,7 @@ export async function QuickBooksSection({ isOwner, params }: { isOwner: boolean;
   // A failed read shows a note here instead of breaking Settings. Sending checks again and stops on failure.
   const [bills, invoices] = await Promise.all([gatherBills(supabase, true).catch(() => null), gatherInvoices(supabase, true).catch(() => null)]);
   const unknown = !bills || !invoices;
+  const note = isOwner ? await readQboNote() : {};
   const config = qboConfig();
   const ready = !!config;
   const practice = !!config?.sandbox;
@@ -26,15 +28,15 @@ export async function QuickBooksSection({ isOwner, params }: { isOwner: boolean;
       {params.qbo === "disconnected-here" && (
         <p className="success">Disconnected here. QuickBooks didn&apos;t confirm it, so also remove Job Manager under Apps in QuickBooks.</p>
       )}
-      {params.qbo === "checked" && <p className="success">The link works. Company: <strong>{params.qbo_company}</strong>.</p>}
-      {params.qbo_missing && (
-        <p className="error">QuickBooks has no {params.qbo_missing}. Add it in QuickBooks, or type a name it does have below and press Save.</p>
+      {params.qbo === "checked" && <p className="success">The link works.{note.company ? <> Company: <strong>{note.company}</strong>.</> : null}</p>}
+      {note.missing && (
+        <p className="error">QuickBooks has no {note.missing}. Add it in QuickBooks, or type a name it does have below and press Save.</p>
       )}
       {practice && <p className="notice">Practice mode: this links to a pretend QuickBooks company. Nothing can be sent.</p>}
-      {params.qbo === "failed" && <p className="error">Connecting to QuickBooks didn&apos;t work{params.why ? `: ${params.why}` : ""}.</p>}
+      {params.qbo === "failed" && <p className="error">Connecting to QuickBooks didn&apos;t work.</p>}
       {sent && <p className="success">Sent {sent[0]} bill(s) and {sent[1]} invoice(s) to QuickBooks.{sent[2] ? ` ${sent[2]} sub invoice(s) paid in QuickBooks are now marked paid here.` : ""}{sent[3] ? ` ${sent[3]} client payment(s) recorded from QuickBooks.` : ""}</p>}
       {params.qbo_marked && <p className="success">Marked {params.qbo_marked} item(s) as entered in QuickBooks.</p>}
-      {params.qbo_error && <p className="error">{params.qbo_error}</p>}
+      {note.error && <p className="error">{note.error}</p>}
 
       <p className="small muted" style={{ margin: 0 }}>
         The Job Manager runs the jobs; QuickBooks keeps the books. Approved sub invoices go over as bills and client invoices as invoices,

@@ -133,6 +133,12 @@ const getMyList: Tool = {
     }),
 };
 
+// Intuit doesn't allow QuickBooks data to reach another company's service, and these tools answer
+// an AI. Once a bill or client invoice is in QuickBooks, whether it's been paid comes from there,
+// so the tools say only "In QuickBooks". The app's own pages still show it.
+const inQuickBooks = (entity: "sub_invoice" | "client_invoice", id: string) =>
+  `exists (select 1 from public.qbo_links l where l.entity = '${entity}' and l.local_id = ${id}::text and l.qbo_id is not null and l.qbo_id <> 'csv')`;
+
 const getNeedsAttention: Tool = {
   name: "get_needs_attention",
   title: "Needs attention",
@@ -155,14 +161,14 @@ const getNeedsAttention: Tool = {
         jobName: new Map(projects.map((p) => [p.id as string, p.name as string])),
         subName: new Map(subs.map((s) => [s.id as string, s.name as string])),
         subsLate: subsLate as { project_id: string | null }[],
-        subInvoices: await q("select id, amount, status from public.sub_invoices where status in ('submitted','approved')"),
+        subInvoices: await q(`select i.id, i.amount, i.status from public.sub_invoices i where i.status = 'submitted' or (i.status = 'approved' and not ${inQuickBooks("sub_invoice", "i.id")})`),
         extraAsks: await q("select id, amount from public.sub_extra_requests where status = 'open'"),
         selections: await q("select id, project_id, item, status, due_date from public.selections where status <> 'approved'"),
         scopes: await q("select id, project_id, title, bid_due, status from public.scopes where status = 'bidding'"),
         bids: await q("select scope_id, status from public.sub_bids where status = 'submitted'"),
         contracts: await q("select id, sub_id, project_id, title, sent_at from public.subcontracts"),
         changeOrders: await q("select id, project_id, number, title, status, sent_at from public.change_orders where status = 'sent'"),
-        clientInvoices: await q("select id, project_id, number, due_date, status from public.client_invoices where status = 'sent'"),
+        clientInvoices: await q(`select i.id, i.project_id, i.number, i.due_date, i.status from public.client_invoices i where i.status = 'sent' and not ${inQuickBooks("client_invoice", "i.id")}`),
         draws: await q("select id, project_id, number, status, submitted_at from public.draws where status = 'submitted'"),
         subs,
       });
@@ -1336,9 +1342,10 @@ const getSubs: Tool = {
       const inv = await rows(
         tx,
         `select sub_id, sum(amount) filter (where status <> 'rejected')::float8 as billed,
-                sum(amount) filter (where status = 'paid')::float8 as paid,
-                sum(amount) filter (where status in ('submitted', 'approved'))::float8 as waiting
-           from public.sub_invoices group by sub_id`,
+                sum(amount) filter (where status = 'paid' and not in_qb)::float8 as paid,
+                sum(amount) filter (where status = 'submitted' or (status = 'approved' and not in_qb))::float8 as waiting,
+                sum(amount) filter (where status in ('approved', 'paid') and in_qb)::float8 as in_quickbooks
+           from (select i.sub_id, i.amount, i.status, ${inQuickBooks("sub_invoice", "i.id")} as in_qb from public.sub_invoices i) x group by sub_id`,
       );
       const soon = (d: unknown) => typeof d === "string" && d >= today && d <= in30;
       const list = subs.map((s) => {
@@ -1364,6 +1371,7 @@ const getSubs: Tool = {
           billed: r2(Number(i?.billed ?? 0)),
           paid: r2(Number(i?.paid ?? 0)),
           waiting_to_be_paid: r2(Number(i?.waiting ?? 0)),
+          in_quickbooks: r2(Number(i?.in_quickbooks ?? 0)),
           link: link(ctx, `/subs/${s.id}`),
         };
       });
@@ -1376,11 +1384,11 @@ const getBills: Tool = {
   name: "get_bills",
   title: "Sub bills",
   description:
-    "Sub invoices (bills) from the Bills page: to approve, to pay, paid or sent back, with the sub, job, invoice number and date, amount, check number and paid date, and lien waiver status. Default: everything still open (to approve and to pay).",
+    "Sub invoices (bills) from the Bills page: to approve, to pay, paid or sent back, with the sub, job, invoice number and date, amount, check number and paid date, and lien waiver status. Default: everything still open (to approve and to pay). A bill already sent to QuickBooks shows as In QuickBooks: whether it was paid is on the Bills page, not here.",
   inputSchema: {
     type: "object",
     properties: {
-      status: { type: "string", enum: ["open", "to_approve", "to_pay", "paid", "sent_back", "all"], description: "open (default) = to approve + to pay." },
+      status: { type: "string", enum: ["open", "to_approve", "to_pay", "paid", "in_quickbooks", "sent_back", "all"], description: "open (default) = to approve + to pay." },
       job: { type: "string", description: "Only this job: number, id, or part of its name." },
       sub: { type: "string", description: "Only subs whose name contains this." },
       days: { type: "number", description: "Only bills dated in the last this many days (1 to 730)." },
@@ -1395,12 +1403,16 @@ const getBills: Tool = {
         to_approve: ["submitted"],
         to_pay: ["approved"],
         paid: ["paid"],
+        in_quickbooks: ["approved", "paid"],
         sent_back: ["rejected"],
         all: ["submitted", "approved", "paid", "rejected"],
       };
-      if (!map[status]) throw new ToolInputError("status must be open, to_approve, to_pay, paid, sent_back or all.");
+      if (!map[status]) throw new ToolInputError("status must be open, to_approve, to_pay, paid, in_quickbooks, sent_back or all.");
       const params: unknown[] = [map[status]];
+      const linked = `(i.status in ('approved', 'paid') and ${inQuickBooks("sub_invoice", "i.id")})`;
       const where = ["i.status::text = any($1::text[])"];
+      if (status === "in_quickbooks") where.push(linked);
+      else if (status !== "all") where.push(`not ${linked}`);
       const job = str(a, "job");
       if (job) where.push(`i.project_id = $${params.push((await findJob(tx, job)).id)}`);
       const sub = str(a, "sub", 80);
@@ -1409,13 +1421,15 @@ const getBills: Tool = {
       const bills = await rows(
         tx,
         `select i.id, s.name as sub, p.name as job, i.invoice_no, i.invoice_date::text as invoice_date, i.amount::float8 as amount,
-                i.status, i.paid_date::text as paid_date, i.paid_ref, i.waiver_status, i.description,
+                case when ${linked} then 'in_quickbooks' else i.status::text end as status,
+                case when not ${linked} then i.paid_date::text end as paid_date, case when not ${linked} then i.paid_ref end as paid_ref,
+                case when not ${linked} then i.waiver_status::text end as waiver_status, i.description,
                 nullif(i.extra_amount, 0)::float8 as extra_work, i.extra_reason as extra_work_for
            from public.sub_invoices i join public.subs s on s.id = i.sub_id join public.projects p on p.id = i.project_id
           where ${where.join(" and ")} order by i.invoice_date desc limit ${MAX_ROWS}`,
         params,
       );
-      const LABEL: Record<string, string> = { submitted: "To approve", approved: "To pay", paid: "Paid", rejected: "Sent back" };
+      const LABEL: Record<string, string> = { submitted: "To approve", approved: "To pay", paid: "Paid", in_quickbooks: "In QuickBooks", rejected: "Sent back" };
       return {
         count: bills.length,
         total: r2(bills.reduce((t, b) => t + Number(b.amount), 0)),

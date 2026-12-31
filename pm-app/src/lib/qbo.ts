@@ -41,9 +41,9 @@ export function authorizeUrl(state: string): string {
   return `${QBO_AUTH_URL}?${q}`;
 }
 
-/** Intuit support asks for the intuit_tid of a failed call. Never log tokens or bodies we sent. */
-function logQboError(what: string, res: Response, why: string) {
-  console.error(`[qbo] ${what} failed: ${res.status} intuit_tid=${res.headers.get("intuit_tid") ?? "none"} ${why}`);
+/** Intuit support asks for the intuit_tid of a failed call. Never log tokens, the company id, or QuickBooks' words: they can hold names. */
+function logQboError(what: string, res: Response, code: string) {
+  console.error(`[qbo] ${what} failed: ${res.status} intuit_tid=${res.headers.get("intuit_tid") ?? "none"} code=${/^[\w.-]{1,40}$/.test(code) ? code : "none"}`);
 }
 
 type TokenResponse = { access_token: string; refresh_token: string; expires_in: number; x_refresh_token_expires_in?: number };
@@ -62,7 +62,7 @@ async function tokenRequest(body: Record<string, string>): Promise<TokenResponse
   });
   if (!res.ok) {
     const why = (await res.text()).slice(0, 200);
-    logQboError("sign-in", res, why);
+    logQboError("sign-in", res, /"error"\s*:\s*"(\w+)"/.exec(why)?.[1] ?? "");
     // The saved sign-in ran out or was turned off in QuickBooks: trying again won't help, connecting again will.
     if (body.grant_type === "refresh_token" && why.includes("invalid_grant")) {
       throw new Error(CONNECT_AGAIN);
@@ -187,10 +187,10 @@ export async function qboClient(supabase: DB) {
       headers: { Authorization: `Bearer ${conn.access_token}`, Accept: "application/json", "Content-Type": "application/json" },
       body: body ? JSON.stringify(body) : undefined,
     });
-    const json = (await res.json().catch(() => ({}))) as { Fault?: { Error?: { Message?: string; Detail?: string }[] } } & T;
+    const json = (await res.json().catch(() => ({}))) as { Fault?: { Error?: { Message?: string; Detail?: string; code?: string }[] } } & T;
     if (!res.ok || json.Fault) {
       const e = json.Fault?.Error?.[0];
-      logQboError(`${method} ${path.split("?")[0]}`, res, e?.Message ?? "");
+      logQboError(`${method} /${path.split(/[/?]/)[1]}`, res, e?.code ?? "");
       throw new Error(`QuickBooks: ${e?.Message ?? res.status}${e?.Detail ? ` (${e.Detail})` : ""}`);
     }
     return json;

@@ -129,6 +129,15 @@ describe("QuickBooks connect, check and disconnect", () => {
     expect(logged).not.toContain("secret-r");
   });
 
+  it("never logs the company id or QuickBooks' own words, which can hold names", async () => {
+    const { db } = setup();
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubGlobal("fetch", async () => new Response('{"Fault":{"Error":[{"Message":"Duplicate Name Arctic Plumbing","code":"6240"}]}}', { status: 400, headers: { intuit_tid: "tid-3" } }));
+    const { checkConnection } = await import("@/lib/qbo");
+    await expect(checkConnection(db)).rejects.toThrow(/Arctic Plumbing/);
+    expect(log.mock.calls.flat().join(" ")).toBe("[qbo] GET /companyinfo failed: 400 intuit_tid=tid-3 code=6240");
+  });
+
   it("says to connect again when the saved sign-in ran out", async () => {
     const { db } = setup("2000-01-01");
     vi.spyOn(console, "error").mockImplementation(() => {});

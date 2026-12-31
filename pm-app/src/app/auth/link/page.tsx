@@ -1,14 +1,16 @@
 import Link from "next/link";
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { safePath } from "@/lib/form";
 import { isOnline, passwordProblem, peekLink, redeemLoginLink, setPassword } from "@/lib/local/online";
+import { LINK_COOKIE } from "@/lib/supabase/middleware";
 
 export const metadata = { title: "Sign in" };
 
 // The link opens this page and the button signs in. Email scanners that open
 // links on their own don't press buttons, so they can't use the link up.
 // Someone without a password yet (or using a "set your password" link) picks
-// one here first.
+// one here first. The middleware moves the link's code from the address into a cookie.
 async function signIn(fd: FormData) {
   "use server";
   const t = String(fd.get("t") ?? "");
@@ -18,11 +20,12 @@ async function signIn(fd: FormData) {
   if (info.needsPassword) {
     const pw = String(fd.get("password") ?? "");
     const problem = passwordProblem(pw, String(fd.get("again") ?? ""));
-    if (problem) redirect(`/auth/link?t=${encodeURIComponent(t)}&error=${encodeURIComponent(problem)}`);
+    if (problem) redirect(`/auth/link?error=${encodeURIComponent(problem)}`);
     newPassword = pw;
   }
   const got = await redeemLoginLink(t);
   if (!got) redirect("/auth/link?bad=1");
+  (await cookies()).delete({ name: LINK_COOKIE, path: "/auth/link" });
   if (newPassword) await setPassword(got.email, newPassword);
   const { localSignIn } = await import("@/lib/local/client");
   await localSignIn(got.email, "link");
@@ -32,9 +35,10 @@ async function signIn(fd: FormData) {
 export default async function LinkPage({
   searchParams,
 }: {
-  searchParams: Promise<{ t?: string; bad?: string; error?: string }>;
+  searchParams: Promise<{ bad?: string; error?: string }>;
 }) {
-  const { t, bad, error } = await searchParams;
+  const { bad, error } = await searchParams;
+  const t = (await cookies()).get(LINK_COOKIE)?.value;
   const info = !bad && isOnline() && t ? await peekLink(t) : null;
   return (
     <main className="auth-page">
