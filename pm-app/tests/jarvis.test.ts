@@ -384,6 +384,12 @@ describe("Jarvis voice (ElevenLabs)", () => {
     process.env.ELEVENLABS_VOICE_ID = "voice123";
   });
 
+  it("tells running out of credits apart from a refused key", async () => {
+    const why = (status: number, detail: unknown) => speak("Hello.", (async () => new Response(JSON.stringify({ detail }), { status })) as never).then(() => "", (e: Error) => e.message);
+    expect(await why(401, { status: "quota_exceeded", message: "x" })).toMatch(/out of ElevenLabs voice credits/);
+    expect(await why(402, { code: "insufficient_credits" })).toMatch(/out of ElevenLabs voice credits/);
+    expect(await why(401, { status: "invalid_api_key", message: "Invalid API key" })).toMatch(/didn't accept Jarvis's key/);
+  });
   it(`speaks in the Jarvis voice, at most ${MAX_SPOKEN_CHARS} characters`, async () => {
     const fetcher = vi.fn(async () => new Response(new Uint8Array([1, 2, 3]), { status: 200 }));
     const out = await speak("y".repeat(3000), fetcher as never);
@@ -404,7 +410,7 @@ describe("Jarvis voice (ElevenLabs)", () => {
     const ok = vi.fn(async () => Response.json({ text: " what's on today " }));
     expect(await transcribe(new Blob(["a"], { type: "audio/webm" }), ok as never)).toBe("what's on today");
     const busy = vi.fn(async () => new Response("slow down", { status: 429 }));
-    await expect(transcribe(new Blob(["a"]), busy as never)).rejects.toThrow(/busy or out of credits/);
+    await expect(transcribe(new Blob(["a"]), busy as never)).rejects.toThrow(/too busy right now/);
   });
 });
 

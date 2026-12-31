@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { GREET_NEXT_KEY, GREET_OFF_KEY, GREET_SOUNDS, GREET_SOUND_KEY, type GreetSound, greetingLine } from "@/lib/greeting";
-import { playGreeting, savedSound, stopGreeting } from "@/components/MorningGreeting";
+import { liveCaption, playGreeting, savedSound, stopGreeting } from "@/components/MorningGreeting";
 import { removeGreetingAudio, uploadGreetingAudio } from "./actions";
 
 type GreetFile = { id: string; file_name: string } | null;
@@ -14,6 +14,7 @@ export function GreetingSetting({ fullName, music, night: nightFile }: { fullNam
   const [ready, setReady] = useState(false);
   const [armed, setArmed] = useState(false);
   const [playing, setPlaying] = useState(false);
+  const [said, setSaid] = useState<string | null>(null);
   useEffect(() => {
     try {
       setOn(window.localStorage.getItem(GREET_OFF_KEY) !== "1");
@@ -76,7 +77,16 @@ export function GreetingSetting({ fullName, music, night: nightFile }: { fullNam
           onClick={() => {
             if (playing) return stopGreeting();
             setPlaying(true);
-            void playGreeting({ sound, audioUrl: url(music), live: true }, { onEnd: () => setPlaying(false) });
+            setSaid(null);
+            void playGreeting(
+              { sound, audioUrl: url(music), live: true },
+              {
+                onEnd: () => {
+                  setPlaying(false);
+                  setSaid(liveCaption());
+                },
+              },
+            );
           }}
         >
           {playing ? "Stop" : "Play it now"}
@@ -96,6 +106,11 @@ export function GreetingSetting({ fullName, music, night: nightFile }: { fullNam
           Play on next open
         </button>
       </div>
+      {said ? (
+        <p className="small" role="status" style={{ margin: 0 }}>
+          <strong>Jarvis:</strong> {said}
+        </p>
+      ) : null}
       {armed ? (
         <p className="success" style={{ margin: 0 }}>
           Ready. Reload this page or open Job Manager in a new tab, at any time of day. It plays once (click the page if your browser holds the sound).

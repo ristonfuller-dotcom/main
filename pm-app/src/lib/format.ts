@@ -11,6 +11,18 @@ export function money(n: number | string | null | undefined): string {
   return usd.format(Number(n));
 }
 
+const whole = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
+/** Whole dollars, for rough numbers where cents are noise. */
+export function wholeDollars(n: number): string {
+  return whole.format(n);
+}
+
+/** Three figures: a ballpark that shows single dollars looks surer than it is. */
+export function roughDollars(n: number): string {
+  const step = n ? 10 ** Math.max(0, Math.floor(Math.log10(Math.abs(n))) - 2) : 1;
+  return whole.format(Math.round(n / step) * step);
+}
+
 export function date(d: string | null | undefined): string {
   if (!d) return "—";
   // Plain dates (YYYY-MM-DD) are shown as-is to avoid time-zone shifts.

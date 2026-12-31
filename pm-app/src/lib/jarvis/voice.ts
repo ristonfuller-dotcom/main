@@ -36,10 +36,12 @@ function key(): string {
 }
 
 async function failure(res: Response, what: string): Promise<VoiceError> {
-  if (res.status === 401) return new VoiceError(`ElevenLabs didn't accept the API key (${what}).`);
-  if (res.status === 429) return new VoiceError(`ElevenLabs is busy or out of credits (${what}). Try again in a minute.`);
-  const detail = (await res.text().catch(() => "")).slice(0, 200);
+  const detail = (await res.text().catch(() => "")).slice(0, 300);
   console.error(`[jarvis] ElevenLabs ${what} failed`, res.status, detail);
+  // Out of credits comes as 402, or as 401 like a bad key: only the code inside tells them apart.
+  if (res.status === 402 || /quota_exceeded|insufficient_credits/.test(detail)) return new VoiceError("Jarvis is out of ElevenLabs voice credits. Add more at elevenlabs.io, or wait for the plan to renew.");
+  if (res.status === 401) return new VoiceError("ElevenLabs didn't accept Jarvis's key. It may have been changed or deleted at elevenlabs.io.");
+  if (res.status === 429) return new VoiceError("ElevenLabs is too busy right now. Try again in a minute.");
   return new VoiceError(`ElevenLabs couldn't do the ${what} (${res.status}).`);
 }
 

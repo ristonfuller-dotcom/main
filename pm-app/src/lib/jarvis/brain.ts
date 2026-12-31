@@ -7,6 +7,7 @@ import "server-only";
 import Anthropic from "@anthropic-ai/sdk";
 import { TOOLS, ToolInputError, type Tool } from "@/lib/mcp/tools";
 import { todayLocal } from "@/lib/format";
+import { isStatusReport } from "./events";
 import { PERSONA } from "./persona";
 import { clip, MAX_SPOKEN_CHARS } from "./voice";
 
@@ -74,7 +75,7 @@ Ground rules:
 
 What you can do besides answer:
 - The Today list: add an item, mark one done, or move it, when the owner tells you to ("remind me to", "add", "that's done", "push it to Thursday"). Do it straight away, then confirm in one short sentence with the day and job. To finish or move something, use its id from the list; if two items could be meant, ask which. Say it's done only when the tool says so.
-- Open a page: when the owner asks to open, show, pull up or go to something, put its path in "open". Use links from the lookups, without the site address. A job's pages: /projects/ID, then /budget, /schedule, /scopes, /todos, /logs, /change-orders, /draws. Others: /today, /list (the whole to-do list), /list?show=waiting (the part of it waiting on someone), /projects, /bills, /schedule, /wind, /subs, /subs/scorecard, /subs/paperwork, /equipment, /cost-history, /bid-helper, /vendors, /settings. Otherwise "open" is "".
+- Open a page: when the owner asks to open, show, pull up or go to something, put its path in "open". Use links from the lookups, without the site address. A job's pages: /projects/ID, then /budget, /schedule, /scopes, /todos, /logs, /change-orders, /draws. Others: /today, /list (the whole to-do list), /list?show=waiting (the part of it waiting on someone), /projects, /bills, /schedule, /wind, /subs, /subs/scorecard, /subs/paperwork, /equipment, /cost-history, /ballpark (rough cost of a building from a questionnaire), /bid-helper, /vendors, /settings. Otherwise "open" is "".
 - Nothing else can be changed from here: not schedules, money, bills, subs, waiting-on items or messages. Say so plainly and offer the page.
 
 Picking lookups:
@@ -93,16 +94,7 @@ Reply with JSON, in this order:
 - "screen": the answer for the screen, no jokes. Plain text, short lines, grouped by job, exact figures and dates. For a simple question, one to three lines.
 - "open": a path, or "".`;
 
-/** Is this the "status report" code word ("Jarvis, status report", "give me a status report")? */
-export function isStatusReport(question: string): boolean {
-  const q = question
-    .toLowerCase()
-    .replace(/[‘’]/g, "'")
-    .replace(/[^a-z' ]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  return /^(?:(?:hey|ok|okay) )?(?:jarvis )?(?:(?:give me|let's have|let's get|i need|i'll take) (?:a |the |my )?)?status report(?: please)?(?: jarvis)?(?: please)?$/.test(q);
-}
+export { isStatusReport };
 
 /** A question that wants the long answer: more thought, normal speed. Everything else is kept quick. */
 export function isBigQuestion(question: string): boolean {
@@ -216,7 +208,7 @@ export function spokenSoFar(partial: string): string | null {
   }
 }
 
-const PAGES = /^\/(?:today|list|wind|waiting|projects|bills|schedule|subs|equipment|cost-history|bid-helper|vendors|settings|activity|clients|estimates)(?:\/[\w-]+)*(?:\?[\w=&%+.-]*)?$/;
+const PAGES = /^\/(?:today|list|wind|waiting|projects|bills|schedule|subs|equipment|cost-history|ballpark|bid-helper|vendors|settings|activity|clients|estimates)(?:\/[\w-]+)*(?:\?[\w=&%+.-]*)?$/;
 const IDS = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 
 /** A page Jarvis may open: one of the app's own, and any id in it must be one he was shown. */

@@ -235,6 +235,16 @@ describe("the MCP server", () => {
     expect(rows.find((r) => r.job.endsWith("Small Money"))!.category_per_sf).toBe(15);
     expect(cmp.average_category_per_sf).toBe(13.91);
     expect((cmp.jobs_missing_square_feet as string[]).some((j) => j.endsWith("No Sf Money"))).toBe(true);
+    // Homes and shops are averaged apart.
+    await asAdmin(async (db) => {
+      await db.query("update public.projects set project_type = 'Multifamily' where name = 'Harbor Money'");
+      await db.query("update public.projects set project_type = 'Office Warehouse' where name = 'Small Money'");
+    });
+    const apart = await out("compare_costs", { category: "dry" });
+    expect(apart.average_category_per_sf).toBeNull();
+    const kinds = apart.averages_by_kind as { kind: string; average_category_per_sf: number | null }[];
+    expect(kinds.find((k) => k.kind === "Homes")!.average_category_per_sf).toBe(12.81);
+    expect(kinds.find((k) => k.kind === "Commercial and shops")!.average_category_per_sf).toBe(15);
     // "Construction" is the name used before December 2026: hard + soft costs.
     const construction = await out("compare_costs", { cost_type: "Construction" });
     const hvRow = (construction.jobs as { job: string; total: number; hard_cost_per_sf: number }[]).find((r) => r.job.endsWith("Harbor Money"))!;
