@@ -30,6 +30,7 @@ export default async function StaffLayout({
     { count: lateDue },
     greet,
     { data: briefing },
+    { count: extraAsks },
   ] = await Promise.all([
     clientFeaturesOn(),
     supabase
@@ -68,6 +69,11 @@ export default async function StaffLayout({
           .eq("day", todayLocal())
           .maybeSingle()
       : Promise.resolve({ data: null }),
+    // Extra work subs asked about, waiting for a yes or no.
+    supabase
+      .from("sub_extra_requests")
+      .select("id", { count: "exact", head: true })
+      .eq("status", "open"),
   ]);
   const briefingOn = inWindow
     ? (
@@ -80,7 +86,7 @@ export default async function StaffLayout({
   const briefingDue = briefingOn && !briefing?.played_at;
   const cname = (company?.name as string | undefined)?.trim();
   const brand = cname && cname !== "Your Company" ? cname : "Job Manager";
-  const waiting = count ?? 0;
+  const waiting = (count ?? 0) + (extraAsks ?? 0);
   const who = `${profile.full_name || profile.email} · ${ROLE_LABEL[profile.role]}`;
   const main = [
     { href: "/today", label: "Today" },

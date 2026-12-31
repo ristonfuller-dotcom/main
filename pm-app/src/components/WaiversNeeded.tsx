@@ -28,7 +28,9 @@ export async function WaiversNeeded({
     why:
       kind === "unconditional"
         ? `Paid${i.paid_date ? ` ${date(i.paid_date)}` : ""}${i.paid_ref ? ` (${i.paid_ref})` : ""}. Sign the unconditional waiver for this payment.`
-        : "Sign the conditional waiver for this invoice so it can be paid.",
+        : i.extra_denied_amount
+          ? `The ${money(i.extra_denied_amount)} of extra work wasn't approved (${i.extra_denied_reason}), so this waiver is for the new amount. Sign it so the invoice can be paid.`
+          : "Sign the conditional waiver for this invoice so it can be paid.",
   }));
   if (!need.length) return null;
   const supabase = await createClient();

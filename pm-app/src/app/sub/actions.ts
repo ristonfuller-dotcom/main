@@ -3,10 +3,10 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireSub } from "@/lib/auth";
-import { safePath, text } from "@/lib/form";
+import { num, safePath, text } from "@/lib/form";
 import { createClient } from "@/lib/supabase/server";
 import { submitInvoiceFromForm } from "@/lib/sub-invoice";
-import { attachToBid, attachToSub, attachToSubInvoice, pickedFile } from "@/lib/files";
+import { attachToBid, attachToExtraRequest, attachToSub, attachToSubInvoice, pickedFile } from "@/lib/files";
 
 /** Back to a sub portal page, never anywhere else. */
 const subPath = (b: string | null) => {
@@ -75,6 +75,41 @@ export async function sendInvoice(fd: FormData) {
   const supabase = await createClient();
   const error = await submitInvoiceFromForm(supabase, fd);
   go(back, error ? `error=${encodeURIComponent(error)}` : "sent=1#waivers");
+}
+
+/** Ask for a change order before doing or billing extra work. */
+export async function askExtra(fd: FormData) {
+  await requireSub();
+  const back = subPath(text(fd, "back"));
+  let file: File | null = null;
+  try {
+    file = pickedFile(fd, "ask_file");
+  } catch (e) {
+    go(back, `error=${encodeURIComponent((e as Error).message)}`);
+  }
+  const supabase = await createClient();
+  const { data: id, error } = await supabase.rpc("ask_sub_extra", {
+    p_subcontract_id: text(fd, "subcontract_id"),
+    p_amount: num(fd, "ask_amount"),
+    p_reason: text(fd, "ask_reason") ?? "",
+  });
+  if (error) go(back, `error=${encodeURIComponent(error.message)}`);
+  if (file) {
+    try {
+      const { data: r } = await supabase.from("sub_extra_requests").select("id, project_id").eq("id", id as string).single();
+      await attachToExtraRequest(supabase, file, r as { id: string; project_id: string });
+    } catch (e) {
+      go(back, `error=${encodeURIComponent(`Your request was sent, but the file didn't attach (${(e as Error).message}).`)}`);
+    }
+  }
+  go(back, "asked=1#extra");
+}
+
+export async function withdrawExtra(fd: FormData) {
+  await requireSub();
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("withdraw_sub_extra", { p_id: text(fd, "id") });
+  go(subPath(text(fd, "back")), error ? `error=${encodeURIComponent(error.message)}` : "back=1#extra");
 }
 
 /** Mark one of my to-do / punch items done (or not). */

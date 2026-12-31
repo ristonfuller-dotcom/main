@@ -3,8 +3,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { date, money } from "@/lib/format";
-import { INVOICE_BADGE, INVOICE_STATUS_LABEL, ledger, type SubInvoice, type Subcontract } from "@/lib/subs";
-import { sendInvoice, sendWaiver, signWaiver, signContract } from "../../actions";
+import { INVOICE_BADGE, INVOICE_STATUS_LABEL, ledger, type ExtraRequest, type SubInvoice, type Subcontract } from "@/lib/subs";
+import { sendWaiver, signWaiver, signContract } from "../../actions";
 import { loadContract } from "@/lib/contract";
 import { ContractDoc } from "@/components/ContractDoc";
 import { needsSignature } from "@/lib/subs";
@@ -14,6 +14,9 @@ import { paperworkStatus } from "@/lib/sub-paperwork";
 import { PaperworkRule } from "@/components/PaperworkBanner";
 import { docsForInvoices } from "@/lib/files";
 import { DocLinks } from "@/components/DocLinks";
+import { SendInvoiceForm } from "@/components/SendInvoiceForm";
+import { AskExtra, type ExtraFile } from "@/components/ExtraRequests";
+import { ExtraNote } from "@/components/ExtraNote";
 import { achArrivesBy } from "@/lib/ach";
 
 export const metadata = { title: "My contract" };
@@ -23,10 +26,10 @@ export default async function SubContractPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ error?: string; sent?: string; signed?: string; waiver?: string }>;
+  searchParams: Promise<{ error?: string; sent?: string; signed?: string; waiver?: string; asked?: string; back?: string }>;
 }) {
   const { id } = await params;
-  const { error, sent, signed, waiver } = await searchParams;
+  const { error, sent, signed, waiver, asked, back } = await searchParams;
   const supabase = await createClient();
   const { data: c } = await supabase.from("subcontracts").select("*").eq("id", id).maybeSingle();
   if (!c) notFound();
@@ -44,6 +47,10 @@ export default async function SubContractPage({
   const view = await loadContract(supabase, id);
   const { data: changeRows } = await supabase.rpc("sub_contract_changes", { p_contract: id });
   const changes = (changeRows ?? []) as ContractChange[];
+  const { data: asks } = await supabase.from("sub_extra_requests").select("*").eq("subcontract_id", id).neq("status", "withdrawn").order("created_at", { ascending: false });
+  const { data: askFiles } = asks?.length
+    ? await supabase.from("documents").select("id, file_name, extra_request_id").in("extra_request_id", asks.map((a) => a.id as string))
+    : { data: [] };
   const unsigned = needsSignature(contract);
   let running = 0;
 
@@ -57,6 +64,8 @@ export default async function SubContractPage({
       {sent && <p className="success">Invoice sent. Sign the lien waiver we filled in from it (below) so it can be paid. You&apos;ll see it change to Approved, then Paid.</p>}
       {signed && <p className="success">Thanks, your contract is signed. You can send invoices now.</p>}
       {waiver && <p className="success">Thanks, your lien waiver is in.</p>}
+      {asked && <p className="success">Request sent. You&apos;ll get an email with the answer.</p>}
+      {back && <p className="success">Taken back. Nobody will act on it.</p>}
       {unsigned && (
         <div className="banner-bad">
           <div className="banner-title">Please sign your contract</div>
@@ -90,6 +99,7 @@ export default async function SubContractPage({
                     <td>{i.invoice_no ?? "—"}<DocLinks docs={docs.get(i.id)} /></td>
                     <td>
                       {i.description ?? ""}
+                      <ExtraNote i={i} />
                       {i.status === "rejected" && i.reject_reason ? <div className="small muted">Rejected: {i.reject_reason}</div> : null}
                     </td>
                     <td className="right">{money(i.amount)}</td>
@@ -122,29 +132,21 @@ export default async function SubContractPage({
         </form>
       )}
 
-      {l.remaining > 0 && !unsigned && paper.blocked && (
+      {!unsigned && paper.blocked && (
         <div className="banner-bad">
           <div className="banner-title">Send an invoice: locked</div>
           <div>Your paperwork isn&apos;t complete yet ({paper.missing.join("; ")}). Update it and this form opens right away.</div>
           <a className="btn primary" href="/sub/paperwork">Update my paperwork</a>
         </div>
       )}
-      {l.remaining > 0 && !unsigned && !paper.blocked && (
-        <form action={sendInvoice} className="card stack">
+      {!unsigned && !paper.blocked && (
+        <section className="card stack" id="invoice">
           <h2 style={{ margin: 0 }}>Send an invoice</h2>
-          <input type="hidden" name="subcontract_id" value={id} />
-          <div className="form-grid">
-            <label>Invoice #<input name="invoice_no" required /></label>
-            <label>Invoice date<input name="invoice_date" type="date" /></label>
-            <label>Due date<input name="due_date" type="date" /></label>
-            <label>Work from<input name="period_from" type="date" /></label>
-            <label>Work to<input name="period_to" type="date" /></label>
-            <label>Amount<input name="amount" inputMode="decimal" required placeholder={`Up to ${money(l.remaining)}`} /></label>
-            <label className="wide">What it covers<input name="description" placeholder="e.g. Rough-in complete" /></label>
-            <label className="wide">Your invoice (PDF or photo)<input name="file" type="file" accept="application/pdf,image/jpeg,image/png" required /></label>
-          </div>
-          <div><button className="btn primary">Send invoice</button></div>
-        </form>
+          <SendInvoiceForm contracts={[{ id, label: contract.title, left: l.remaining }]} back={`/sub/contracts/${id}`} />
+        </section>
+      )}
+      {!unsigned && (
+        <AskExtra contracts={[{ id, label: contract.title }]} requests={(asks ?? []) as ExtraRequest[]} files={(askFiles ?? []) as ExtraFile[]} back={`/sub/contracts/${id}`} />
       )}
     </>
   );
