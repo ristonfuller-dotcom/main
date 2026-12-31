@@ -3,6 +3,7 @@ import { estCompletion, jobProgress, type ProgressTask } from "@/lib/schedule";
 import { requireStaff } from "@/lib/auth";
 import { OnNowStrip } from "@/components/OnNowStrip";
 import { JarvisTalk } from "@/components/JarvisTalk";
+import { VoiceLogStrip } from "@/components/VoiceLog";
 import { createClient } from "@/lib/supabase/server";
 import { clientFeaturesOn } from "@/lib/settings";
 import { date, localDate, money, PROJECT_STATUS_LABEL, todayLocal, type ProjectStatus } from "@/lib/format";
@@ -232,6 +233,9 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
       {error && <p className="error">{error}</p>}
       {me.role === "owner" ? <OnNowStrip myId={me.id} /> : null}
       {me.role === "owner" ? <JarvisTalk ownerId={me.id} stats={deck} /> : null}
+      {me.role === "owner" ? (
+        <VoiceLogStrip ownerId={me.id} jobs={activeJobs.filter((j) => j.status !== "signed").map((j) => ({ id: j.id, name: j.name, logged: lastLog.get(j.id) === today }))} />
+      ) : null}
 
       {activeJobs.length > 0 && (
         <section className="card money-bars">
@@ -395,7 +399,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
                       {estDone(j)}
                     </td>
                     <td className="right"><Link href={`/projects/${j.id}/todos`}>{items}</Link></td>
-                    <td className={`small nowrap${stale ? " late" : ""}`}>{log ? date(log) : "None yet"}</td>
+                    <td className={`small nowrap${stale ? " late" : ""}`}><Link href={`/projects/${j.id}/logs`}>{log ? date(log) : "None yet"}</Link></td>
                   </tr>
                 );
               })}
