@@ -164,23 +164,20 @@ export type Driver = keyof typeof DRIVERS;
 const SITE_RUNNING = "Site running costs";
 const CABINETS_AND_TOPS = "Cabinets and countertops";
 
-/** A supplier's quote for kitchen countertops: what one kitchen costs, how much top is in it, and what is added per kitchen (sink cutout). */
+/** A supplier's quote for kitchen countertops: price per square foot of top, how much top is in the kitchen it was for, and what each sink cutout adds. */
 export type CounterQuote = {
   supplier: string;
   quotedOn: string | null;
   material: string | null;
-  kitchenPrice: number;
+  sfPrice: number;
   kitchenSf: number;
   sinkPrice: number;
 };
 
-/** The quote's price for one square foot of top, sink cutout not included. */
-export const quotePerSf = (q: CounterQuote) => q.kitchenPrice / q.kitchenSf;
-
 /** Countertops for every home in the building at the quote's price. An unmeasured kitchen counts as one the size of the quote's. Null when the number of homes isn't known. */
 export function quotedCountertops(q: CounterQuote, f: Facts): number | null {
-  const sf = countertopSf(f);
-  const one = sf === null ? q.kitchenPrice + q.sinkPrice : sf > 0 ? sf * quotePerSf(q) + q.sinkPrice : 0;
+  const sf = countertopSf(f) ?? q.kitchenSf;
+  const one = sf > 0 ? sf * q.sfPrice + q.sinkPrice : 0;
   const all = perHome(f, one);
   return all === null ? null : round2(all);
 }
@@ -403,7 +400,7 @@ export function ballpark(next: Facts, past: PastBuilding[], increasePct = 0, quo
 
 const quoteFollows = (q: CounterQuote, measured: boolean) => {
   const sink = q.sinkPrice ? `, plus ${wholeDollars(q.sinkPrice)} a sink` : "";
-  return measured ? `${q.supplier} quote: ${wholeDollars(quotePerSf(q))} a sq ft of top${sink}` : `${q.supplier} quote: one kitchen the size it was for${sink}`;
+  return measured ? `${q.supplier} quote: ${wholeDollars(q.sfPrice)} a sq ft of top${sink}` : `${q.supplier} quote: one kitchen the size it was for${sink}`;
 };
 
 /** The question still to answer for a driver: per-home counts also need the number of homes. */

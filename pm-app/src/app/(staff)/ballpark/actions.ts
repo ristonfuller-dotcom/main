@@ -66,14 +66,14 @@ export async function saveCounterQuote(fd: FormData) {
     return /^\d*\.?\d*$/.test(raw) && raw !== "." ? Number(raw) : NaN;
   };
   const supplier = text(fd, "supplier");
-  const kitchen_price = amount("kitchen_price");
+  const sf_price = amount("sf_price");
   const kitchen_sf = amount("kitchen_sf");
   const sink_price = amount("sink_price");
   const material = text(fd, "material");
   const known = QUESTIONS.some((q) => q.key === "counter_top" && q.kind === "choice" && q.options.includes(material ?? ""));
   let problem = "";
   if (!supplier) problem = "Say who the quote is from.";
-  else if (!(kitchen_price > 0) || !(kitchen_sf > 0)) problem = "The price for one kitchen and its square feet both need a number above 0.";
+  else if (!(sf_price > 0) || !(kitchen_sf > 0)) problem = "The price per square foot and the square feet both need a number above 0.";
   else if (!(sink_price >= 0)) problem = "The sink cutout needs a number, or leave it blank.";
   if (!problem) {
     const row = {
@@ -81,7 +81,7 @@ export async function saveCounterQuote(fd: FormData) {
       supplier: supplier!.slice(0, 120),
       quoted_on: text(fd, "quoted_on"),
       material: known ? material : null,
-      kitchen_price,
+      sf_price,
       kitchen_sf,
       sink_price,
       updated_at: new Date().toISOString(),

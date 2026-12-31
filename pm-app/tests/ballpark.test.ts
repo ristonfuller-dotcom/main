@@ -142,7 +142,7 @@ describe("ballpark", () => {
 
 describe("countertop quote", () => {
   // Made-up numbers: $50 a sq ft and $100 a sink.
-  const quote: CounterQuote = { supplier: "Example Stone", quotedOn: "2026-01-15", material: "Quartz", kitchenPrice: 2500, kitchenSf: 50, sinkPrice: 100 };
+  const quote: CounterQuote = { supplier: "Example Stone", quotedOn: "2026-01-15", material: "Quartz", sfPrice: 50, kitchenSf: 50, sinkPrice: 100 };
   const withTops = job({ rows: [{ label: "Cabinets & Countertops", amount: 80000 }, { label: "Drywall", amount: 160000 }] });
   const past = [{ job: withTops, facts: pastFacts, countertops: 30000 }];
 

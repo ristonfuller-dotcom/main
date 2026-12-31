@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { answered, ballpark, closestJobs, COUNTED, QUESTIONS, quotePerSf } from "@/lib/ballpark";
+import { answered, ballpark, closestJobs, COUNTED, QUESTIONS } from "@/lib/ballpark";
 import { loadBallpark } from "@/lib/ballpark-load";
 import { date, roughDollars, wholeDollars } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
@@ -117,8 +117,8 @@ export default async function BallparkPage({ searchParams }: { searchParams: Pro
       <h2>Countertop price</h2>
       <p className="muted small" style={{ marginTop: 0 }}>
         {quote
-          ? `${quote.supplier}${quote.quotedOn ? `, ${date(quote.quotedOn)}` : ""}: ${wholeDollars(quotePerSf(quote))} a sq ft of kitchen top${quote.sinkPrice ? `, plus ${wholeDollars(quote.sinkPrice)} a sink` : ""}. This is used instead of what past jobs paid for countertops.`
-          : "Put in a supplier's quote for one kitchen and new buildings use it instead of what past jobs paid for countertops."}
+          ? `${quote.supplier}${quote.quotedOn ? `, ${date(quote.quotedOn)}` : ""}: ${wholeDollars(quote.sfPrice)} a sq ft of kitchen top${quote.sinkPrice ? `, plus ${wholeDollars(quote.sinkPrice)} a sink` : ""}. This is used instead of what past jobs paid for countertops.`
+          : "Put in a supplier's quote and new buildings use it instead of what past jobs paid for countertops."}
       </p>
       <details className="card" open={!!sp.error}>
         <summary>{quote ? "Change the quote" : "Add a quote"}</summary>
@@ -142,11 +142,11 @@ export default async function BallparkPage({ searchParams }: { searchParams: Pro
               </select>
             </label>
             <label>
-              Price for one kitchen
-              <input name="kitchen_price" inputMode="decimal" required defaultValue={quote?.kitchenPrice ?? ""} />
+              Price per square foot of top
+              <input name="sf_price" inputMode="decimal" required defaultValue={quote?.sfPrice ?? ""} />
             </label>
             <label>
-              Square feet of top in that kitchen, island included
+              Square feet in the kitchen they quoted, island included
               <input name="kitchen_sf" inputMode="decimal" required defaultValue={quote?.kitchenSf ?? ""} />
             </label>
             <label>

@@ -1256,9 +1256,9 @@ d("database rules", () => {
   });
 
   it("keeps the countertop quote for staff only, one at a time", async () => {
-    const add = "insert into ballpark_quotes (item, supplier, kitchen_price, kitchen_sf) values ('countertops', 'Example Stone', $1, 50)";
-    await as(crew, add, [2500]);
-    await expect(as(crew, add, [2600])).rejects.toThrow(/unique/);
+    const add = "insert into ballpark_quotes (item, supplier, sf_price, kitchen_sf) values ('countertops', 'Example Stone', $1, 50)";
+    await as(crew, add, [50]);
+    await expect(as(crew, add, [60])).rejects.toThrow(/unique/);
     await expect(as(crew, "update ballpark_quotes set kitchen_sf = 0")).rejects.toThrow(/check/);
     expect(await as(owner, "select supplier from ballpark_quotes")).toEqual([{ supplier: "Example Stone" }]);
     for (const uid of [stranger, clientUser]) {

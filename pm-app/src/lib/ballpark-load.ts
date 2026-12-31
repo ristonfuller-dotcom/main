@@ -15,7 +15,7 @@ export async function loadBallpark(supabase: DB): Promise<{ buildings: Building[
     supabase.from("building_facts").select("id, name, project_id, facts").order("created_at", { ascending: false }),
     supabase.from("projects").select("id, name, status, project_type, square_feet, units").neq("status", "lost").order("number", { ascending: false }),
     loadHistory(supabase, { expected: true }),
-    supabase.from("ballpark_quotes").select("supplier, quoted_on, material, kitchen_price, kitchen_sf, sink_price").eq("item", "countertops").maybeSingle(),
+    supabase.from("ballpark_quotes").select("supplier, quoted_on, material, sf_price, kitchen_sf, sink_price").eq("item", "countertops").maybeSingle(),
   ]);
   // Without these the page would show a wrong number, so stop instead.
   const failed = saved.error ?? projects.error ?? quoted.error;
@@ -36,7 +36,7 @@ export async function loadBallpark(supabase: DB): Promise<{ buildings: Building[
     supplier: q.supplier as string,
     quotedOn: q.quoted_on as string | null,
     material: q.material as string | null,
-    kitchenPrice: Number(q.kitchen_price),
+    sfPrice: Number(q.sf_price),
     kitchenSf: Number(q.kitchen_sf),
     sinkPrice: Number(q.sink_price),
   };
