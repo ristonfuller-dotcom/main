@@ -84,4 +84,16 @@ describe("history and reminders", () => {
     expect(log[0].subject).toMatch(/^You have this now: Call the borough/);
     expect(log[0].body).toContain("Riston handed this to you");
   });
+
+  it("sends no reminders for tracked emails, and a hand-off doesn't promise any", async () => {
+    const add = (key: string, days: number) => asAdmin((db) => db.query<{ id: string }>(
+      "insert into public.waiting_items (title, owner_id, due_date, email_key, email_state) values ('Answer the agency', $1, $2, $3, 'answer') returning id", [shawn, todayLocal(days), key]));
+    const id = (await add("late", -2)).rows[0].id;
+    await add("due-tomorrow", 1);
+    expect((await w.runWaitingReminders("https://jobs.example.com", { anyHour: true })).sent).toBe(0);
+    await w.emailWaitingHandoff(id, riston, "https://jobs.example.com");
+    const log = (await asAdmin((db) => db.query<{ kind: string; body: string }>("select kind, body from public.email_log where subject like '%Answer the agency%'"))).rows;
+    expect(log.map((l) => l.kind)).toEqual(["waiting_handoff"]);
+    expect(log[0].body).not.toContain("every morning");
+  });
 });

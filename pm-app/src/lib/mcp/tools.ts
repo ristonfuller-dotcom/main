@@ -1,14 +1,16 @@
 // The tools Claude can call. Every query runs as the person who connected
 // (asUser), so row-level security decides what they can see and change, the
 // same as in the app. The read tools change nothing. The list tools at the
-// bottom (writes: true) only add, finish and move items on the shared list,
-// and only for a connection that was allowed to (scope list:write).
+// bottom (writes: true) only add, finish and move items on the shared list and
+// the emails tracked on it, and only for a connection that was allowed to (scope list:write).
 import "server-only";
 import type { Transaction } from "@electric-sql/pglite";
 import { asUser } from "@/lib/local/db";
 import { todayLocal, PROJECT_STATUS_LABEL, type ProjectStatus } from "@/lib/format";
 import { jobProgress, type ProgressTask } from "@/lib/schedule";
 import { myList, needsAttention } from "@/lib/today";
+import { EMAIL_TAG, type EmailState } from "@/lib/email-track";
+import { cleanLink } from "@/lib/waiting";
 import { buildBudget } from "@/lib/budget";
 import { benchByTrade, scorecards, tradeGroup, type ScorecardData, type Scorecard } from "@/lib/scorecard";
 import { mixesKinds, pricingGroup } from "@/lib/cost-history";
@@ -165,7 +167,7 @@ const getNeedsAttention: Tool = {
       });
       const waiting = await rows(
         tx,
-        `select w.id, w.title, w.waiting_for, w.contact, w.due_date::text as due_date, w.details, j.name as job,
+        `select w.id, w.title, w.waiting_for, w.contact, w.due_date::text as due_date, w.details, w.email_state, j.name as job,
                 coalesce(nullif(p.full_name, ''), p.email) as owner
            from public.waiting_items w
            left join public.profiles p on p.id = w.owner_id
@@ -840,6 +842,196 @@ const findListItems: Tool = {
     }),
 };
 
+// ---- tracked emails ---------------------------------------------------------
+// Claude reads the mailbox (its own mail connector, never this app) and keeps
+// these up to date. Each is a "Waiting on" item tied to one email conversation.
+
+const EMAIL_STATES = Object.keys(EMAIL_TAG) as EmailState[];
+/** Days until it's due when nobody says: chase a promise or an unanswered email tomorrow, their reply in 5 days. */
+const EMAIL_DUE_DAYS: Record<EmailState, number> = { answer: 1, promised: 1, their_turn: 5 };
+
+const EMAIL_SQL = `select w.id, w.title, w.details, w.waiting_for, w.contact, w.link, w.due_date::text as due_date, w.done_at, w.done_by_name,
+       w.email_key, w.email_from, w.email_subject, w.email_at, w.email_state, j.name as job,
+       coalesce(nullif(p.full_name, ''), p.email) as owner
+  from public.waiting_items w
+  left join public.projects j on j.id = w.project_id
+  left join public.profiles p on p.id = w.owner_id`;
+
+function shapeEmail(ctx: Ctx, w: R) {
+  const { done_at, done_by_name, email_key, email_from, email_subject, email_at, email_state, link: email_link, ...rest } = w;
+  return {
+    ...rest,
+    owner: w.owner ?? "nobody",
+    conversation_id: email_key,
+    from: email_from,
+    subject: email_subject,
+    last_message_at: email_at,
+    state: email_state,
+    email_link,
+    done: !!done_at,
+    done_at: done_at ?? null,
+    done_by: done_by_name ?? null,
+    link: link(ctx, `/waiting/${w.id}`),
+  };
+}
+
+const viaClaude = (ctx: Ctx) => `${ctx.who || "Someone"} (via Claude)`.slice(0, 120);
+const emailNote = (tx: Transaction, ctx: Ctx, id: unknown, body: string) =>
+  tx.query("insert into public.waiting_item_notes (item_id, body, by_name) values ($1, $2, $3)", [id, body, viaClaude(ctx)]);
+
+const getTrackedEmails: Tool = {
+  name: "get_tracked_emails",
+  title: "Tracked emails",
+  description:
+    "Email conversations being tracked on the to-do list: ones to answer, ones where we said we'd get back to them, and ones waiting on their reply. Each has its conversation_id, state, due date and owner. Also the ones finished in the last 30 days, so they aren't added again.",
+  inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  run: (_a, ctx) =>
+    asUser(ctx.userId, async (tx) => {
+      const found = await rows(
+        tx,
+        `${EMAIL_SQL} where w.email_key is not null and (w.done_at is null or w.done_at > now() - interval '30 days')
+          order by w.due_date nulls last, w.created_at limit ${MAX_ROWS}`,
+      );
+      return {
+        today: todayLocal(),
+        open: found.filter((w) => !w.done_at).map((w) => shapeEmail(ctx, w)),
+        finished: found.filter((w) => w.done_at).map((w) => shapeEmail(ctx, w)),
+        link: link(ctx, "/list?show=email"),
+      };
+    }),
+};
+
+const trackEmail: Tool = {
+  name: "track_email",
+  title: "Track an email",
+  writes: true,
+  description:
+    "Put an email conversation on the to-do list, or update the one already there (one item per conversation_id). state says whose move it is: answer = they wrote and nobody answered; promised = we replied that we'd send or do something and haven't yet; their_turn = we're waiting on their reply. An item changes only when there is a newer message than the one it knows about, so what people edited stays. One marked done only comes back if a newer message came in after that. Give item_id to tie the email to a Waiting on item that is already on the list instead of adding a second one. Summarize; don't paste the email.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      conversation_id: { type: "string", description: "The mailbox's id for the whole conversation (Outlook conversationId, Gmail thread id)." },
+      state: { type: "string", enum: EMAIL_STATES, description: "answer, promised or their_turn." },
+      title: { type: "string", description: "What needs doing, in plain words, e.g. Send DEC the operator contract." },
+      from: { type: "string", description: "The other side: name and company or agency." },
+      last_message_at: { type: "string", description: "When the newest message in the conversation was sent, from either side, like 2026-12-18T01:08:53Z." },
+      subject: { type: "string", description: "The email's subject line." },
+      contact: { type: "string", description: "Their email address or phone." },
+      email_link: { type: "string", description: "The web link that opens the email." },
+      details: { type: "string", description: "What they asked for and what was promised, in a few plain lines." },
+      due_date: { type: "string", description: "YYYY-MM-DD (Alaska time). Use the date they asked for. Left out: tomorrow, or 5 days for their_turn." },
+      job: { type: "string", description: 'Job number, name or address. Leave out or say "general" for no job.' },
+      item_id: { type: "string", description: "Optional. An open Waiting on item (from get_needs_attention) this email belongs to." },
+    },
+    required: ["conversation_id", "state", "title", "from", "last_message_at"],
+    additionalProperties: false,
+  },
+  run: (a, ctx) =>
+    asUser(ctx.userId, async (tx) => {
+      const need = (k: string, max: number) => {
+        const v = str(a, k, max);
+        if (!v) throw new ToolInputError(`${k} is needed.`);
+        return v;
+      };
+      const rawKey = need("conversation_id", 1001);
+      if (rawKey.length > 1000) throw new ToolInputError("conversation_id is too long.");
+      const state = need("state", 20) as EmailState;
+      if (!EMAIL_STATES.includes(state)) throw new ToolInputError(`state must be ${EMAIL_STATES.join(", ")}.`);
+      const title = need("title", 300);
+      const from = need("from", 200);
+      const when = need("last_message_at", 40);
+      // Needs its own time zone, or the server would guess one.
+      const at = /^\d{4}-\d{2}-\d{2}T[\d:.]+(Z|[+-]\d{2}:?\d{2})$/i.test(when) ? new Date(when) : new Date(NaN);
+      if (Number.isNaN(at.getTime())) throw new ToolInputError("last_message_at must be a time like 2026-12-18T01:08:53Z.");
+      const subject = str(a, "subject", 300) ?? null;
+      const contact = str(a, "contact", 200) ?? null;
+      const rawLink = str(a, "email_link", 2000) ?? null;
+      const url = cleanLink(rawLink);
+      if (rawLink && !url) throw new ToolInputError("email_link must start with https://.");
+      const details = str(a, "details", 4000) ?? null;
+      const due = isoDay(a, "due_date") ?? null;
+      const job = await jobOrGeneral(tx, a);
+      const itemId = str(a, "item_id", 40);
+      if (itemId && !UUID.test(itemId)) throw new ToolInputError("item_id must be an id from get_needs_attention.");
+
+      const get = async (id: unknown) => shapeEmail(ctx, (await rows(tx, `${EMAIL_SQL} where w.id = $1`, [id]))[0]);
+      const values = [title, details, from, contact, url, due, rawKey, subject, at.toISOString(), state];
+
+      const [known] = await rows(tx, `${EMAIL_SQL} where w.email_key = $1`, [rawKey]);
+      if (known) {
+        if (itemId && itemId !== known.id) throw new ToolInputError(`That conversation is already on "${known.title}" (${known.id}).`);
+        const newer = at.getTime() > new Date(known.email_at as string).getTime();
+        // Marked done by hand means "I dealt with it", so only a message after that brings it back.
+        if (known.done_at && at.getTime() <= new Date(known.done_at as string).getTime()) return { status: "already_done", item: await get(known.id) };
+        if (!newer) return { status: known.done_at ? "already_done" : "already_tracked", item: await get(known.id) };
+        await tx.query(
+          `update public.waiting_items set title = $1, details = coalesce($2, details), waiting_for = $3, contact = coalesce($4, contact), link = coalesce($5, link),
+             due_date = coalesce($6::date, $12::date), email_from = $3, email_subject = coalesce($8, email_subject), email_at = $9, email_state = $10,
+             project_id = case when $13 then $14::uuid else project_id end, done_at = null, done_by_name = null
+           where id = $11 and email_key = $7`,
+          [...values, known.id, todayLocal(EMAIL_DUE_DAYS[state]), job !== undefined, job ?? null],
+        );
+        await emailNote(tx, ctx, known.id, `${EMAIL_TAG[state]}: ${title}`);
+        return { status: known.done_at ? "reopened" : "updated", item: await get(known.id) };
+      }
+
+      if (itemId) {
+        // Someone wrote this item, so keep their words, due date and job.
+        const [item] = await rows(tx, "select id, title, email_key, done_at from public.waiting_items where id = $1", [itemId]);
+        if (!item) throw new ToolInputError("No Waiting on item has that id.");
+        if (item.done_at) throw new ToolInputError(`"${item.title}" is already done.`);
+        if (item.email_key) throw new ToolInputError(`"${item.title}" is already tied to another email conversation.`);
+        await tx.query(
+          `update public.waiting_items set email_key = $2, email_from = $3, email_subject = $4, email_at = $5, email_state = $6,
+             link = coalesce(link, $7), contact = coalesce(contact, $8), due_date = coalesce(due_date, $9::date, $10::date) where id = $1`,
+          [itemId, rawKey, from, subject, at.toISOString(), state, url, contact, due, todayLocal(EMAIL_DUE_DAYS[state])],
+        );
+        await emailNote(tx, ctx, itemId, `Tied to the email from ${from}`);
+        return { status: "tied_to_item", item: await get(itemId) };
+      }
+
+      // Whoever's mailbox it is has the ball. Two checks at once still make one item.
+      const [made] = await rows<{ id: string }>(
+        tx,
+        `insert into public.waiting_items (title, details, waiting_for, contact, link, due_date, email_key, email_from, email_subject, email_at, email_state, project_id, owner_id)
+         values ($1, $2, $3, $4, $5, coalesce($6::date, $11::date), $7, $3, $8, $9, $10, $12, auth.uid())
+         on conflict (email_key) where email_key is not null do nothing returning id`,
+        [...values, todayLocal(EMAIL_DUE_DAYS[state]), job ?? null],
+      );
+      if (!made) throw new ToolInputError("That conversation is already being tracked by someone else here.");
+      return { status: "added", item: await get(made.id) };
+    }),
+};
+
+const finishEmail: Tool = {
+  name: "finish_email",
+  title: "Finish a tracked email",
+  writes: true,
+  description:
+    "Mark a tracked email done because the conversation shows nothing is left to do: the answer or the promised things were sent, or the other side said it's settled. Say in note what shows that. Finding no reply is not a reason to finish it.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      conversation_id: { type: "string", description: "The tracked conversation's id (from get_tracked_emails)." },
+      note: { type: "string", description: "What shows it's done, e.g. Riston sent all three items Dec 23." },
+    },
+    required: ["conversation_id", "note"],
+    additionalProperties: false,
+  },
+  run: (a, ctx) =>
+    asUser(ctx.userId, async (tx) => {
+      const key = str(a, "conversation_id", 1000);
+      const note = str(a, "note", 1000);
+      if (!key || !note) throw new ToolInputError("conversation_id and note are needed.");
+      const [w] = await rows(tx, `${EMAIL_SQL} where w.email_key = $1`, [key]);
+      if (!w) throw new ToolInputError("No tracked email has that conversation_id.");
+      if (w.done_at) return { status: "already_done", item: shapeEmail(ctx, w) };
+      await emailNote(tx, ctx, w.id, note);
+      await tx.query("update public.waiting_items set done_at = now(), done_by_name = $2 where id = $1", [w.id, viaClaude(ctx)]);
+      return { status: "done", item: shapeEmail(ctx, (await rows(tx, `${EMAIL_SQL} where w.id = $1`, [w.id]))[0]) };
+    }),
+};
+
 // ---- money, bids and subs (read-only) --------------------------------------
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -1234,4 +1426,5 @@ export const TOOLS: Tool[] = [
   getMyList, getNeedsAttention, listJobs, getJob, getSchedule, getScheduleChanges, getDailyLogs, search, getSubScorecard,
   getJobCosts, compareCosts, getBids, getSubs, getBills,
   findListItems, addToMyList, setItemDone, moveListItem,
+  getTrackedEmails, trackEmail, finishEmail,
 ];
