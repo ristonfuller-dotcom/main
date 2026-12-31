@@ -5,7 +5,8 @@ import { redirect } from "next/navigation";
 import { requireStaff } from "@/lib/auth";
 import { num, text } from "@/lib/form";
 import { createClient } from "@/lib/supabase/server";
-import { attachOwnerFile, MAX_PLAN_BYTES, pickedFiles } from "@/lib/files";
+import { NEEDS_OUR_SIGNATURE, ourSignature } from "@/lib/signature";
+import { attachContractScan, attachOwnerFile, MAX_PLAN_BYTES, pickedFile, pickedFiles } from "@/lib/files";
 import { emailOwner } from "@/lib/notify";
 import { requestOrigin } from "@/lib/origin";
 import { money } from "@/lib/format";
@@ -46,8 +47,26 @@ export async function saveOwnerContract(fd: FormData) {
   if (f.kind !== "cost_plus" && !(f.amount > 0)) back(projectId, "owner/contract", err("Enter the contract amount."));
   const supabase = await createClient();
   if (id) {
-    const { error } = await supabase.from("owner_contracts").update(f).eq("id", id);
+    // Once it's in the owner's portal, a new version needs our signature and a word to them.
+    const { data: before } = await supabase.from("owner_contracts").select("sent_at").eq("id", id).maybeSingle();
+    const ours = before?.sent_at ? await ourSignature(fd) : null;
+    if (before?.sent_at && !ours) back(projectId, "owner/contract", `edit=1&${err(NEEDS_OUR_SIGNATURE)}`);
+    const { error } = await supabase.from("owner_contracts").update({ ...f, ...ours }).eq("id", id);
     if (error) back(projectId, "owner/contract", err(error.message));
+    if (before?.sent_at) {
+      const { data: p } = await supabase.from("projects").select("name").eq("id", projectId).maybeSingle();
+      const mail = await emailOwner(
+        {
+          kind: "owner_contract_changed",
+          projectId,
+          subject: `Your contract for ${p?.name ?? "your job"} changed`,
+          body: `We updated your construction contract for ${p?.name ?? "your job"}. Please read the new version and sign it online. It replaces the one we sent before.`,
+          linkPath: `/portal/contract/${id}`,
+        },
+        await requestOrigin(),
+      );
+      back(projectId, "owner/contract", `sent=${mail.status}`);
+    }
   } else {
     // A blank terms box on a new contract takes the standard terms from Settings.
     const { terms, ...rest } = f;
@@ -65,9 +84,13 @@ export async function sendOwnerContract(fd: FormData) {
   const supabase = await createClient();
   const { data: project } = await supabase.from("projects").select("name, client_id").eq("id", projectId).maybeSingle();
   if (!project?.client_id) back(projectId, "owner/contract", err("Pick the owner on the job first (Overview > Edit details), so they can see it."));
+  // "Email it again" keeps the signature that's already on it.
+  const { data: now } = await supabase.from("owner_contracts").select("company_signed_at").eq("id", id).maybeSingle();
+  const ours = now?.company_signed_at ? null : await ourSignature(fd);
+  if (!now?.company_signed_at && !ours) back(projectId, "owner/contract", err(NEEDS_OUR_SIGNATURE));
   const { data: c, error } = await supabase
     .from("owner_contracts")
-    .update({ sent_at: new Date().toISOString() })
+    .update({ ...ours, sent_at: new Date().toISOString() })
     .eq("id", id)
     .is("signed_at", null)
     .select("kind, amount")
@@ -110,9 +133,55 @@ export async function recordOwnerPaperSignature(fd: FormData) {
   const projectId = text(fd, "project_id")!;
   const name = text(fd, "signed_name");
   if (!name) back(projectId, "owner/contract", err("Type the name of the person who signed."));
+  let scan: File | null = null;
+  try {
+    scan = pickedFile(fd, "scan");
+  } catch (e) {
+    back(projectId, "owner/contract", err((e as Error).message));
+  }
+  const id = text(fd, "id")!;
   const supabase = await createClient();
-  const { error } = await supabase.rpc("sign_owner_contract", { p_id: text(fd, "id")!, p_name: name, p_ip: null, p_user_agent: null });
-  back(projectId, "owner/contract", error ? err(error.message) : "signed=1");
+  const { error } = await supabase.rpc("sign_owner_contract", { p_id: id, p_name: name, p_title: text(fd, "signed_title"), p_ip: null, p_user_agent: null });
+  if (error) back(projectId, "owner/contract", err(error.message));
+  if (scan) await saveScan(projectId, id, scan);
+  back(projectId, "owner/contract", "signed=1");
+}
+
+async function saveScan(projectId: string, id: string, scan: File) {
+  try {
+    await attachContractScan(await createClient(), scan, { project_id: projectId, owner_contract_id: id });
+  } catch (e) {
+    back(projectId, "owner/contract", err(`The scan didn't upload: ${(e as Error).message}`));
+  }
+}
+
+/** Add the scan of an owner contract that was signed on paper. */
+export async function addOwnerContractScan(fd: FormData) {
+  await requireStaff();
+  const projectId = text(fd, "project_id")!;
+  const supabase = await createClient();
+  const { data: c } = await supabase.from("owner_contracts").select("id, signed_how").eq("project_id", projectId).maybeSingle();
+  if (c?.signed_how !== "paper") back(projectId, "owner/contract", err("Only a contract signed on paper takes a scan."));
+  let scan: File | null = null;
+  try {
+    scan = pickedFile(fd, "scan");
+  } catch (e) {
+    back(projectId, "owner/contract", err((e as Error).message));
+  }
+  if (!scan) back(projectId, "owner/contract", err("Pick the scan first (PDF or photo)."));
+  await saveScan(projectId, c!.id as string, scan!);
+  back(projectId, "owner/contract", "scan=1");
+}
+
+/** Our signature on an owner contract that went out without one. */
+export async function signOwnerContractForCompany(fd: FormData) {
+  await requireStaff();
+  const projectId = text(fd, "project_id")!;
+  const ours = await ourSignature(fd);
+  if (!ours) back(projectId, "owner/contract", err("Type your name and title to sign for the company."));
+  const supabase = await createClient();
+  const { error } = await supabase.from("owner_contracts").update(ours!).eq("project_id", projectId).is("company_signed_at", null);
+  back(projectId, "owner/contract", error ? err(error.message) : "ours=1");
 }
 
 /** Upload files for the owner to see in their portal. */

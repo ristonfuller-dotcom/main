@@ -36,6 +36,8 @@ export type Project = {
   client_id: string | null;
   address: string | null;
   property_owner?: string | null;
+  signing_company?: string | null;
+  signing_company_license?: string | null;
   legal_description?: string | null;
   status: ProjectStatus;
   contract_type: "fixed_price" | "cost_plus";

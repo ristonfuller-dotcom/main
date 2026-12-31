@@ -7,9 +7,12 @@ import { requireSub } from "@/lib/auth";
 import { num, safePath, text } from "@/lib/form";
 import { createClient } from "@/lib/supabase/server";
 import { submitInvoiceFromForm } from "@/lib/sub-invoice";
-import { attachToBid, attachToExtraRequest, attachToSub, pickedFile } from "@/lib/files";
+import { loadContract } from "@/lib/contract";
+import { pdfName, subcontractPdf } from "@/lib/contract-pdf";
 import { requestOrigin } from "@/lib/origin";
-import { emailWaiverCopy } from "@/lib/sub-emails";
+import { signedFrom } from "@/lib/signature";
+import { emailChangeAnswered, emailContractSigned, emailWaiverCopy } from "@/lib/sub-emails";
+import { attachToBid, attachToExtraRequest, attachToSub, pickedFile } from "@/lib/files";
 import { recordPaperWaiver, recordSupplierWaiver } from "@/lib/waiver-files";
 
 /** Back to a sub portal page, never anywhere else. */
@@ -165,15 +168,66 @@ export async function bidIntent(fd: FormData) {
   go(`/sub/scopes/${scopeId}`, error ? `error=${encodeURIComponent(error.message)}` : `intent=${text(fd, "response")}`);
 }
 
-/** Sign my contract by typing my name. */
+/** Sign my contract by typing my name. Both sides get the signed copy by email. */
 export async function signContract(fd: FormData) {
   await requireSub();
   const id = text(fd, "contract_id")!;
   const path = `/sub/contracts/${id}`;
-  if (fd.get("agree") !== "on") go(path, `error=${encodeURIComponent("Tick the box to agree, then sign.")}`);
+  const bad = (m: string) => go(path, `error=${encodeURIComponent(m)}#sign`);
+  const name = text(fd, "signed_name");
+  const title = text(fd, "signed_title");
+  const seen = text(fd, "seen");
+  if (fd.get("agree") !== "on") bad("Tick the box to agree, then sign.");
+  if (!title) bad("Type your title (for example Owner), then sign.");
+  if (!seen) bad("Reload this page, read the contract, then sign.");
+  const from = await signedFrom();
   const supabase = await createClient();
-  const { error } = await supabase.rpc("sign_subcontract", { p_id: id, p_name: text(fd, "signed_name") ?? "" });
-  go(path, error ? `error=${encodeURIComponent(error.message)}` : "signed=1");
+  const { error } = await supabase.rpc("sign_subcontract", {
+    p_id: id, p_name: name ?? "", p_title: title, p_seen: seen, p_ip: from.ip, p_user_agent: from.userAgent,
+  });
+  if (error) go(path, `error=${encodeURIComponent(error.message)}`);
+  const c = await loadContract(supabase, id);
+  if (c) {
+    const file = { filename: pdfName("Signed subcontract", c.doc.title, c.doc.job?.name), data: subcontractPdf(c) };
+    await emailContractSigned(id, name!, file, await requestOrigin());
+  }
+  go(path, "signed=1");
+}
+
+/** Say yes or no to a change the office wants on my contract. */
+export async function answerChange(fd: FormData) {
+  await requireSub();
+  const contractId = text(fd, "contract_id")!;
+  const path = `/sub/contracts/${contractId}`;
+  const id = text(fd, "change_id");
+  const agree = text(fd, "answer") === "yes";
+  const note = text(fd, "note");
+  const supabase = await createClient();
+  // Read it first: once it's answered it leaves the list.
+  const { data: list } = await supabase.rpc("sub_changes_to_answer");
+  const change = ((list ?? []) as { id: string; title: string; sub_change: number }[]).find((x) => x.id === id);
+  if (!change) go(path, `error=${encodeURIComponent("This change was already answered or taken back.")}`);
+  const from = await signedFrom();
+  const { error } = await supabase.rpc("answer_sub_change", {
+    p_id: id, p_agree: agree, p_name: text(fd, "signed_name"), p_note: note, p_ip: from.ip, p_user_agent: from.userAgent,
+  });
+  if (error) go(path, `error=${encodeURIComponent(error.message)}#changes`);
+  await emailChangeAnswered(contractId, { title: change!.title, amount: Number(change!.sub_change) }, agree, note);
+  go(path, `change=${agree ? "yes" : "no"}`);
+}
+
+/** My company's legal name and Alaska contractor registration, for contracts. */
+export async function saveRegistration(fd: FormData) {
+  await requireSub();
+  const path = "/sub/paperwork";
+  const name = text(fd, "legal_name");
+  const no = text(fd, "license_no");
+  const notNeeded = fd.get("license_not_needed") === "on";
+  if (!name) go(path, `error=${encodeURIComponent("Type your company's exact legal name.")}`);
+  if (!no && !notNeeded) go(path, `error=${encodeURIComponent("Enter your registration number, or tick that your work doesn't need one.")}`);
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("sub_set_registration", { p_legal_name: name, p_license_no: no, p_not_needed: notNeeded });
+  go(path, error ? `error=${encodeURIComponent(error.message)}` : "registered=1");
 }
 
 /** The signed waiver from an upload form. Lands back on the page with a message if there isn't a good one. */

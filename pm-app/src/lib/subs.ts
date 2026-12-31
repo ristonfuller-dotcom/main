@@ -53,6 +53,9 @@ export type ExtraRequest = {
   created_at: string;
 };
 
+/** A change the office wants on a signed contract, waiting for the sub's yes or no. */
+export type ChangeToAnswer = { id: string; subcontract_id: string; project_id: string; number: number; title: string; description: string | null; sub_change: number; asked_at: string };
+
 export type Subcontract = {
   id: string;
   project_id: string;

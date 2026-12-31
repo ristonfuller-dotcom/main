@@ -8,7 +8,7 @@ export function ChangeOrderFields({ co, lines, contracts, hasClient }: { co?: Ch
     <div className="form-grid">
       <label className="wide">Title<input name="title" required defaultValue={co?.title ?? ""} placeholder="e.g. Add covered deck at Unit B" /></label>
       <label className="wide">
-        Description {hasClient ? "(the client sees this)" : ""}
+        Description {hasClient ? "(the client sees this, and so does the sub if their contract changes)" : "(the sub sees this if their contract changes)"}
         <textarea name="description" defaultValue={co?.description ?? ""} />
       </label>
       <label>

@@ -189,7 +189,7 @@ describe("lien waivers", () => {
     await sign(a);
     for (const sql of ["delete from public.sub_invoices where id = $1", "delete from public.lien_waivers where sub_invoice_id = $1", "update public.lien_waivers set amount = 1 where sub_invoice_id = $1"])
       await expect(one(sql, [a])).rejects.toThrow(/kept for good|can't be changed/);
-    await expect(run(owner, "delete from public.projects where id = $1", [jobId])).rejects.toThrow(/kept for good/);
+    await expect(run(owner, "delete from public.projects where id = $1", [jobId])).rejects.toThrow(/has signed papers \(.*lien waiver/);
     const b = await bill(1000);
     const doc = await file(b);
     await run(owner, "select public.record_paper_waiver($1, 'conditional', $2)", [b, doc]);

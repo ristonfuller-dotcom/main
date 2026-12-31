@@ -178,7 +178,7 @@ export default async function SettingsPage({
               <input name="email" type="email" defaultValue={c.email ?? ""} />
             </label>
             <label>
-              License number
+              Alaska contractor registration number
               <input name="license_no" defaultValue={c.license_no ?? ""} />
             </label>
             <label className="wide">

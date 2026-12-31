@@ -62,7 +62,7 @@ export default async function ChangeOrdersPage({ params, searchParams }: { param
                   <td className="right">{money(c.price_change)}</td>
                   <td className="right">{money(c.cost_change)}</td>
                   <td className="right">{c.days_change || "—"}</td>
-                  <td><span className={`badge ${CO_BADGE[c.status]}`}>{CO_STATUS_LABEL[c.status]}</span></td>
+                  <td><span className={`badge ${CO_BADGE[c.status]}`}>{c.status === "draft" && c.sub_asked_at ? "Waiting for sub" : CO_STATUS_LABEL[c.status]}</span></td>
                   <td className="nowrap small">{date(c.approved_at ?? c.sent_at)}</td>
                 </tr>
               ))}

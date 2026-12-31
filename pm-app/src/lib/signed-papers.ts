@@ -1,7 +1,12 @@
 import "server-only";
 import type { createClient } from "./supabase/server";
-import { localDate } from "./format";
+import { date, localDate, money } from "./format";
+import { loadContract } from "./contract";
+import { ownerContractPdf, subcontractPdf } from "./contract-pdf";
 import { readStoredFile } from "./files";
+import { loadOwnerContract } from "./owner-contract";
+import type { OwnerContract } from "./owner-portal";
+import { textPdf } from "./pdf";
 import { WAIVER_COLUMNS, waiverHref, waiverName, waiverPdf, type LienWaiver, type SupplierWaiver } from "./waivers";
 
 type DB = Awaited<ReturnType<typeof createClient>>;
@@ -94,7 +99,144 @@ const suppliers: SignedSource = {
   },
 };
 
-export const SIGNED_SOURCES: SignedSource[] = [waivers, suppliers];
+/** The newest scan of a contract signed on paper, if someone attached one. */
+async function contractScan(supabase: DB, column: "subcontract_id" | "owner_contract_id", id: string) {
+  const { data } = await supabase.from("documents").select("id").eq(column, id).order("created_at", { ascending: false }).limit(1);
+  return data?.[0] ? storedFile(supabase, data[0].id as string) : null;
+}
+const pdf = (data: Uint8Array) => ({ ext: "pdf", data });
+const bySigner = (how: string | null, name: string | null) => (how === "paper" ? "On paper" : name);
+
+const subcontracts: SignedSource = {
+  section: "Subcontracts",
+  async load(supabase, f) {
+    let q = supabase.from("subcontracts").select("id, project_id, sub_id, title, amount, signed_at, signed_name, signed_how, signed_doc").not("signed_at", "is", null).order("signed_at", { ascending: false });
+    if (f.job) q = q.eq("project_id", f.job);
+    if (f.sub) q = q.eq("sub_id", f.sub);
+    const [{ data, error }, names] = await Promise.all([q, subNames(supabase)]);
+    if (error) throw new Error(error.message);
+    return (data ?? []).map((c) => {
+      const id = c.id as string;
+      const saved = c.signed_doc as { amount?: number; saved_later?: string } | null;
+      return {
+        id,
+        projectId: c.project_id as string,
+        who: names.get(c.sub_id as string) ?? "A sub",
+        subId: c.sub_id as string,
+        title: `Subcontract: ${c.title}`,
+        signedOn: localDate(c.signed_at as string),
+        signedBy: bySigner(c.signed_how as string | null, c.signed_name as string | null),
+        // The price that was signed. Change orders are listed on their own.
+        amount: Number(saved?.amount ?? c.amount),
+        note: saved?.saved_later ? "Signed before the app kept a copy at signing" : null,
+        voidReason: null,
+        href: `/projects/${c.project_id}/contracts/${id}`,
+        file: async () => {
+          const scan = c.signed_how === "paper" ? await contractScan(supabase, "subcontract_id", id) : null;
+          if (scan) return scan;
+          const view = await loadContract(supabase, id);
+          if (!view) throw new Error("Contract not found");
+          return pdf(subcontractPdf(view));
+        },
+      };
+    });
+  },
+};
+
+const ownerContracts: SignedSource = {
+  section: "Owner contracts",
+  async load(supabase, f) {
+    if (f.sub) return [];
+    let q = supabase.from("owner_contracts").select("*").not("signed_at", "is", null).order("signed_at", { ascending: false });
+    if (f.job) q = q.eq("project_id", f.job);
+    const { data, error } = await q;
+    if (error) throw new Error(error.message);
+    return ((data ?? []) as (OwnerContract & { signed_doc: { amount?: number; owner?: { name: string } | null; saved_later?: string } | null })[]).map((c) => ({
+      id: c.id,
+      projectId: c.project_id,
+      who: c.signed_doc?.owner?.name ?? "Client",
+      subId: null,
+      title: "Owner contract",
+      signedOn: localDate(c.signed_at!),
+      signedBy: bySigner(c.signed_how, c.signed_name),
+      amount: Number(c.signed_doc?.amount ?? c.amount) || null,
+      note: c.signed_doc?.saved_later ? "Signed before the app kept a copy at signing" : null,
+      voidReason: null,
+      href: `/projects/${c.project_id}/owner/contract`,
+      file: async () => {
+        const scan = c.signed_how === "paper" ? await contractScan(supabase, "owner_contract_id", c.id) : null;
+        if (scan) return scan;
+        const view = await loadOwnerContract(supabase, c);
+        if (!view) throw new Error("Contract not found");
+        return pdf(ownerContractPdf(view));
+      },
+    }));
+  },
+};
+
+/** Change orders the job's owner approved in the portal, or that a sub agreed to. */
+const changeOrders: SignedSource = {
+  section: "Change orders",
+  async load(supabase, f) {
+    let q = supabase
+      .from("change_orders")
+      .select("id, project_id, number, title, description, price_change, days_change, sub_change, subcontract_id, approved_at, approved_by_name, approved_in_house, sub_agreed_at, sub_agreed_name, sub_agreed_how")
+      .eq("status", "approved")
+      .order("approved_at", { ascending: false });
+    if (f.job) q = q.eq("project_id", f.job);
+    const [{ data, error }, { data: contracts }, { data: projects }, names] = await Promise.all([
+      q,
+      supabase.from("subcontracts").select("id, sub_id"),
+      supabase.from("projects").select("id, name, clients(name)"),
+      subNames(supabase),
+    ]);
+    if (error) throw new Error(error.message);
+    const subOf = new Map((contracts ?? []).map((c) => [c.id as string, c.sub_id as string]));
+    const jobs = new Map((projects ?? []).map((p) => [p.id as string, { name: p.name as string, client: (p.clients as unknown as { name: string } | null)?.name }]));
+    return (data ?? [])
+      .filter((c) => c.sub_agreed_at || !c.approved_in_house)
+      .map((c) => {
+        const bySub = !!c.sub_agreed_at;
+        const subId = bySub ? (subOf.get(c.subcontract_id as string) ?? null) : null;
+        const job = jobs.get(c.project_id as string);
+        const who = bySub ? (names.get(subId ?? "") ?? "A sub") : (job?.client ?? "Client");
+        const amount = Number(bySub ? c.sub_change : c.price_change);
+        const at = (bySub ? c.sub_agreed_at : c.approved_at) as string;
+        const signer = (bySub ? c.sub_agreed_name : c.approved_by_name) as string;
+        const outside = bySub && c.sub_agreed_how === "outside";
+        return {
+          id: c.id as string,
+          projectId: c.project_id as string,
+          who,
+          subId,
+          title: `Change order #${c.number}: ${c.title}`,
+          signedOn: localDate(at),
+          signedBy: signer,
+          amount,
+          note: outside ? "Agreed outside the app, recorded by the office" : null,
+          voidReason: null,
+          href: `/projects/${c.project_id}/change-orders/${c.id}`,
+          file: async () =>
+            pdf(
+              textPdf({
+                title: `Change order #${c.number}: ${c.title}`,
+                blocks: [
+                  { heading: "Job", text: job?.name ?? "" },
+                  ...(c.description ? [{ heading: "What changes", text: c.description as string }] : []),
+                  { heading: bySub ? "Change to the subcontract price" : "Change to the contract price", text: money(amount) },
+                  ...(!bySub && Number(c.days_change) ? [{ heading: "Change to the schedule", text: `${c.days_change} days` }] : []),
+                  { heading: `Agreed for ${who}`, text: `${signer}\n${outside ? "Agreed outside the app, recorded" : "Signed electronically"} ${date(at)} (Alaska time)` },
+                  { text: `Change order ID ${c.id}` },
+                ],
+              }),
+            ),
+        };
+      })
+      .filter((p) => !f.sub || p.subId === f.sub);
+  },
+};
+
+export const SIGNED_SOURCES: SignedSource[] = [subcontracts, ownerContracts, changeOrders, waivers, suppliers];
 
 export const loadSigned = (supabase: DB, f: SignedFilter) =>
   Promise.all(SIGNED_SOURCES.map(async (s) => ({ section: s.section, papers: await s.load(supabase, f) })));

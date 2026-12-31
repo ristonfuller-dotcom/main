@@ -26,6 +26,9 @@ fs.writeFileSync(pdf, "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 
 const certificate = path.join(dataDir, "certificate.pdf");
 fs.writeFileSync(certificate, sampleCertificate({ gl: ["10/15/2029", "10/15/2030"], wc: ["3/1/2030", "3/1/2031"] }));
 
+// SMOKE_SHOTS=folder keeps pictures of the contract screens.
+const shots = process.env.SMOKE_SHOTS;
+if (shots) fs.mkdirSync(shots, { recursive: true });
 const problems = [];
 const step = (msg) => console.log(`- ${msg}`);
 function check(ok, msg) {
@@ -60,6 +63,7 @@ const browser = await (async () => {
 async function as(email, viewport = { width: 1280, height: 900 }) {
   const ctx = await browser.newContext({ viewport });
   const page = await ctx.newPage();
+  page.setDefaultTimeout(10000);
   page.on("pageerror", (e) => problems.push(`${email}: browser error on ${page.url()}: ${e.message}`));
   page.on("response", (r) => {
     if (r.status() >= 500) problems.push(`${email}: HTTP ${r.status()} ${r.url()}`);
@@ -189,7 +193,15 @@ try {
   await o.submit('button:has-text("Award") >> nth=0');
   check(/contracts\//.test(o.url()), "award should open the contract: " + o.url());
   const contractPath = new URL(o.page.url()).pathname;
-  await o.submit('button:has-text("Save and send to sub to sign")');
+  // Sending needs our signature.
+  const builder = "form:has(textarea[name=scope_of_work])";
+  await o.submit(`${builder} button:has-text("Sign and send to sub")`);
+  check(/Type your name and title/.test(o.url()), "sending without our signature should be refused: " + o.url());
+  await o.go(contractPath);
+  await o.page.fill(`${builder} input[name=company_signed_name]`, "Sam Smoke");
+  await o.page.fill(`${builder} input[name=company_signed_title]`, "Manager");
+  await o.submit(`${builder} button:has-text("Sign and send to sub")`);
+  check(/Sent\./.test(o.url()), "contract should be sent: " + o.url());
   step("awarded North Plumbing, contract sent");
 
   // 4. Sub signs, bills, signs the waiver.
@@ -197,8 +209,15 @@ try {
   const subContract = "/sub/contracts/" + contractPath.split("/").pop();
   await n.go(subContract);
   await n.page.check("input[name=agree]");
-  await n.page.fill("input[name=signed_name]", "Pat North");
+  await n.page.fill("#sign input[name=signed_name]", "Pat North");
+  await n.page.fill("#sign input[name=signed_title]", "Owner");
+  if (shots) await n.page.screenshot({ path: path.join(shots, "sub-sign.png"), fullPage: true });
   await n.submit('button:has-text("Sign contract")');
+  check(/signed=1/.test(n.url()), "signing the contract: " + n.url());
+  const copy = await n.ctx.request.get(`${BASE}/exports/contract/${subContract.split("/").pop()}`);
+  const copyText = (await copy.body()).toString("latin1");
+  check(copyText.startsWith("%PDF") && copyText.includes("Pat North, Owner") && copyText.includes("Sam Smoke, Manager"), "the signed copy should carry both signatures");
+  if (shots) fs.writeFileSync(path.join(shots, "contract.pdf"), await copy.body());
   for (const [no, amount] of [["N-1", "15000"], ["N-2", "5000"]]) {
     await n.page.fill("input[name=invoice_no]", no);
     await n.page.fill("input[name=amount]", amount);
@@ -276,21 +295,33 @@ try {
   await o.submit('button:has-text("Approve both, $2,000.00")');
   await n.go(subContract);
   check(/Contract now\s*\$40,300\.00/.test(await n.page.innerText("main")), "both extras should raise the contract to $40,300");
-  await n.ctx.close();
   step("sub billed extra work and asked for more, owner approved both");
   await o.go(contractPath);
   await o.page.click('summary:has-text("Add a change order")');
   await o.page.fill("#change-orders input[name=title]", "Extra hose bibs");
   await o.page.fill("#change-orders input[name=amount]", "1,250");
-  await o.submit('button:has-text("Add change order")');
+  await o.submit('button:has-text("Ask the sub to agree")');
+  check(/Contract now\s*\$40,300\.00/.test(await o.page.innerText("main")), "a change should wait for the sub");
+  if (shots) await o.page.screenshot({ path: path.join(shots, "staff-contract.png"), fullPage: true });
+  await n.go(subContract);
+  if (shots) await n.page.screenshot({ path: path.join(shots, "sub-change.png") });
+  await n.page.fill("#changes input[name=signed_name]", "Pat North");
+  await n.submit('button:has-text("I agree")');
+  check(/change=yes/.test(n.url()), "agreeing to a change: " + n.url());
+  await n.ctx.close();
+  await o.go(contractPath);
   check(/Contract now\s*\$41,550\.00/.test(await o.page.innerText("main")), "change order should raise the contract to $41,550");
-  step("unconditional waivers signed, change order added");
+  await o.go(`/projects/${job}`);
+  check(/signed papers \(1 contract/.test(await o.page.locator("details:has-text('Delete job')").last().textContent()), "a job with signed papers shouldn't offer Delete");
+  step("unconditional waivers signed, change order agreed, job can't be deleted");
 
-  // Signed papers: all four waivers, and one zip with a PDF of each.
+  // Signed papers: the contract, the agreed change and all four waivers, and one zip with a PDF of each.
   await o.go("/signed");
   check(/Lien waivers \(4\)/.test(await o.page.innerText("main")), "Signed papers should list 4 waivers");
+  if (shots) await o.page.screenshot({ path: path.join(shots, "signed-papers.png"), fullPage: true });
   const zip = Buffer.from(await (await o.ctx.request.get(`${BASE}/exports/signed`)).body()).toString("latin1");
-  check((zip.match(/%PDF-1\.4/g) ?? []).length === 4, "the signed papers zip should hold 4 PDFs");
+  check((zip.match(/%PDF-1\.4/g) ?? []).length === 6, "the signed papers zip should hold 6 PDFs");
+  check(zip.includes("/Subcontracts/") && zip.includes("/Change orders/") && zip.includes("Pat North, Owner"), "the zip should hold the signed contract and the agreed change order");
 
   // The check that paid both bills bounces: both go back to unpaid, and one is paid again.
   await o.go("/bills");

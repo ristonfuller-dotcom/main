@@ -1,10 +1,10 @@
-import { ContractChanges, changesTotal, type ContractChange } from "@/components/ContractChanges";
+import { ContractChanges, type ContractChange } from "@/components/ContractChanges";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { date, money, todayLocal } from "@/lib/format";
 import { INVOICE_BADGE, INVOICE_STATUS_LABEL, ledger, type ExtraRequest, type SubInvoice, type Subcontract } from "@/lib/subs";
-import { sendSupplierWaiver, sendWaiver, signWaiver, signContract } from "../../actions";
+import { answerChange, sendSupplierWaiver, sendWaiver, signWaiver, signContract } from "../../actions";
 import { loadContract } from "@/lib/contract";
 import { ContractDoc } from "@/components/ContractDoc";
 import { needsSignature } from "@/lib/subs";
@@ -13,6 +13,7 @@ import { requireSub } from "@/lib/auth";
 import { paperworkStatus } from "@/lib/sub-paperwork";
 import { PaperworkRule } from "@/components/PaperworkBanner";
 import { docsForInvoices } from "@/lib/files";
+import type { ChangeToAnswer } from "@/lib/subs";
 import { DocLinks } from "@/components/DocLinks";
 import { SendInvoiceForm } from "@/components/SendInvoiceForm";
 import { AskExtra, type ExtraFile } from "@/components/ExtraRequests";
@@ -26,10 +27,10 @@ export default async function SubContractPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ error?: string; sent?: string; signed?: string; waiver?: string; asked?: string; back?: string }>;
+  searchParams: Promise<{ error?: string; sent?: string; signed?: string; waiver?: string; asked?: string; back?: string; change?: string }>;
 }) {
   const { id } = await params;
-  const { error, sent, signed, waiver, asked, back } = await searchParams;
+  const { error, sent, signed, waiver, asked, back, change } = await searchParams;
   const supabase = await createClient();
   const { data: c } = await supabase.from("subcontracts").select("*").eq("id", id).maybeSingle();
   if (!c) notFound();
@@ -45,7 +46,11 @@ export default async function SubContractPage({
   const me = await requireSub();
   const paper = await paperworkStatus(supabase, me.sub_id);
   const view = await loadContract(supabase, id);
-  const { data: changeRows } = await supabase.rpc("sub_contract_changes", { p_contract: id });
+  const [{ data: changeRows }, { data: toAnswer }] = await Promise.all([
+    supabase.rpc("sub_contract_changes", { p_contract: id }),
+    supabase.rpc("sub_changes_to_answer"),
+  ]);
+  const wanted = ((toAnswer ?? []) as ChangeToAnswer[]).filter((x) => x.subcontract_id === id);
   const changes = (changeRows ?? []) as ContractChange[];
   const { data: asks } = await supabase.from("sub_extra_requests").select("*").eq("subcontract_id", id).neq("status", "withdrawn").order("created_at", { ascending: false });
   const { data: askFiles } = asks?.length
@@ -62,7 +67,8 @@ export default async function SubContractPage({
       {error && <p className="error">{error}</p>}
       <PaperworkRule />
       {sent && <p className="success">Invoice sent. Sign the lien waiver we filled in from it (below) so it can be paid. You&apos;ll see it change to Approved, then Paid.</p>}
-      {signed && <p className="success">Thanks, your contract is signed. {paper.blocked ? "Next, finish your paperwork so you can send invoices." : "You can send invoices now."}</p>}
+      {change && <p className="success">{change === "yes" ? "Thanks. The change is on your contract now." : "Got it. We'll be in touch about the change."}</p>}
+      {signed && <p className="success">Thanks, your contract is signed. We emailed you a copy. {paper.blocked ? "Next, finish your paperwork so you can send invoices." : "You can send invoices now."}</p>}
       {waiver && <p className="success">Thanks, the lien waiver is in. Signed here? We emailed you a link to your copy.</p>}
       {asked && <p className="success">Request sent. You&apos;ll get an email with the answer.</p>}
       {back && <p className="success">Taken back. Nobody will act on it.</p>}
@@ -72,6 +78,35 @@ export default async function SubContractPage({
           <div>Read it below and sign at the bottom. You can send invoices once it&apos;s signed.</div>
           <a className="btn primary" href="#sign">Go to the signature</a>
         </div>
+      )}
+      {wanted.length > 0 && (
+        <section className="card stack" id="changes">
+          <h2 style={{ margin: 0 }}>Changes to your contract: yes or no?</h2>
+          {wanted.map((w) => (
+            <div key={w.id} className="notice">
+              <strong>{w.title}: {Number(w.sub_change) > 0 ? "adds" : "takes off"} {money(Math.abs(Number(w.sub_change)))}</strong>
+              {w.description ? <div className="small">{w.description}</div> : null}
+              <div className="small muted">Your contract would go from {money(l.contract)} to {money(l.contract + Number(w.sub_change))}. It counts only if you agree.</div>
+              <form action={answerChange} className="row" style={{ marginTop: 6 }}>
+                <input type="hidden" name="contract_id" value={id} />
+                <input type="hidden" name="change_id" value={w.id} />
+                <input type="hidden" name="answer" value="yes" />
+                <label>Type your full name to agree<input name="signed_name" required autoComplete="name" /></label>
+                <button className="btn primary">I agree</button>
+              </form>
+              <details>
+                <summary className="small">I don&apos;t agree</summary>
+                <form action={answerChange} className="row" style={{ marginTop: 4 }}>
+                  <input type="hidden" name="contract_id" value={id} />
+                  <input type="hidden" name="change_id" value={w.id} />
+                  <input type="hidden" name="answer" value="no" />
+                  <input name="note" required placeholder="Say why" aria-label="Say why" />
+                  <button className="btn small">Send</button>
+                </form>
+              </details>
+            </div>
+          ))}
+        </section>
       )}
       <WaiversNeeded invoices={inv} back={`/sub/contracts/${id}`} today={todayLocal()} action={sendWaiver} signAction={signWaiver} supplierAction={sendSupplierWaiver} titles={new Map([[contract.id, contract.title]])} />
 
@@ -125,15 +160,18 @@ export default async function SubContractPage({
       {view && (
         <details open={unsigned} style={{ marginBottom: "1rem" }}>
           <summary className="btn">Read the contract</summary>
-          <ContractDoc c={{ ...view, amount: Math.round((view.amount - changesTotal(changes)) * 100) / 100 }} />
+          <ContractDoc c={view} />
         </details>
       )}
+      {view && <p className="no-print"><a className="btn" href={`/exports/contract/${id}`} target="_blank" rel="noopener noreferrer">Print or save a copy (PDF)</a></p>}
       {unsigned && (
         <form action={signContract} className="card stack" id="sign">
           <h2 style={{ margin: 0 }}>Sign this contract</h2>
           <input type="hidden" name="contract_id" value={id} />
-          <label className="check"><input type="checkbox" name="agree" required /> I read this contract and agree to it for my company.</label>
+          <input type="hidden" name="seen" value={view?.seen ?? ""} />
+          <label className="check"><input type="checkbox" name="agree" required /> I read this contract, I agree to it, and I&apos;m allowed to sign for my company.</label>
           <label>Type your full name to sign<input name="signed_name" required autoComplete="name" /></label>
+          <label>Your title<input name="signed_title" required placeholder="e.g. Owner" autoComplete="organization-title" /></label>
           <div><button className="btn primary">Sign contract</button></div>
         </form>
       )}

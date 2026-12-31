@@ -6,7 +6,13 @@ import { redirect } from "next/navigation";
 import { requireClient } from "@/lib/auth";
 import { bool, text } from "@/lib/form";
 import { createClient } from "@/lib/supabase/server";
-import { emailStaffOwners } from "@/lib/notify";
+import { emailOwner, emailStaffOwners } from "@/lib/notify";
+import { ownerContractPdf, pdfName } from "@/lib/contract-pdf";
+import { requestOrigin } from "@/lib/origin";
+import { loadOwnerContract } from "@/lib/owner-contract";
+import type { OwnerContract } from "@/lib/owner-portal";
+import { emailSubPart } from "@/lib/sub-emails";
+import { signedFrom } from "@/lib/signature";
 
 type DB = Awaited<ReturnType<typeof createClient>>;
 
@@ -82,6 +88,7 @@ export async function clientApproveChangeOrder(fd: FormData) {
     subject: `${job} - owner approved change order #${co.number}`,
     body: `${name} approved change order #${co.number} (${co.title}) for ${job} in the owner portal.`,
   }));
+  await emailSubPart(id!, await requestOrigin());
   revalidatePath("/portal");
   back("approved=1");
 }
@@ -117,27 +124,46 @@ export async function clientChooseSelection(fd: FormData) {
   redirect(`/portal/selections/${projectId}${error ? `?error=${encodeURIComponent(error.message)}` : "?saved=1"}`);
 }
 
-/** The owner signs their owner contract. */
+/** The owner signs their owner contract. Both sides get the signed copy by email. */
 export async function clientSignOwnerContract(fd: FormData) {
   await requireClient();
   const id = text(fd, "id");
   if (!id) return;
   const back = (q: string): never => redirect(`/portal/contract/${id}?${q}`);
   const name = text(fd, "signer_name");
+  const seen = text(fd, "seen");
   if (!name) back(`error=${encodeURIComponent("Type your full name to sign.")}`);
   if (!bool(fd, "agree")) back(`error=${encodeURIComponent("Tick the box to agree to the contract.")}`);
-  const h = await headers();
+  if (!seen) back(`error=${encodeURIComponent("Reload this page, read the contract, then sign.")}`);
+  const from = await signedFrom();
   const supabase = await createClient();
-  const { error } = await supabase.rpc("sign_owner_contract", { p_id: id, p_name: name, p_ip: clientIp(h), p_user_agent: h.get("user-agent") });
+  const { error } = await supabase.rpc("sign_owner_contract", {
+    p_id: id, p_name: name, p_ip: from.ip, p_user_agent: from.userAgent, p_title: text(fd, "signer_title"), p_seen: seen,
+  });
   if (error) back(`error=${encodeURIComponent(error.message)}`);
-  const { data: c } = await supabase.from("owner_contracts").select("project_id").eq("id", id).maybeSingle();
-  if (c) {
-    const { data: p } = await supabase.from("projects").select("name").eq("id", c.project_id as string).maybeSingle();
+  const { data: c } = await supabase.from("owner_contracts").select("*").eq("id", id).maybeSingle();
+  const view = c ? await loadOwnerContract(supabase, c as OwnerContract) : null;
+  if (view) {
+    const job = view.doc.job?.name ?? "the job";
+    const attachments = [{ filename: pdfName("Signed contract", view.doc.job?.name), data: ownerContractPdf(view) }];
+    await emailOwner(
+      {
+        kind: "owner_contract_copy",
+        projectId: view.project_id,
+        subject: `Your signed contract for ${job}`,
+        body: `Thank you for signing. Your copy of the contract for ${job} is attached. It's also in your owner portal any time.`,
+        linkPath: `/portal/contract/${id}`,
+        dedupeKey: `owner_contract_copy:${id}`,
+        attachments,
+      },
+      await requestOrigin(),
+    );
     await emailStaffOwners({
       kind: "owner_contract_signed",
-      projectId: c.project_id as string,
-      subject: `${p?.name ?? "Job"} - owner signed the contract`,
-      body: `${name} signed the owner contract for ${p?.name ?? "the job"} in the owner portal. The job's contract price is set.`,
+      projectId: view.project_id,
+      subject: `${job} - owner signed the contract`,
+      body: `${name} signed the owner contract for ${job} in the owner portal. The job's contract price is set. The signed copy is attached.`,
+      attachments,
     });
   }
   revalidatePath("/portal");

@@ -962,8 +962,7 @@ d("database rules", () => {
       // Signed: the wording is locked, but a change order can still move the price.
       await expect(as(crew, "update subcontracts set scope_of_work = 'Less' where id = $1", [contract])).rejects.toThrow(/wording is locked/);
       await expect(as(crew, "update subcontracts set finish_date = current_date + 90 where id = $1", [contract])).rejects.toThrow(/wording is locked/);
-      await as(crew, "update subcontracts set amount = amount + 1000 where id = $1", [contract]);
-      await as(crew, "update subcontracts set amount = amount - 1000 where id = $1", [contract]);
+      await expect(as(crew, "update subcontracts set amount = amount + 1000 where id = $1", [contract])).rejects.toThrow(/price is locked/);
     });
 
     it("shows a sub the live schedule of their jobs, their own work marked, other trades without names", async () => {

@@ -2,7 +2,7 @@
 // with trusted access and hands the email to notify.ts, which logs it and
 // sends it once the app is online.
 import "server-only";
-import { emailSub } from "./notify";
+import { emailStaffOwners, emailSub } from "./notify";
 import { achArrivesBy } from "./ach";
 import { todayLocal } from "./format";
 import { waiverJobMissing } from "./waivers";
@@ -110,6 +110,95 @@ export async function emailContractSent(contractId: string, origin?: string) {
     },
     origin,
   );
+}
+
+type ContractRow = { sub_id: string; project_id: string; title: string; job: string };
+const contractRow = async (id: string) =>
+  (await q<ContractRow>("select c.sub_id, c.project_id, c.title, p.name as job from public.subcontracts c join public.projects p on p.id = c.project_id where c.id = $1 and c.sent_at is not null", [id]))[0];
+
+/** We changed a contract the sub hasn't signed yet. */
+export async function emailContractChanged(contractId: string, origin?: string) {
+  const c = await contractRow(contractId);
+  if (!c) return;
+  await emailSub(
+    {
+      kind: "contract_changed",
+      subId: c.sub_id,
+      projectId: c.project_id,
+      subject: `Your contract changed: ${c.title} at ${c.job}`,
+      body: `We updated your contract for ${c.title} at ${c.job}. Please read the new version and sign it at the bottom. It replaces the one we sent before.`,
+      linkPath: `/sub/contracts/${contractId}`,
+    },
+    origin,
+  );
+}
+
+/** The sub signed: both sides get the signed contract as a PDF. */
+export async function emailContractSigned(contractId: string, name: string, file: { filename: string; data: Buffer }, origin?: string) {
+  const c = await contractRow(contractId);
+  if (!c) return;
+  await emailSub(
+    {
+      kind: "contract_signed",
+      subId: c.sub_id,
+      projectId: c.project_id,
+      subject: `Your signed contract: ${c.title} at ${c.job}`,
+      body: `Thanks for signing. Your copy of the contract for ${c.title} at ${c.job} is attached. It's also in your portal any time.`,
+      linkPath: `/sub/contracts/${contractId}`,
+      dedupeKey: `contract_signed:${contractId}`,
+      attachments: [file],
+    },
+    origin,
+  );
+  await emailStaffOwners({
+    kind: "contract_signed",
+    projectId: c.project_id,
+    subject: `${c.job} - contract signed: ${c.title}`,
+    body: `${name} signed the contract for ${c.title} at ${c.job}. The signed copy is attached.`,
+    dedupeKey: `contract_signed_staff:${contractId}`,
+    attachments: [file],
+  });
+}
+
+/** We ask a sub to agree to a change on their signed contract. */
+export async function emailChangeToAgree(contractId: string, change: { title: string; amount: number }, origin?: string) {
+  const c = await contractRow(contractId);
+  if (!c) return;
+  await emailSub(
+    {
+      kind: "change_to_agree",
+      subId: c.sub_id,
+      projectId: c.project_id,
+      subject: `Change to agree to: ${change.title} at ${c.job}`,
+      body: `We'd like to ${change.amount > 0 ? "add" : "take off"} ${money(Math.abs(change.amount))} ${change.amount > 0 ? "to" : "from"} your contract for ${c.title} at ${c.job}: ${change.title}. It counts once you agree. Please open it and say yes or no.`,
+      linkPath: `/sub/contracts/${contractId}`,
+    },
+    origin,
+  );
+}
+
+/** An approved change order may leave a sub's part waiting for their yes: tell them. */
+export async function emailSubPart(changeOrderId: string, origin?: string) {
+  const rows = await q<{ subcontract_id: string; title: string; sub_change: string }>(
+    `select subcontract_id, title, sub_change from public.change_orders
+      where (id = $1 or from_change_order_id = $1) and sub_asked_at is not null and status = 'draft'`,
+    [changeOrderId],
+  );
+  for (const r of rows) await emailChangeToAgree(r.subcontract_id, { title: r.title, amount: Number(r.sub_change) }, origin);
+}
+
+/** The sub answered. */
+export async function emailChangeAnswered(contractId: string, change: { title: string; amount: number }, agreed: boolean, note: string | null) {
+  const c = await contractRow(contractId);
+  if (!c) return;
+  await emailStaffOwners({
+    kind: "change_answered",
+    projectId: c.project_id,
+    subject: `${c.job} - sub ${agreed ? "agreed to" : "said no to"} a change: ${change.title}`,
+    body: agreed
+      ? `The sub agreed to ${change.title} (${money(change.amount)}) on ${c.title} at ${c.job}. The contract is updated.`
+      : `The sub said no to ${change.title} (${money(change.amount)}) on ${c.title} at ${c.job}. Their reason: ${note}`,
+  });
 }
 
 /** After an award: the others hear it went another way. The winner hears when their contract is sent. */

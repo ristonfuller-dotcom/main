@@ -509,7 +509,8 @@ input, select, textarea { border: 1.5px solid #9a9993; border-radius: 3px; }
 .owner-kind { border: 0; margin: 0; padding: 0; display: flex; gap: 0.4rem 1.25rem; flex-wrap: wrap; }
 .owner-pick input[name^="name_"] { width: 100%; min-width: 180px; }
 .owner-preview { border: 2px dashed var(--gold); border-radius: var(--radius); padding: 1rem; }
-.owner-contract-doc .signature { font-family: "Brush Script MT", "Segoe Script", cursive; font-size: 1.6rem; line-height: 1.2; }
+.our-signature { border: 1px solid var(--border); border-radius: 8px; padding: 0.75rem; margin: 0; }
+.contract-doc .signature, .owner-contract-doc .signature { font-family: "Brush Script MT", "Segoe Script", cursive; font-size: 1.6rem; line-height: 1.2; }
 /* Jarvis morning greeting banner (components/MorningGreeting.tsx) */
 .jarvis-hello {
   position: fixed; top: 16px; left: 50%; transform: translateX(-50%); z-index: 1000;

@@ -67,6 +67,11 @@ export async function attachToBid(supabase: DB, file: File, projectId: string, b
   return attachDocument(supabase, file, { project_id: projectId, sub_bid_id: bidId, doc_kind: "bid" });
 }
 
+/** A scan of a contract signed on paper. Staff only; the other side can open it. */
+export async function attachContractScan(supabase: DB, file: File, link: { project_id: string; subcontract_id: string } | { project_id: string; owner_contract_id: string }) {
+  return attachDocument(supabase, file, { ...link, doc_kind: "file" });
+}
+
 /** A photo of a piece of company equipment (staff only). */
 export async function attachToEquipment(supabase: DB, file: File, equipmentId: string) {
   return attachDocument(supabase, file, { project_id: null, equipment_id: equipmentId, doc_kind: "photo" });
@@ -123,7 +128,7 @@ export async function attachGreetingAudio(supabase: DB, fd: FormData, kind: Gree
 async function attachDocument(
   supabase: DB,
   file: File,
-  link: { project_id: string | null; sub_invoice_id?: string; daily_log_id?: string; sub_id?: string; scope_id?: string; sub_bid_id?: string; equipment_id?: string; extra_request_id?: string; doc_kind: string; shared_with_client?: boolean },
+  link: { project_id: string | null; sub_invoice_id?: string; daily_log_id?: string; sub_id?: string; scope_id?: string; sub_bid_id?: string; equipment_id?: string; extra_request_id?: string; subcontract_id?: string; owner_contract_id?: string; doc_kind: string; shared_with_client?: boolean },
 ) {
   const safe = file.name.replace(/[^\w.\- ]+/g, "_").slice(-80) || "invoice.pdf";
   const folder =

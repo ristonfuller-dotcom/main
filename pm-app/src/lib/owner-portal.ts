@@ -25,6 +25,7 @@ export type OwnerContract = {
   signed_name: string | null;
   signed_how: "portal" | "paper" | null;
   signed_ip: string | null;
+  company_signed_at: string | null;
   created_at: string;
 };
 

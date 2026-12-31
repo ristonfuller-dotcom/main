@@ -12,7 +12,7 @@ export default async function SubLayout({ children }: { children: React.ReactNod
   const main = [
     { href: "/sub", label: "Home" },
     { href: "/sub/bids", label: "Bids", count: p.toBid.length },
-    { href: "/sub/jobs", label: "Jobs", count: p.toSign.length },
+    { href: "/sub/jobs", label: "Jobs", count: p.toSign.length + p.changes.length },
     { href: "/sub/money", label: "Money", count: p.waivers.length + p.rejected.length },
     { href: "/sub/paperwork", label: p.paper.blocked ? "Paperwork 🔒" : "Paperwork", count: p.paper.blocked ? 1 : 0 },
     { href: "/sub/schedule", label: "Schedule" },

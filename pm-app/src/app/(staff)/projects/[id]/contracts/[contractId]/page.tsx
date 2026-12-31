@@ -1,13 +1,18 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { loadContract } from "@/lib/contract";
+import { getProfile } from "@/lib/auth";
+import { money, date } from "@/lib/format";
+import { companyName, loadContract } from "@/lib/contract";
+import { lastSigner } from "@/lib/signature";
+import { KeepForm } from "@/components/KeepForm";
+import { OurSignature } from "@/components/OurSignature";
 import { ContractDoc, ContractStatus } from "@/components/ContractDoc";
 import { ContractForm } from "@/components/ContractForm";
 import { CompanyMissing } from "@/components/CompanyMissing";
 import { PrintButton } from "@/components/PrintButton";
-import { ContractChanges, changesTotal, type ContractChange } from "@/components/ContractChanges";
-import { addSubChangeOrder, sendContract } from "../../../contract-actions";
+import { ContractChanges, type ContractChange } from "@/components/ContractChanges";
+import { addSubChangeOrder, closeSubChange, sendContract, signForCompany } from "../../../contract-actions";
 
 export const metadata = { title: "Subcontract" };
 
@@ -25,19 +30,35 @@ export default async function StaffContractPage({
   if (!c || c.project_id !== id) notFound();
   const draft = !c.sent_at && !c.signed_at;
   const editing = !c.signed_at && (draft || edit === "1");
-  const tasks = c.schedule;
-  const { data: changeRows } = await supabase.rpc("sub_contract_changes", { p_contract: contractId });
+  const d = c.doc;
+  const tasks = d.schedule;
+  const subName = d.sub?.name ?? "the sub";
+  const [{ data: changeRows }, { data: asked }, { data: scans }, me] = await Promise.all([
+    supabase.rpc("sub_contract_changes", { p_contract: contractId }),
+    supabase
+      .from("change_orders")
+      .select("id, number, title, description, sub_change, sub_asked_at, status, decline_reason")
+      .eq("subcontract_id", contractId)
+      .not("sub_asked_at", "is", null)
+      .in("status", ["draft", "declined"])
+      .order("number"),
+    supabase.from("documents").select("id, file_name").eq("subcontract_id", contractId).order("created_at"),
+    getProfile(),
+  ]);
+  const signer = await lastSigner(supabase, me?.full_name ?? null);
+  const us = companyName(d.company);
   const changes = (changeRows ?? []) as ContractChange[];
-  const coSum = changesTotal(changes);
+  const waiting = (asked ?? []) as { id: string; number: number; title: string; description: string | null; sub_change: number; sub_asked_at: string; status: string; decline_reason: string | null }[];
   return (
     <>
       <div className="crumbs no-print">
-        <Link href="/projects">Jobs</Link> / <Link href={`/projects/${id}`}>{c.job?.name}</Link> / <Link href={`/projects/${id}/scopes`}>Bids</Link>
+        <Link href="/projects">Jobs</Link> / <Link href={`/projects/${id}`}>{d.job?.name}</Link> / <Link href={`/projects/${id}/scopes`}>Bids</Link>
       </div>
       <div className="page-head no-print">
-        <h1>{c.title}: {c.sub?.name}</h1>
+        <h1>{d.title}: {d.sub?.name}</h1>
         <div className="row">
           {!editing && !c.signed_at && <Link className="btn" href={`/projects/${id}/contracts/${contractId}?edit=1`}>Change it</Link>}
+          <a className="btn" href={`/exports/contract/${contractId}`} target="_blank" rel="noopener noreferrer">Open as PDF</a>
           <PrintButton />
         </div>
       </div>
@@ -49,35 +70,56 @@ export default async function StaffContractPage({
           <section className="notice" style={{ marginBottom: "1rem" }}>
             <div className="row" style={{ justifyContent: "space-between", alignItems: "center" }}>
               <div>
-                <strong>Draft.</strong> {c.sub?.name} can&apos;t see this yet. Fill in the scope and dates below, then send it to them to sign.
+                <strong>Draft.</strong> {d.sub?.name} can&apos;t see this yet. Fill in the scope and dates below, then send it to them to sign.
               </div>
-              <form action={sendContract}>
-                <input type="hidden" name="project_id" value={id} />
-                <input type="hidden" name="contract_id" value={contractId} />
-                <button className="btn small">Send as it is</button>
-              </form>
+              <details>
+                <summary className="btn small">Send as it is</summary>
+                <form action={sendContract} className="stack" style={{ marginTop: 8 }}>
+                  <input type="hidden" name="project_id" value={id} />
+                  <input type="hidden" name="contract_id" value={contractId} />
+                  <OurSignature signer={signer} company={us} />
+                  <div><button className="btn primary">Sign and send to sub</button></div>
+                </form>
+              </details>
             </div>
           </section>
         ) : (
-          <ContractStatus contract={c} subName={c.sub?.name ?? ""} projectId={id} back={`/projects/${id}/contracts/${contractId}`} />
+          <ContractStatus
+            contract={{ ...c, title: d.title }}
+            subName={d.sub?.name ?? ""}
+            projectId={id}
+            back={`/projects/${id}/contracts/${contractId}`}
+            scans={(scans ?? []) as { id: string; file_name: string }[]}
+          />
+        )}
+        {!draft && !editing && !c.company_signed_at && c.signed_how !== "paper" && c.sign_required && (
+          <form action={signForCompany} className="card stack">
+            <input type="hidden" name="project_id" value={id} />
+            <input type="hidden" name="contract_id" value={contractId} />
+            <strong>This contract doesn&apos;t have our signature yet.</strong>
+            <OurSignature signer={signer} company={us} />
+            <div><button className="btn primary">Sign for {us}</button></div>
+          </form>
         )}
       </div>
       {editing && (
         <>
           <h2 className="no-print">{draft ? "Fill in the contract" : "Change the contract"}</h2>
-          {!draft && <p className="small muted no-print">The sub hasn&apos;t signed yet, so you can still change it. They&apos;ll see the new version in their portal.</p>}
+          {!draft && <p className="small muted no-print">The sub hasn&apos;t signed yet, so you can still change it. They get an email and sign the new version.</p>}
           <ContractForm
             projectId={id}
             contractId={contractId}
             sent={!draft}
+            signer={signer}
+            company={us}
             defaults={{
-              title: c.title,
+              title: d.title,
               amount: c.amount,
-              scope_of_work: c.scope_of_work ?? c.scope?.description ?? null,
-              start_date: c.start_date ?? tasks[0]?.start_date ?? null,
-              finish_date: c.finish_date ?? (tasks.length ? tasks.map((t) => t.end_date).sort().at(-1)! : null),
-              special_terms: c.special_terms,
-              terms: c.terms,
+              scope_of_work: d.scope_of_work ?? d.scope?.description ?? null,
+              start_date: d.start_date ?? tasks[0]?.start_date ?? null,
+              finish_date: d.finish_date ?? (tasks.length ? tasks.map((t) => t.end_date).sort().at(-1)! : null),
+              special_terms: d.special_terms,
+              terms: d.terms,
             }}
           />
           <h2 className="no-print">What the sub will see</h2>
@@ -85,6 +127,24 @@ export default async function StaffContractPage({
       )}
       {!draft && !editing && (
         <ContractChanges amount={c.amount} rows={changes}>
+          {waiting.map((w) => (
+            <div key={w.id} className="notice">
+              <strong>{w.status === "declined" ? "The sub said no" : "Waiting for the sub to agree"}: {w.title}, {money(w.sub_change)}</strong>
+              <div className="small">
+                {w.status === "declined" ? `Their reason: ${w.decline_reason ?? ""}` : `Asked ${date(w.sub_asked_at)}. Nothing changes on the contract or the budget until they do.`}
+              </div>
+              {w.status === "draft" && (
+                <form action={closeSubChange} className="row" style={{ marginTop: 6 }}>
+                  <input type="hidden" name="project_id" value={id} />
+                  <input type="hidden" name="contract_id" value={contractId} />
+                  <input type="hidden" name="change_id" value={w.id} />
+                  <input name="agreed_name" placeholder="Who agreed" aria-label="Who agreed, by text or on paper" />
+                  <button className="btn small" name="outcome" value="agreed">They agreed another way</button>
+                  <button className="btn small danger" name="outcome" value="back">Take it back</button>
+                </form>
+              )}
+            </div>
+          ))}
           <details>
             <summary className="btn small">Add a change order</summary>
             <form action={addSubChangeOrder} className="stack" style={{ marginTop: "0.75rem" }}>
@@ -96,16 +156,17 @@ export default async function StaffContractPage({
                 <label className="wide">Notes (optional)<input name="note" /></label>
               </div>
               <p className="small muted" style={{ margin: 0 }}>
-                Adds to {c.sub?.name ?? "the sub"}&apos;s contract right away (use a minus sign for a credit). The job&apos;s budget
-                and committed cost move with it, and the sub sees it on their contract page.
+                {c.signed_at
+                  ? <>{subName} gets an email and says yes or no in their portal. Once they agree, the contract, the job&apos;s budget and its committed cost all move. Use a minus sign for a credit.</>
+                  : <>Adds to {subName}&apos;s contract right away (use a minus sign for a credit). The job&apos;s budget and committed cost move with it, and it shows on the contract they sign.</>}
               </p>
-              <div><button className="btn primary">Add change order</button></div>
+              <div><button className="btn primary">{c.signed_at ? "Ask the sub to agree" : "Add change order"}</button></div>
             </form>
           </details>
         </ContractChanges>
       )}
-      {/* The agreement shows the price that was signed; change orders are listed above. */}
-      <ContractDoc c={{ ...c, amount: Math.round((c.amount - coSum) * 100) / 100 }} />
+      <ContractDoc c={c} />
+      <KeepForm />
     </>
   );
 }

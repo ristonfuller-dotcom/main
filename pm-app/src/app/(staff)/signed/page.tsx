@@ -72,7 +72,7 @@ export default async function SignedPage({ searchParams }: { searchParams: Promi
         </section>
       )}
 
-      {total === 0 && <section className="card"><p className="muted" style={{ margin: 0 }}>Nothing signed yet{query ? " for this pick" : ""}. Waivers show up here as subs sign them.</p></section>}
+      {total === 0 && <section className="card"><p className="muted" style={{ margin: 0 }}>Nothing signed yet{query ? " for this pick" : ""}. Contracts, change orders and waivers show up here once they&apos;re signed.</p></section>}
       {sections.filter((s) => s.papers.length > 0).map((s) => (
         <section className="card" key={s.section}>
           <h2 style={{ marginTop: 0 }}>{s.section} ({s.papers.length})</h2>
