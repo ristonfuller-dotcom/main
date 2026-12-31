@@ -9,7 +9,7 @@ import { todayLocal } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
 import { submitInvoiceFromForm } from "@/lib/sub-invoice";
 import { attachToSub, attachToSubInvoice, pickedFile } from "@/lib/files";
-import { emailAwardResults, emailInvites, emailInvoiceStatus } from "@/lib/sub-emails";
+import { emailAwardResults, emailExtraAnswer, emailInvites, emailInvoiceStatus } from "@/lib/sub-emails";
 import { requestOrigin } from "@/lib/origin";
 import { paidRef, resolvePaidMethod, type SubPaySetup } from "@/lib/ach";
 
@@ -162,9 +162,24 @@ export async function awardBid(fd: FormData) {
 export async function approveInvoice(fd: FormData) {
   await requireStaff();
   const supabase = await createClient();
-  const { error } = await supabase.rpc("approve_sub_invoice", { p_invoice_id: text(fd, "invoice_id") });
+  // "Approve without the extra" takes the extra work off the bill first.
+  const deny = fd.get("deny_extra") === "1" ? text(fd, "extra_reason") ?? "" : null;
+  const { error } = await supabase.rpc("approve_sub_invoice", { p_invoice_id: text(fd, "invoice_id"), p_deny_extra_reason: deny });
   if (!error) await emailInvoiceStatus(text(fd, "invoice_id")!, await requestOrigin());
-  done(backTo(fd, "/subs"), error?.message, "Approved. It's in the job's costs. Pay it, then press Mark paid.");
+  done(backTo(fd, "/subs"), error?.message, deny !== null ? "Approved without the extra. The sub was told why." : "Approved. It's in the job's costs. Pay it, then press Mark paid.");
+}
+
+/** Yes or no to extra work a sub asked about before billing it. */
+export async function answerExtra(fd: FormData) {
+  await requireStaff();
+  const id = text(fd, "id")!;
+  const answer = text(fd, "answer");
+  const back = backTo(fd, "/bills");
+  if (answer !== "yes" && answer !== "no") go(back, "Approve it or deny it.");
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("answer_sub_extra", { p_id: id, p_approve: answer === "yes", p_note: text(fd, "note") });
+  if (!error) await emailExtraAnswer(id, await requestOrigin());
+  done(back, error?.message, answer === "yes" ? "Approved. It's on their contract now, and they can bill it." : "Denied. The sub was told why.");
 }
 
 export async function rejectInvoice(fd: FormData) {

@@ -1,6 +1,8 @@
+import { Fragment } from "react";
 import { approveInvoice, approveInvoices, markInvoicePaid, payInvoices, rejectInvoice, saveInvoiceDetails, saveWaiver } from "@/app/(staff)/subs/actions";
 import { date, money, todayLocal } from "@/lib/format";
 import type { DocLink } from "@/lib/files";
+import { ExtraNote } from "./ExtraNote";
 import { DocLinks } from "./DocLinks";
 import { INVOICE_BADGE, INVOICE_STATUS_LABEL, WAIVER_LABEL, type SubInvoice } from "@/lib/subs";
 import { PAY_STEPS } from "@/lib/pay-check";
@@ -21,6 +23,7 @@ export function SubInvoiceTable({
   formKey,
   blockers,
   achSubs,
+  extraSoFar,
 }: {
   invoices: Row[];
   back: string;
@@ -34,6 +37,8 @@ export function SubInvoiceTable({
   blockers?: Map<string, string[]>;
   /** Subs whose bank is in QuickBooks: pay them by ACH in Bill Pay. */
   achSubs?: Set<string>;
+  /** Extra work already on the contract or asked about, for bills with more of it. */
+  extraSoFar?: Map<string, string>;
 }) {
   if (!invoices.length) return <p className="muted">No invoices here.</p>;
   const formId = `bulk-${back.replace(/\W/g, "")}${formKey ?? ""}`;
@@ -41,7 +46,10 @@ export function SubInvoiceTable({
   const toApprove = invoices.filter((i) => i.status === "submitted");
   const toPay = invoices.filter((i) => i.status === "approved");
   const blocked = (i: SubInvoice) => i.status === "approved" && (blockers?.get(i.id)?.length ?? 0) > 0;
+  // Extra work is a yes of its own, so it never rides along in "Approve ticked" unless it's ticked by hand.
+  const hasExtra = (i: SubInvoice) => i.status === "submitted" && Number(i.extra_amount ?? 0) > 0;
   const payable = toPay.filter((i) => !blocked(i));
+  const cols = 7 + (bulk ? 1 : 0) + (showSub ? 1 : 0) + (showJob ? 1 : 0);
   const hidden = (id: string) => (
     <>
       <input type="hidden" name="invoice_id" value={id} />
@@ -68,11 +76,12 @@ export function SubInvoiceTable({
           </thead>
           <tbody>
             {invoices.map((i) => (
-              <tr key={i.id}>
+              <Fragment key={i.id}>
+              <tr>
                 {bulk && (
                   <td>
                     {(i.status === "submitted" || i.status === "approved") && (
-                      <input type="checkbox" name="invoice_ids" value={i.id} form={formId} defaultChecked={!blocked(i)} disabled={blocked(i)} aria-label="Select invoice" />
+                      <input type="checkbox" name="invoice_ids" value={i.id} form={formId} defaultChecked={!blocked(i) && !hasExtra(i)} disabled={blocked(i)} aria-label="Select invoice" />
                     )}
                   </td>
                 )}
@@ -99,6 +108,7 @@ export function SubInvoiceTable({
                 <td>
                   {i.contractTitle}
                   {i.description ? <div className="small muted">{i.description}</div> : null}
+                  {!hasExtra(i) && <ExtraNote i={i} />}
                   {i.period_from || i.period_to ? (
                     <div className="small muted">
                       Work {i.period_from ? date(i.period_from) : "…"} to {i.period_to ? date(i.period_to) : "…"}
@@ -174,7 +184,7 @@ export function SubInvoiceTable({
                 </td>
                 <td className="no-print">
                   <div className="row">
-                    {i.status === "submitted" && (
+                    {i.status === "submitted" && !hasExtra(i) && (
                       <form action={approveInvoice}>
                         {hidden(i.id)}
                         <button className="btn small primary">Approve</button>
@@ -209,6 +219,33 @@ export function SubInvoiceTable({
                   </div>
                 </td>
               </tr>
+              {/* A bill with extra work is approved here: one yes for both parts, or only the contract part. */}
+              {hasExtra(i) && (
+                <tr className="extra-row no-print">
+                  <td colSpan={cols}>
+                    <ExtraNote i={i} />
+                    {extraSoFar?.get(i.subcontract_id) ? <div className="small muted">{extraSoFar.get(i.subcontract_id)}</div> : null}
+                    <div className="row" style={{ marginTop: 8, alignItems: "flex-start" }}>
+                      <form action={approveInvoice}>
+                        {hidden(i.id)}
+                        <button className="btn small primary">Approve {Number(i.amount) > Number(i.extra_amount) ? "both" : "it"}, {money(i.amount)}</button>
+                      </form>
+                      {Number(i.amount) > Number(i.extra_amount) && (
+                        <details>
+                          <summary className="btn small">Approve {money(Number(i.amount) - Number(i.extra_amount))} without the extra</summary>
+                          <form action={approveInvoice} className="row" style={{ marginTop: 6 }}>
+                            {hidden(i.id)}
+                            <input type="hidden" name="deny_extra" value="1" />
+                            <input name="extra_reason" required placeholder="Why not (the sub will see it)" aria-label="Reason for not approving the extra" style={{ width: 240 }} />
+                            <button className="btn small">Approve without it</button>
+                          </form>
+                        </details>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              )}
+              </Fragment>
             ))}
           </tbody>
         </table>

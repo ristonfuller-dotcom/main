@@ -13,14 +13,19 @@ type DB = Awaited<ReturnType<typeof createClient>>;
 export async function submitInvoiceFromForm(supabase: DB, fd: FormData): Promise<string | null> {
   let file: File | null;
   let waiver: File | null;
+  let extraFile: File | null;
   try {
     file = pickedFile(fd);
     waiver = pickedFile(fd, "waiver");
+    extraFile = text(fd, "extra") === "yes" ? pickedFile(fd, "extra_file") : null;
   } catch (e) {
     return (e as Error).message;
   }
   const contractId = text(fd, "subcontract_id");
   if (!contractId) return "Pick the job and contract this invoice is for.";
+  // "Is any of this extra work?" A yes with no readable amount must not go through as a no.
+  const extra = text(fd, "extra") === "yes" ? num(fd, "extra_amount", NaN) : 0;
+  if (!Number.isFinite(extra) || extra < 0 || (text(fd, "extra") === "yes" && extra === 0)) return "Enter how much of this invoice is extra work.";
   const { data: id, error } = await supabase.rpc("submit_sub_invoice", {
     p_subcontract_id: contractId,
     p_invoice_no: text(fd, "invoice_no") ?? "",
@@ -30,13 +35,16 @@ export async function submitInvoiceFromForm(supabase: DB, fd: FormData): Promise
     p_due_date: text(fd, "due_date"),
     p_period_from: text(fd, "period_from"),
     p_period_to: text(fd, "period_to"),
+    p_extra_amount: extra,
+    p_extra_reason: extra > 0 ? text(fd, "extra_reason") : null,
   });
   if (error) return error.message;
-  if (!file && !waiver) return null;
+  if (!file && !waiver && !extraFile) return null;
   const { data: inv } = await supabase.from("sub_invoices").select("id, project_id").eq("id", id as string).maybeSingle();
   try {
     if (!inv) throw new Error("invoice not found");
     if (file) await attachToSubInvoice(supabase, file, inv as { id: string; project_id: string });
+    if (extraFile) await attachToSubInvoice(supabase, extraFile, inv as { id: string; project_id: string });
     if (waiver) await attachToSubInvoice(supabase, waiver, inv as { id: string; project_id: string }, "waiver");
   } catch (e) {
     return `The invoice was sent, but a file didn't attach (${(e as Error).message}).`;

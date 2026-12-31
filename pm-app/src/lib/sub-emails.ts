@@ -140,11 +140,12 @@ export async function emailAwardResults(contractId: string, origin?: string) {
   }
 }
 
-type Inv = { id: string; sub_id: string; project_id: string; invoice_no: string | null; amount: number; status: string; paid_date: string | null; paid_ref: string | null; paid_method: string | null; reject_reason: string | null; title: string; job: string; waiver_status: string };
+type Inv = { id: string; sub_id: string; project_id: string; invoice_no: string | null; amount: number; status: string; paid_date: string | null; paid_ref: string | null; paid_method: string | null; reject_reason: string | null; title: string; job: string; waiver_status: string; extra_amount: number; extra_denied_amount: number | null; extra_denied_reason: string | null };
 
 async function invoice(id: string) {
   const [i] = await q<Inv>(
     `select i.id, i.sub_id, i.project_id, i.invoice_no, i.amount, i.status, i.paid_date, i.paid_ref, i.paid_method, i.reject_reason, i.waiver_status,
+            i.extra_amount, i.extra_denied_amount, i.extra_denied_reason,
             c.title, p.name as job
        from public.sub_invoices i join public.subcontracts c on c.id = i.subcontract_id join public.projects p on p.id = i.project_id
       where i.id = $1`,
@@ -158,9 +159,14 @@ export async function emailInvoiceStatus(invoiceId: string, origin?: string) {
   const i = await invoice(invoiceId);
   if (!i) return;
   const label = `invoice ${i.invoice_no ? `#${i.invoice_no} ` : ""}(${money(i.amount)}) for ${i.title} at ${i.job}`;
+  const extra = i.extra_denied_amount
+    ? `\n\nThe extra work (${money(i.extra_denied_amount)}) wasn't approved: ${i.extra_denied_reason}\nYou billed ${money(Number(i.amount) + Number(i.extra_denied_amount))}, so this invoice is now ${money(i.amount)}. Questions? Reply or call us.`
+    : Number(i.extra_amount) > 0
+      ? `\n\nThat includes ${money(i.extra_amount)} of extra work. It's a change order on your contract now.`
+      : "";
   const msg =
     i.status === "approved"
-      ? { subject: `Approved: ${label}`, body: `Your ${label} was approved and is lined up for payment.${i.waiver_status === "none" ? "\n\nWe still need the lien waiver for this invoice before it can be paid. It's already filled in from your invoice: open your portal and sign it (takes a minute)." : ""}` }
+      ? { subject: `Approved: ${label}`, body: `Your ${label} was approved and is lined up for payment.${extra}${i.waiver_status === "none" ? "\n\nWe still need the lien waiver for this invoice before it can be paid. It's already filled in from your invoice: open your portal and sign it (takes a minute)." : ""}` }
       : i.status === "paid"
         ? {
             subject: `Paid: ${label}`,
@@ -176,6 +182,32 @@ export async function emailInvoiceStatus(invoiceId: string, origin?: string) {
   if (!msg) return;
   await emailSub(
     { kind: `invoice_${i.status}`, subId: i.sub_id, projectId: i.project_id, ...msg, linkPath: "/sub", dedupeKey: `invoice_${i.status}:${i.id}` },
+    origin,
+  );
+}
+
+/** Yes or no to extra work the sub asked about before billing it. */
+export async function emailExtraAnswer(requestId: string, origin?: string) {
+  const [r] = await q<{ sub_id: string; project_id: string; subcontract_id: string; amount: number; reason: string; status: string; answer_note: string | null; title: string; job: string; contract: number }>(
+    `select r.sub_id, r.project_id, r.subcontract_id, r.amount, r.reason, r.status, r.answer_note, c.title, c.amount as contract, p.name as job
+       from public.sub_extra_requests r join public.subcontracts c on c.id = r.subcontract_id join public.projects p on p.id = r.project_id
+      where r.id = $1 and r.status in ('approved', 'denied')`,
+    [requestId],
+  );
+  if (!r) return;
+  const yes = r.status === "approved";
+  await emailSub(
+    {
+      kind: `extra_${r.status}`,
+      subId: r.sub_id,
+      projectId: r.project_id,
+      subject: `${yes ? "Approved" : "Not approved"}: ${money(r.amount)} of extra work for ${r.title} at ${r.job}`,
+      body: yes
+        ? `Your extra work was approved: ${r.reason} (${money(r.amount)}).\n\nYour contract is now ${money(r.contract)}. Bill it on an invoice like the rest of your work.`
+        : `Your extra work wasn't approved: ${r.reason} (${money(r.amount)}).\n\nReason: ${r.answer_note}\n\nYour contract stays at ${money(r.contract)}. Questions? Reply or call us.`,
+      linkPath: `/sub/contracts/${r.subcontract_id}`,
+      dedupeKey: `extra_${r.status}:${requestId}`,
+    },
     origin,
   );
 }

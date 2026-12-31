@@ -22,6 +22,25 @@ export type SubInvoice = {
   waiver_status?: "none" | "conditional" | "unconditional";
   retainage_held?: number;
   is_retainage_release?: boolean;
+  /** Part of amount that is extra work. In the contract only once this bill is approved. */
+  extra_amount?: number;
+  extra_reason?: string | null;
+  /** Extra work taken off this bill when it was approved, and why. */
+  extra_denied_amount?: number | null;
+  extra_denied_reason?: string | null;
+};
+
+/** Extra work a sub asked about before billing it. */
+export type ExtraRequest = {
+  id: string;
+  subcontract_id: string;
+  sub_id: string;
+  project_id: string;
+  amount: number;
+  reason: string;
+  status: "open" | "approved" | "denied" | "withdrawn";
+  answer_note: string | null;
+  created_at: string;
 };
 
 export type Subcontract = {
@@ -79,7 +98,10 @@ export const BID_STATUS_LABEL: Record<string, string> = {
 
 export type Ledger = { contract: number; billed: number; approved: number; paid: number; waiting: number; unpaid: number; remaining: number; retainageHeld: number };
 
-export type LedgerInvoice = Pick<SubInvoice, "amount" | "status"> & Partial<Pick<SubInvoice, "retainage_held" | "is_retainage_release">>;
+export type LedgerInvoice = Pick<SubInvoice, "amount" | "status"> & Partial<Pick<SubInvoice, "retainage_held" | "is_retainage_release" | "extra_amount">>;
+
+/** Extra work on a bill that hasn't been approved, so it isn't in the contract yet. */
+export const pendingExtra = (i: { status: string; extra_amount?: number | string | null }) => (i.status === "submitted" ? Number(i.extra_amount ?? 0) : 0);
 
 /**
  * Contract vs billed vs paid for one subcontract (or several added up).
@@ -103,7 +125,8 @@ export function ledger(contracts: Pick<Subcontract, "amount">[], invoices: Ledge
     waiting: sum(work, (i) => i.status === "submitted"),
     // Billed but not paid yet: waiting for approval, or approved and waiting on a check.
     unpaid: sum(work, (i) => i.status === "submitted" || i.status === "approved", net),
-    remaining: round2(contract - billed),
+    // Extra work waiting for approval isn't in the contract yet, so it doesn't use any up.
+    remaining: round2(contract - billed + sum(work, () => true, pendingExtra)),
     retainageHeld: round2(held - sum(releases, () => true)),
   };
 }
