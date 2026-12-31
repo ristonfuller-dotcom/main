@@ -2,6 +2,7 @@
 // that need one of us to act. Every item has one owner, a due date and the
 // email it came from. Owners are emailed when handed an item, the day before
 // it's due and every morning it's late, so nothing slips between people.
+// Tracked emails are the exception: they show in the app but send no reminders.
 import { date, todayLocal, APP_TIME_ZONE } from "./format";
 import type { EmailState } from "./email-track";
 
@@ -65,7 +66,7 @@ export function cleanLink(v: string | null): string | null {
 
 /** The email an owner gets. Everything they need to act without asking anyone. */
 export function waitingEmailBody(
-  i: Pick<WaitingItem, "id" | "title" | "details" | "waiting_for" | "contact" | "link" | "due_date">,
+  i: Pick<WaitingItem, "id" | "title" | "details" | "waiting_for" | "contact" | "link" | "due_date" | "email_state">,
   o: { ownerName: string; job: string | null; lead: string; base: string; today: string },
 ): string {
   const lines = [
@@ -82,8 +83,8 @@ export function waitingEmailBody(
     i.link ? `\nThe original email or page:\n${i.link}` : null,
     "",
     `Open it, add a note, hand it off or mark it done here:\n${o.base}/waiting/${i.id}`,
-    "",
-    "You get one email the day before it's due and one every morning it's late, until it's done or handed to someone else.",
+    // Tracked emails send no reminders, so don't promise any.
+    i.email_state ? null : "\nYou get one email the day before it's due and one every morning it's late, until it's done or handed to someone else.",
   ];
   return lines.filter((l) => l !== null).join("\n");
 }
@@ -97,7 +98,7 @@ type Row = WaitingItem & { owner_email: string | null; owner_name: string | null
 
 const openSql = `
   select w.id, w.project_id, w.title, w.details, w.owner_id, w.waiting_for, w.contact, w.link,
-         w.due_date::text as due_date, w.done_at, p.email as owner_email,
+         w.due_date::text as due_date, w.done_at, w.email_state, p.email as owner_email,
          coalesce(nullif(p.full_name, ''), p.email) as owner_name, j.name as job
     from public.waiting_items w
     left join public.profiles p on p.id = w.owner_id
@@ -125,7 +126,8 @@ export async function emailWaitingHandoff(itemId: string, byUserId: string, base
 /**
  * The morning round: "due tomorrow" and "late" emails to each item's owner.
  * Runs with the hourly reminder timer; waits until 7 AM local time and sends
- * each email once a day at most.
+ * each email once a day at most. Tracked emails are left out: the owner shelved
+ * email reminders for them (Dec 30, 2026).
  */
 export async function runWaitingReminders(base: string, opts: { anyHour?: boolean } = {}): Promise<{ sent: number }> {
   if (process.env.PM_LOCAL !== "1") return { sent: 0 };
@@ -135,7 +137,7 @@ export async function runWaitingReminders(base: string, opts: { anyHour?: boolea
   const today = todayLocal();
   const tomorrow = todayLocal(1);
   const rows = (await asAdmin((db) =>
-    db.query<Row>(`${openSql} where w.done_at is null and w.owner_id is not null and w.due_date is not null and w.due_date <= $1::date`, [tomorrow]),
+    db.query<Row>(`${openSql} where w.done_at is null and w.email_key is null and w.owner_id is not null and w.due_date is not null and w.due_date <= $1::date`, [tomorrow]),
   )).rows;
   let sent = 0;
   for (const i of rows) {
