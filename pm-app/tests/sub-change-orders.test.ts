@@ -45,6 +45,9 @@ describe("sub change orders", () => {
       );
       await tx.query("select public.approve_change_order($1, 'Owner')", [rows[0].id]);
     });
+    // The contract is signed, so the sub's part waits for their yes.
+    const { id } = await one<{ id: string }>("select id from public.change_orders where sub_asked_at is not null");
+    await asUser(subA, (tx) => tx.query("select public.answer_sub_change($1, true, 'Al')", [id]));
     expect(Number((await one<{ amount: string }>("select amount from public.subcontracts where id = $1", [contract])).amount)).toBe(11250);
     const l = await one<{ budgeted_cost: string; committed_cost: string }>("select budgeted_cost, committed_cost from public.budget_lines where id = $1", [line]);
     expect(Number(l.budgeted_cost)).toBe(11250);

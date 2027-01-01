@@ -4,6 +4,8 @@ import { createClient } from "@/lib/supabase/server";
 import { date, localDate, money, todayLocal } from "@/lib/format";
 import { finishOf, ownerBehind, ownerRows, subInName, type ShareRow, type StaffTask } from "@/lib/owner-schedule";
 import { contractFinish, KIND_LABEL, type PortalCO, type OwnerContract, type OwnerRequest } from "@/lib/owner-portal";
+import type { WalkthroughRow } from "@/lib/owner-walkthrough";
+import { WalkthroughStaff, type PunchItem } from "@/components/WalkthroughStaff";
 import { ProjectTabs } from "../ProjectTabs";
 import { answerOwnerRequest, deleteOwnerUpdate, postOwnerUpdate, requestToChangeOrder, setFileShared, updateOwnerSchedule, uploadOwnerFiles } from "../../owner-actions";
 
@@ -19,6 +21,13 @@ const DONE: Record<string, string> = {
   answered: "Answered. The owner sees it under Questions and changes. It wasn't emailed.",
   answered_emailed: "Answered and emailed.",
   closed: "Closed without an answer.",
+  walk_open: "Open. The owner sees the walk-through list and can add to it.",
+  walk_date: "Saved the day.",
+  walk_closed: "Closed. The owner doesn't see the list anymore. The items are still on your punch list.",
+  walk_added: "Added to the walk-through list.",
+  walk_saved: "Saved.",
+  walk_ready: "Done. The owner can check the list and sign off.",
+  walk_signed: "Signed off.",
   removed: "Update removed, and its photos aren't shared anymore.",
 };
 
@@ -37,7 +46,7 @@ export default async function OwnerPortalStaffPage({
   const { data: project } = await supabase.from("projects").select("id, name, client_id, contract_price").eq("id", id).maybeSingle();
   if (!project) notFound();
   const clientId = project.client_id as string | null;
-  const [{ data: client }, { data: logins }, { data: contract }, { data: reqs }, { data: docs }, { data: cos }, { data: taskData }, { data: shareData }, { data: subData }, { data: updData }] = await Promise.all([
+  const [{ data: client }, { data: logins }, { data: contract }, { data: reqs }, { data: docs }, { data: cos }, { data: taskData }, { data: shareData }, { data: subData }, { data: updData }, { data: walk }, { data: punch }] = await Promise.all([
     clientId ? supabase.from("clients").select("id, name, email").eq("id", clientId).maybeSingle() : Promise.resolve({ data: null }),
     clientId ? supabase.from("profiles").select("id").eq("client_id", clientId) : Promise.resolve({ data: [] }),
     supabase.from("owner_contracts").select("*").eq("project_id", id).maybeSingle(),
@@ -51,8 +60,10 @@ export default async function OwnerPortalStaffPage({
     supabase.from("change_orders").select("id, status, days_change").eq("project_id", id),
     supabase.from("schedule_tasks").select("id, name, start_date, end_date, status, sub_id").eq("project_id", id).order("start_date").order("sort"),
     supabase.from("owner_schedule").select("*").eq("project_id", id),
-    supabase.from("subs").select("name"),
+    supabase.from("subs").select("id, name").order("name"),
     supabase.from("owner_updates").select("id, body, created_at").eq("project_id", id).order("created_at", { ascending: false }),
+    supabase.from("owner_walkthroughs").select("*").eq("project_id", id).maybeSingle(),
+    supabase.from("todos").select("id, title, location, assigned_sub_id, done_at, done_by_name, owner_shown, owner_added, owner_note").eq("project_id", id).eq("kind", "punch").order("created_at"),
   ]);
   const c = contract as OwnerContract | null;
   const requests = (reqs ?? []) as OwnerRequest[];
@@ -86,6 +97,7 @@ export default async function OwnerPortalStaffPage({
 
       <section className="card stack">
         <h2 style={{ margin: 0 }}>Owner</h2>
+        <p className="small muted" style={{ margin: 0 }}>Who this job is for. If you&apos;re building it to sell, that&apos;s your buyer. Invoices stay out of their portal until you send one.</p>
         {owner ? (
           <p style={{ margin: 0 }}>
             <Link href={`/clients/${owner.id}`}>{owner.name}</Link>{" "}
@@ -103,7 +115,7 @@ export default async function OwnerPortalStaffPage({
           </p>
         )}
         <p className="small muted" style={{ margin: 0 }}>
-          The owner sees: their contract, change orders and invoices you send, the schedule and updates you send below, selections, and files you share.
+          The owner sees: their contract, change orders and invoices you send, the schedule, updates and walk-through list you open below, selections, and files you share.
           Never your budget, costs, profit, subs, notes or slack.
         </p>
       </section>
@@ -237,6 +249,8 @@ export default async function OwnerPortalStaffPage({
           );
         })}
       </section>
+
+      <WalkthroughStaff projectId={id} w={walk as WalkthroughRow | null} punch={(punch ?? []) as PunchItem[]} subs={(subData ?? []) as { id: string; name: string }[]} />
 
       <section className="card stack" id="requests">
         <h2 style={{ margin: 0 }}>Questions and changes from the owner {open.length ? <span className="badge open">{open.length} open</span> : null}</h2>

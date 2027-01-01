@@ -4,9 +4,11 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { pendingExtra } from "@/lib/subs";
 import { requireStaff } from "@/lib/auth";
+import { readSplit, splitRows } from "@/lib/bill-split";
 import { bool, num, text } from "@/lib/form";
 import { createClient } from "@/lib/supabase/server";
-import { emailContractSent } from "@/lib/sub-emails";
+import { emailChangeToAgree, emailContractChanged, emailContractSent } from "@/lib/sub-emails";
+import { NEEDS_OUR_SIGNATURE, ourSignature } from "@/lib/signature";
 import { requestOrigin } from "@/lib/origin";
 
 type DB = Awaited<ReturnType<typeof createClient>>;
@@ -63,11 +65,13 @@ export async function createContract(fd: FormData) {
   if (bad) fail(back, bad);
   const lineId = text(fd, "budget_line_id");
   const send = text(fd, "send") === "1";
+  const ours = send ? await ourSignature(fd) : null;
+  if (send && !ours) fail(back, NEEDS_OUR_SIGNATURE);
   const supabase = await createClient();
   const { terms, ...rest } = f;
   const { data: row, error } = await supabase
     .from("subcontracts")
-    .insert({ project_id: projectId, sub_id: subId, budget_line_id: lineId, ...rest, ...(terms ? { terms } : {}), sent_at: send ? new Date().toISOString() : null })
+    .insert({ project_id: projectId, sub_id: subId, budget_line_id: lineId, ...rest, ...(terms ? { terms } : {}), ...ours, sent_at: send ? new Date().toISOString() : null })
     .select("id")
     .single();
   if (error || !row) fail(back, error?.message ?? "Couldn't save the contract.");
@@ -98,9 +102,13 @@ export async function saveContract(fd: FormData) {
   const { data: before } = await supabase.from("subcontracts").select("amount, budget_line_id, sub_id, signed_at, sent_at").eq("id", id).maybeSingle();
   if (!before) fail(back, "Contract not found.");
   if (before!.signed_at) fail(back, "This contract is signed, so its wording is locked. Use a change order for changes.");
+  // Sending signs it for us, and so does changing one the sub already has.
+  const out = send || !!before!.sent_at;
+  const ours = out ? await ourSignature(fd) : null;
+  if (out && !ours) fail(`${back}?edit=1`, NEEDS_OUR_SIGNATURE);
   const { error } = await supabase
     .from("subcontracts")
-    .update({ ...rest, ...(terms ? { terms } : {}), ...(send && !before!.sent_at ? { sent_at: new Date().toISOString() } : {}) })
+    .update({ ...rest, ...(terms ? { terms } : {}), ...ours, ...(send && !before!.sent_at ? { sent_at: new Date().toISOString() } : {}) })
     .eq("id", id);
   if (error) fail(`${back}?edit=1`, error.message);
   const delta = f.amount - Number(before!.amount);
@@ -109,10 +117,13 @@ export async function saveContract(fd: FormData) {
     await supabase.from("budget_lines").update({ committed_cost: Number(line?.committed_cost ?? 0) + delta }).eq("id", before!.budget_line_id as string);
   }
   if (bool(fd, "add_to_schedule")) await syncSchedule(supabase, projectId, before!.sub_id as string, f.title!, f.start_date, f.finish_date);
-  if (send) await emailContractSent(id, await requestOrigin());
+  if (before!.sent_at) await emailContractChanged(id, await requestOrigin());
+  else if (send) await emailContractSent(id, await requestOrigin());
   revalidatePath(back);
   revalidatePath(`/projects/${projectId}/scopes`);
-  const msg = send && !before!.sent_at ? "Sent. The sub can read and sign it in their portal." : "Saved.";
+  const msg = before!.sent_at
+    ? "Saved and signed for the company. The sub was told to read the new version."
+    : send ? "Sent. The sub can read and sign it in their portal." : "Saved.";
   redirect(`${back}?ok=${encodeURIComponent(msg)}`);
 }
 
@@ -122,18 +133,35 @@ export async function sendContract(fd: FormData) {
   const projectId = text(fd, "project_id")!;
   const id = text(fd, "contract_id")!;
   const back = `/projects/${projectId}/contracts/${id}`;
+  const ours = await ourSignature(fd);
+  if (!ours) fail(back, NEEDS_OUR_SIGNATURE);
   const supabase = await createClient();
-  const { error } = await supabase.from("subcontracts").update({ sent_at: new Date().toISOString() }).eq("id", id).is("sent_at", null);
+  const { error } = await supabase.from("subcontracts").update({ ...ours, sent_at: new Date().toISOString() }).eq("id", id).is("sent_at", null);
   if (error) fail(back, error.message);
   await emailContractSent(id, await requestOrigin());
   revalidatePath(back);
   redirect(`${back}?ok=${encodeURIComponent("Sent. The sub can read and sign it in their portal.")}`);
 }
 
+/** Our signature on a contract that went out without one. */
+export async function signForCompany(fd: FormData) {
+  await requireStaff();
+  const id = text(fd, "contract_id")!;
+  const back = `/projects/${text(fd, "project_id")!}/contracts/${id}`;
+  const ours = await ourSignature(fd);
+  if (!ours) fail(back, "Type your name and title to sign for the company.");
+  const supabase = await createClient();
+  const { error } = await supabase.from("subcontracts").update(ours!).eq("id", id).is("company_signed_at", null);
+  if (error) fail(back, error.message);
+  revalidatePath(back);
+  redirect(`${back}?ok=${encodeURIComponent("Signed for the company.")}`);
+}
+
 /**
- * A change order on a sub's contract (extra work or a credit). It's approved
- * right away: the contract amount, the job's committed cost and the budget line
- * all move by the same amount. Works with client features off.
+ * A change order on a sub's contract (extra work or a credit). On a signed
+ * contract the sub has to agree first; nothing moves until they do. Before
+ * that it's approved right away: the contract amount, the job's committed cost
+ * and the budget line all move by the same amount.
  */
 export async function addSubChangeOrder(fd: FormData) {
   const me = await requireStaff();
@@ -148,10 +176,17 @@ export async function addSubChangeOrder(fd: FormData) {
   const supabase = await createClient();
   const { data: c } = await supabase
     .from("subcontracts")
-    .select("id, project_id, amount, budget_line_id, sent_at")
+    .select("id, project_id, amount, budget_line_id, sent_at, signed_at")
     .eq("id", contractId)
     .maybeSingle();
   if (!c || c.project_id !== projectId) coFail("Contract not found.");
+  if (c!.signed_at) {
+    const { error: askError } = await supabase.rpc("ask_sub_change", { p_subcontract_id: contractId, p_title: title, p_note: text(fd, "note"), p_amount: amount });
+    if (askError) coFail(askError.message);
+    await emailChangeToAgree(contractId, { title: title!, amount }, await requestOrigin());
+    revalidatePath(path);
+    redirect(`${path}?ok=${encodeURIComponent("Sent to the sub. It counts once they agree.")}#change-orders`);
+  }
   if (Number(c!.amount) + amount <= 0) coFail("That credit is more than the whole contract.");
   if (amount < 0) {
     const { data: bills } = await supabase.from("sub_invoices").select("amount, status, is_retainage_release, extra_amount").eq("subcontract_id", contractId);
@@ -184,4 +219,33 @@ export async function addSubChangeOrder(fd: FormData) {
   revalidatePath(`/projects/${projectId}`);
   revalidatePath(`/projects/${projectId}/budget`);
   redirect(`${path}?ok=${encodeURIComponent("Change order added. The contract is now updated.")}#change-orders`);
+}
+
+/** A change waiting on the sub: they agreed by text or on paper (type who), or take it back. */
+export async function closeSubChange(fd: FormData) {
+  await requireStaff();
+  const path = `/projects/${text(fd, "project_id")!}/contracts/${text(fd, "contract_id")!}`;
+  const agreed = text(fd, "outcome") === "agreed";
+  const name = text(fd, "agreed_name");
+  if (agreed && !name) redirect(`${path}?error=${encodeURIComponent("Type who agreed for the sub.")}#change-orders`);
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("close_sub_change", { p_id: text(fd, "change_id"), p_agreed_name: agreed ? name : null });
+  revalidatePath(path);
+  redirect(`${path}?${error ? `error=${encodeURIComponent(error.message)}` : `ok=${encodeURIComponent(agreed ? "Change order added. The contract is now updated." : "Taken back. Nothing changed on the contract.")}`}#change-orders`);
+}
+
+/** A contract that covers several trades: each one's price, once, so its bills arrive split. All rows blank takes it off. */
+export async function saveTradePrices(fd: FormData) {
+  await requireStaff();
+  const id = text(fd, "contract_id")!;
+  const back = `/projects/${text(fd, "project_id")!}/contracts/${id}`;
+  const supabase = await createClient();
+  const { data: c, error: missing } = await supabase.from("subcontracts").select("amount").eq("id", id).maybeSingle();
+  if (missing || !c) return fail(back, missing?.message ?? "Contract not found");
+  const read = readSplit(Number(c.amount), splitRows(fd), "contract");
+  if ("error" in read) return fail(back, read.error);
+  const { error } = await supabase.rpc("set_contract_trade_prices", { p_subcontract_id: id, p_prices: read.parts });
+  if (error) return fail(back, error.message);
+  revalidatePath(back);
+  redirect(`${back}?ok=${encodeURIComponent(read.parts.length ? "Saved. New bills on this contract are split by trade." : "Prices by trade taken off. New bills go to the contract's own trade.")}`);
 }

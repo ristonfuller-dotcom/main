@@ -10,7 +10,7 @@ import { addTodo, deleteTodo, toggleTodo } from "../../field-actions";
 
 export const metadata = { title: "To-dos" };
 
-type Todo = TodoRow & { done_by_name: string | null };
+type Todo = TodoRow & { done_by_name: string | null; owner_shown?: boolean; owner_added?: boolean };
 
 export default async function TodosPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string; ok?: string; show?: string }> }) {
   const me = await requireStaff();
@@ -55,7 +55,7 @@ export default async function TodosPage({ params, searchParams }: { params: Prom
                         <button className="btn small" title={t.done_at ? "Mark not done" : "Mark done"}>{t.done_at ? "Undo" : "Done"}</button>
                       </form>
                     </td>
-                    <td className={depth.has(t.id) ? "todo-under" : undefined}>{t.title}{t.done_at && <div className="small muted">Done {date(t.done_at)}{t.done_by_name ? ` by ${t.done_by_name}` : ""}</div>}</td>
+                    <td className={depth.has(t.id) ? "todo-under" : undefined}>{t.title}{t.owner_shown ? <div className="small muted">{t.owner_added ? "The owner added this to the walk-through list" : "On the owner's walk-through list"}</div> : null}{t.done_at && <div className="small muted">Done {date(t.done_at)}{t.done_by_name ? ` by ${t.done_by_name}` : ""}</div>}</td>
                     <td className="small">{t.location ?? ""}</td>
                     <td className="small">{t.assigned_sub_id ? subName.get(t.assigned_sub_id) : "Us"}</td>
                     <td className={`nowrap small${t.due_date && !t.done_at && t.due_date < today ? " error" : ""}`}>{date(t.due_date)}</td>

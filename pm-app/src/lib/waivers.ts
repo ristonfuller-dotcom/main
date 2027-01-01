@@ -1,46 +1,97 @@
 import type { createClient } from "./supabase/server";
+import { textPdf } from "./pdf";
 
 type DB = Awaited<ReturnType<typeof createClient>>;
 
-/** A lien waiver the app filled in and the sub signed in the portal. */
+/** A lien waiver on record: signed in the portal, or on paper with its file. Never deleted, only marked void. */
 export type LienWaiver = {
   id: string;
   sub_invoice_id: string;
   sub_id: string;
   project_id: string;
   kind: "conditional" | "unconditional";
+  /** For the last payment on the contract. */
+  final: boolean;
+  /** The money paid: the bill less retainage. */
   amount: number;
+  retainage_held: number;
   through_date: string;
   body: string;
-  signed_name: string;
+  /** What the sub kept (open extra work and what they listed), in words. */
+  kept: string | null;
+  signed_name: string | null;
   signed_title: string | null;
   signed_at: string;
+  signed_how: "portal" | "paper";
+  document_id: string | null;
+  voided_at: string | null;
+  void_reason: string | null;
 };
 
-/** Signed waivers for these invoices, by invoice. */
-export async function waiversForInvoices(supabase: DB, invoiceIds: string[]): Promise<Map<string, LienWaiver[]>> {
-  const out = new Map<string, LienWaiver[]>();
+/** Everything but the signing computer's address, which nobody needs on a page. */
+export const WAIVER_COLUMNS =
+  "id, sub_invoice_id, sub_id, project_id, kind, final, amount, retainage_held, through_date, body, kept, signed_name, signed_title, signed_at, signed_how, document_id, voided_at, void_reason";
+
+/** A supplier or sub of the sub who has to sign a waiver too. */
+export type SupplierWaiver = {
+  id: string;
+  sub_invoice_id: string;
+  sub_id: string;
+  project_id: string;
+  name: string;
+  amount: number;
+  added_by_office: boolean;
+  document_id: string | null;
+  received_at: string | null;
+  not_needed_at: string | null;
+};
+
+/** Does this one still hold up payment? The same rule as sub_invoice_pay_blockers_on. */
+export const supplierWaiverMissing = (s: SupplierWaiver, min: number) =>
+  !s.document_id && !s.not_needed_at && (s.added_by_office || Number(s.amount) >= min);
+
+export const waiverName = (w: Pick<LienWaiver, "kind" | "final">) =>
+  `${w.kind === "conditional" ? "Conditional" : "Unconditional"} waiver${w.final ? ", final payment" : ""}`;
+
+/** Where to open a waiver: the page we made, or the paper one's file. */
+export const waiverHref = (w: Pick<LienWaiver, "id" | "signed_how" | "document_id">) =>
+  w.signed_how === "paper" && w.document_id ? `/files/${w.document_id}` : `/waivers/${w.id}`;
+
+export async function supplierWaivers(supabase: DB, invoiceIds: string[]): Promise<Map<string, SupplierWaiver[]>> {
+  const out = new Map<string, SupplierWaiver[]>();
   if (!invoiceIds.length) return out;
-  const { data } = await supabase.from("lien_waivers").select("*").in("sub_invoice_id", invoiceIds).order("signed_at");
-  for (const w of (data ?? []) as LienWaiver[]) {
-    out.set(w.sub_invoice_id, [...(out.get(w.sub_invoice_id) ?? []), w]);
-  }
+  const { data } = await supabase.from("supplier_waivers").select("*").in("sub_invoice_id", invoiceIds).order("created_at");
+  for (const s of (data ?? []) as SupplierWaiver[]) out.set(s.sub_invoice_id, [...(out.get(s.sub_invoice_id) ?? []), s]);
   return out;
 }
 
-export const WAIVER_KIND_LABEL: Record<LienWaiver["kind"], string> = {
-  conditional: "Conditional waiver",
-  unconditional: "Unconditional waiver",
-};
+export const signedWhen = (at: string) =>
+  `${new Date(at).toLocaleString("en-US", { timeZone: "America/Anchorage", dateStyle: "long", timeStyle: "short" })} (Alaska time)`;
 
-/** The waiver as a small stand-alone web page (for the draw packet zip). Prints cleanly; "Save as PDF" makes a file. */
-export function waiverHtml(w: LienWaiver): string {
-  const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+/** The signature lines under a waiver signed in the portal. */
+export const signatureLines = (w: LienWaiver) => [
+  `Signed electronically by ${w.signed_name}${w.signed_title ? `, ${w.signed_title}` : ""}`,
+  `on ${signedWhen(w.signed_at)}, in the Job Manager sub portal.`,
+  `Waiver ID ${w.id}`,
+];
+
+/** The signed waiver as a PDF. */
+export function waiverPdf(w: LienWaiver): Buffer {
   const [title, ...rest] = w.body.split("\n\n");
-  const signed = new Date(w.signed_at).toLocaleString("en-US", { timeZone: "America/Anchorage", dateStyle: "long", timeStyle: "short" });
-  return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title>
-<style>body{font-family:Georgia,serif;max-width:7in;margin:0.6in auto;line-height:1.45;color:#111}h1{font-size:15pt;text-align:center}p{white-space:pre-wrap}.sig{margin-top:2em;border-top:1px solid #111;padding-top:.5em}</style>
-</head><body><h1>${esc(title)}</h1>${rest.map((p) => `<p>${esc(p)}</p>`).join("")}
-<div class="sig"><strong>Signed electronically by ${esc(w.signed_name)}${w.signed_title ? `, ${esc(w.signed_title)}` : ""}</strong><br>on ${esc(signed)} (Alaska time), in the Job Manager sub portal.<br>Waiver ID ${esc(w.id)}</div>
-</body></html>`;
+  return textPdf({
+    title: w.voided_at ? `VOID: ${title}` : title,
+    blocks: [
+      ...(w.voided_at ? [{ heading: `Void since ${signedWhen(w.voided_at)}`, text: w.void_reason ?? "" }] : []),
+      ...rest.map((text) => ({ text })),
+      { heading: signatureLines(w)[0], text: signatureLines(w).slice(1).join("\n") },
+    ],
+  });
+}
+
+/** What a job still needs before its waivers can be signed. The same rule as waiver_job_missing. */
+export function waiverJobMissing(p: { property_owner?: string | null; address?: string | null; legal_description?: string | null }): string[] {
+  return [
+    p.property_owner?.trim() ? "" : "property owner",
+    p.address?.trim() || p.legal_description?.trim() ? "" : "address or legal description",
+  ].filter(Boolean);
 }

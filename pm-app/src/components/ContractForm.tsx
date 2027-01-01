@@ -1,3 +1,5 @@
+import type { Signer } from "@/lib/signature";
+import { OurSignature } from "./OurSignature";
 import { createContract, saveContract } from "@/app/(staff)/projects/contract-actions";
 
 type Option = { id: string; name: string };
@@ -13,6 +15,8 @@ export function ContractForm({
   lines,
   defaults,
   sent,
+  signer,
+  company,
 }: {
   projectId: string;
   /** Set when changing a contract that already exists. */
@@ -32,6 +36,9 @@ export function ContractForm({
   };
   /** Already in the sub's portal. */
   sent?: boolean;
+  /** Who signs for the company, and the company's name. */
+  signer: Signer;
+  company: string;
 }) {
   const isNew = !contractId;
   return (
@@ -102,13 +109,14 @@ export function ContractForm({
       <p className="small muted" style={{ margin: 0 }}>
         The sub&apos;s company, contact, phone and email, the job name and address, and your company fill in on their own.
       </p>
+      <OurSignature signer={signer} company={company} />
       <div className="row">
         {sent ? (
-          <button className="btn primary">Save changes</button>
+          <button className="btn primary">Save, sign and tell the sub</button>
         ) : (
           <>
             <button className="btn">Save draft</button>
-            <button className="btn primary" name="send" value="1">Save and send to sub to sign</button>
+            <button className="btn primary" name="send" value="1">Sign and send to sub</button>
           </>
         )}
       </div>

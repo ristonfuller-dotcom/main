@@ -14,14 +14,15 @@ export const monthlyCapCents = () => Math.max(1, Number(process.env.JARVIS_MONTH
  * questions asked at the same time can't spend the same money. It covers the worst case:
  * Claude never goes past MAX_QUESTION_CENTS ($1.00), speaking the longest answer
  * (1,000 characters) is about 30 cents, and listening to the biggest recording is counted
- * at 10 cents. It is replaced by the real cost when the answer is done.
+ * at 10 cents. A daily log by voice may bring a bigger recording (6 MB, at most about 33
+ * cents of listening) but is never spoken, so it fits too. It is replaced by the real cost when the answer is done.
  */
 export const RESERVE_CENTS = Math.ceil(MAX_QUESTION_CENTS + MAX_SPOKEN_CHARS * SPEAK_CENTS_PER_CHAR + MAX_LISTEN_CENTS);
 
 export type Claim = { ok: true; id: string } | { ok: false; reason: string };
 
 /** Take one question from today's allowance, or say why not. holdCents is the most it could cost. */
-export async function claimQuestion(userId: string, how: "voice" | "typed" | "briefing" | "plans", holdCents = RESERVE_CENTS): Promise<Claim> {
+export async function claimQuestion(userId: string, how: "voice" | "typed" | "briefing" | "log" | "plans", holdCents = RESERVE_CENTS): Promise<Claim> {
   return asAdmin((db) =>
     db.transaction(async (tx) => {
       await tx.query("select pg_advisory_xact_lock(hashtextextended('jarvis:' || $1::text, 0))", [userId]);

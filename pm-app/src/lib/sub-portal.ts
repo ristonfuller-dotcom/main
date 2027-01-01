@@ -4,13 +4,13 @@ import { requireSub } from "./auth";
 import { createClient } from "./supabase/server";
 import { paperworkStatus } from "./sub-paperwork";
 import { todayLocal } from "./format";
-import { ledger, needsSignature, waiversToSign, type ExtraRequest, type SubInvoice, type Subcontract } from "./subs";
+import { ledger, needsSignature, waiversToSign, type ChangeToAnswer, type ExtraRequest, type SubInvoice, type Subcontract } from "./subs";
 import type { SubPaySetup } from "./ach";
 
 export type PortalScope = { id: string; project_id: string; title: string; bid_due: string | null; status: string };
 export type PortalBid = { scope_id: string; amount: number; status: string };
 export type PortalTask = { id: string; project_id: string; name: string; start_date: string | null; end_date: string | null; status: string };
-export type PortalTodo = { id: string; project_id: string; kind: string; title: string; location: string | null; due_date: string | null };
+export type PortalTodo = { id: string; project_id: string; kind: string; title: string; location: string | null; due_date: string | null; owner_note: string | null };
 
 /**
  * Everything one sub's portal pages show, read once per request. Row-level
@@ -19,9 +19,9 @@ export type PortalTodo = { id: string; project_id: string; kind: string; title: 
 export const loadPortal = cache(async () => {
   const me = await requireSub();
   const supabase = await createClient();
-  const [{ data: sub }, paper, { data: scopes }, { data: bids }, { data: invites }, { data: contracts }, { data: invoices }, { data: jobs }, { data: tasks }, { data: todos }, { data: asks }, { data: askFiles }, { data: company }] =
+  const [{ data: sub }, paper, { data: scopes }, { data: bids }, { data: invites }, { data: contracts }, { data: invoices }, { data: jobs }, { data: tasks }, { data: todos }, { data: asks }, { data: askFiles }, { data: company }, { data: changes }] =
     await Promise.all([
-      supabase.from("subs").select("name, email, pay_method, pay_email, ach_status").eq("id", me.sub_id).maybeSingle(),
+      supabase.from("subs").select("name, legal_name, email, pay_method, pay_email, ach_status").eq("id", me.sub_id).maybeSingle(),
       paperworkStatus(supabase, me.sub_id),
       supabase.from("scopes").select("id, project_id, title, bid_due, status").order("bid_due"),
       supabase.from("sub_bids").select("scope_id, amount, status"),
@@ -30,12 +30,15 @@ export const loadPortal = cache(async () => {
       supabase.from("sub_invoices").select("*").order("invoice_date", { ascending: false }),
       supabase.rpc("sub_projects"),
       supabase.from("schedule_tasks").select("id, project_id, name, start_date, end_date, status").neq("status", "done").order("start_date"),
-      supabase.from("todos").select("id, project_id, kind, title, location, due_date, done_at").is("done_at", null).order("due_date"),
+      supabase.from("todos").select("id, project_id, kind, title, location, due_date, done_at, owner_note").is("done_at", null).order("due_date"),
       supabase.from("sub_extra_requests").select("*").neq("status", "withdrawn").order("created_at", { ascending: false }),
       supabase.from("documents").select("id, file_name, extra_request_id").not("extra_request_id", "is", null),
       supabase.from("company_settings").select("name, phone, email").maybeSingle(),
+      supabase.rpc("sub_changes_to_answer"),
     ]);
   const cs = (contracts ?? []) as Subcontract[];
+  // Won = a contract, or a bid picked while the office still fills the contract in.
+  const hasWon = cs.length > 0 || ((bids ?? []) as PortalBid[]).some((b) => b.status === "awarded");
   const inv = (invoices ?? []) as SubInvoice[];
   const jobName = new Map(((jobs as { id: string; name: string }[] | null) ?? []).map((j) => [j.id, j.name]));
   const myBid = new Map(((bids ?? []) as PortalBid[]).map((b) => [b.scope_id, b]));
@@ -53,7 +56,15 @@ export const loadPortal = cache(async () => {
     .map((c) => ({ c, left: ledger([c], invOf(c)).remaining }))
     .sort((a, b) => Number(b.left > 0) - Number(a.left > 0));
   const billable = signed.filter((x) => x.left > 0);
-  const waivers = waiversToSign(inv);
+  // Only what they can do today: the money has landed, and the office has the job's details in.
+  const owedWaivers = waiversToSign(inv, todayLocal()).filter((w) => w.due);
+  const waiverJobs = [...new Set(owedWaivers.map((w) => w.i.project_id))];
+  const notReady = new Set(
+    (await Promise.all(waiverJobs.map(async (id) => [id, ((await supabase.rpc("waiver_job_missing", { p_project_id: id })).data as string[] | null) ?? []] as const)))
+      .filter(([, missing]) => missing.length)
+      .map(([id]) => id),
+  );
+  const waivers = owedWaivers.filter((w) => !notReady.has(w.i.project_id));
   // Bills sent back that the sub hasn't replaced yet (a newer bill on the same contract counts).
   const rejected = inv.filter(
     (i) => i.status === "rejected" && !inv.some((n) => n.subcontract_id === i.subcontract_id && n.status !== "rejected" && n.created_at > i.created_at),
@@ -77,6 +88,9 @@ export const loadPortal = cache(async () => {
       email: (sub?.email as string | null) ?? null,
     },
     paper,
+    /** Missing paperwork locks invoices, and they've won work to invoice. Subs who are only bidding aren't nagged. */
+    billingLocked: paper.blocked && hasWon,
+    hasWon,
     today: todayLocal(),
     jobName,
     contractTitle,
@@ -93,6 +107,10 @@ export const loadPortal = cache(async () => {
     /** Extra work they asked about before billing it. */
     asks: (asks ?? []) as ExtraRequest[],
     askFiles: (askFiles ?? []) as { id: string; file_name: string; extra_request_id: string }[],
+    /** Changes to a signed contract that need their yes or no. */
+    changes: (changes ?? []) as ChangeToAnswer[],
+    /** They have work with us but never gave their legal name and registration. */
+    needsRegistration: cs.length > 0 && !sub?.legal_name,
     waivers,
     rejected,
     totals: ledger(cs, inv),

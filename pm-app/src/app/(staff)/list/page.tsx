@@ -164,7 +164,7 @@ export default async function ListPage({ searchParams }: { searchParams: Promise
         todo={<AddTodos jobs={pickJobs} mains={mains} job={job === "none" ? "" : job} />}
         waiting={
           <form action={addWaiting} className="card stack">
-            <p className="small muted" style={{ margin: 0 }}>For things an agency, bank, engineer or anyone outside needs from us, or we need from them. The owner gets an email when it&apos;s handed to them, the day before it&apos;s due, and every morning it&apos;s late.</p>
+            <p className="small muted" style={{ margin: 0 }}>For things an agency, bank, engineer or anyone outside needs from us, or we need from them. The owner gets an email when it&apos;s handed to them.</p>
             <input type="hidden" name="back" value={href({})} />
             <WaitingFields people={people} jobs={pickJobs} defaultOwner={me.id} defaultJob={job === "none" ? "" : job} />
             <div><button className="btn primary">Add</button></div>

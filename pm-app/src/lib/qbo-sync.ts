@@ -1,9 +1,10 @@
 import "server-only";
 import crypto from "crypto";
-import { billPayload, invoicePayload, qboClient, qboConfig, type BillInput, type InvoiceInput } from "./qbo";
+import { billPayload, invoicePayload, qboClient, qboConfig, type BillInput, type BillLine, type InvoiceInput } from "./qbo";
 import type { createClient } from "./supabase/server";
 import { tradeAccount } from "./qbo-trades";
-import { todayLocal } from "./format";
+import type { SplitPart } from "./bill-split";
+import { localDate, todayLocal } from "./format";
 import { paymentFromQbo, paymentsByBill, type QboBillPayment, type SubPaySetup } from "./ach";
 import { emailInvoiceStatus } from "./sub-emails";
 
@@ -34,15 +35,36 @@ async function synced(supabase: DB, entity: string): Promise<Set<string>> {
   return new Set(data.filter((r) => r.qbo_id).map((r) => r.local_id as string));
 }
 
-/** Approved or paid sub invoices, as bills. */
-export async function gatherBills(supabase: DB, onlyUnsent: boolean): Promise<(BillInput & { id: string; unresolved: boolean; tradeAccount: string | null })[]> {
-  const [invRes, subsRes, projectsRes, contractsRes, scopesRes, done] = await Promise.all([
+/**
+ * Every job goes to QuickBooks, new ones too. Left out: test jobs, the owner's Test Sub,
+ * and any job the owner left out in Settings.
+ */
+export async function goesToQuickBooks(supabase: DB): Promise<(projectId: unknown, subId?: unknown) => boolean> {
+  const { data, error } = await supabase.rpc("qbo_status");
+  const st = data as { left_out_job_ids?: string[]; test_job_ids?: string[]; test_sub_ids?: string[] } | null;
+  // Without the full list a test bill could reach the real books, so stop.
+  if (error || !st?.left_out_job_ids || !st.test_job_ids || !st.test_sub_ids) {
+    throw new Error(`Couldn't read which jobs to leave out of QuickBooks: ${error?.message ?? "no answer"}`);
+  }
+  const jobs = new Set([...st.left_out_job_ids, ...st.test_job_ids]);
+  const subs = new Set(st.test_sub_ids);
+  return (projectId, subId) => !jobs.has(projectId as string) && !subs.has(subId as string);
+}
+
+/** A line's account by name. Null = no trade we know, so the account picked in Settings. */
+type TradeLine = BillLine & { tradeAccount: string | null };
+export type TradeBill = Omit<BillInput, "lines"> & { id: string; unresolved: boolean; lines: TradeLine[] };
+
+/** Approved or paid sub invoices, as bills: one line each, or one per trade when the bill was split. */
+export async function gatherBills(supabase: DB, onlyUnsent: boolean): Promise<TradeBill[]> {
+  const [invRes, subsRes, projectsRes, contractsRes, scopesRes, done, goes] = await Promise.all([
     supabase.from("sub_invoices").select("*").in("status", ["approved", "paid"]).order("invoice_date"),
     supabase.from("subs").select("id, name, trade"),
     supabase.from("projects").select("id, name, client_id"),
     supabase.from("subcontracts").select("id, title, scope_id"),
     supabase.from("scopes").select("id, trade"),
     onlyUnsent ? synced(supabase, "sub_invoice") : Promise.resolve(new Set<string>()),
+    goesToQuickBooks(supabase),
   ]);
   // Names become the QuickBooks vendor and job: a failed read must not send a bill to "Unknown sub".
   const invs = must(invRes, "sub invoices");
@@ -57,37 +79,51 @@ export async function gatherBills(supabase: DB, onlyUnsent: boolean): Promise<(B
   const clientOf = await clientNames(supabase, projects);
   const title = new Map(contracts.map((c) => [c.id as string, c.title as string]));
   return invs
-    .filter((i) => !done.has(i.id as string))
-    .map((i) => ({
-      id: i.id as string,
-      unresolved: !sub.has(i.sub_id as string) || !job.has(i.project_id as string),
-      vendor: sub.get(i.sub_id as string) ?? "Unknown sub",
-      // Which trade's account it goes to. Null = no trade we know, so the account picked in Settings.
-      tradeAccount: tradeAccount(
+    .filter((i) => !done.has(i.id as string) && goes(i.project_id, i.sub_id))
+    .map((i) => {
+      const own = tradeAccount(
         scopeTrade.get(contractScope.get(i.subcontract_id as string) ?? ""),
         title.get(i.subcontract_id as string),
         subTrade.get(i.sub_id as string),
-      ),
-      job: job.get(i.project_id as string) ?? "Job",
-      client: clientOf.get(i.project_id as string) ?? null,
-      date: i.invoice_date as string,
-      docNumber: (i.invoice_no as string | null) ?? null,
+      );
+      const what = [title.get(i.subcontract_id as string), i.description].filter(Boolean).join(": ");
+      const parts = (i.split as SplitPart[] | null) ?? [{ account: null, category: null, amount: Number(i.amount), held: Number(i.retainage_held ?? 0) }];
+      const cents = (n: number) => Math.round(n * 100) / 100;
       // Pay what's due now; retainage held goes over later as its own release bill.
-      amount: Math.round((Number(i.amount) - Number(i.retainage_held ?? 0)) * 100) / 100,
-      description: [title.get(i.subcontract_id as string), i.description].filter(Boolean).join(": ") +
-        (Number(i.retainage_held ?? 0) > 0 ? ` (invoice ${Number(i.amount).toFixed(2)} less retainage ${Number(i.retainage_held).toFixed(2)})` : ""),
-    }));
+      const lines = parts
+        .map((p) => {
+          const held = Number(p.held ?? 0);
+          return {
+            tradeAccount: p.account ?? own,
+            amount: cents(Number(p.amount) - held),
+            description: `${p.account ? `${p.account}: ` : ""}${what}${held > 0 ? ` (${i.split ? "part" : "invoice"} ${Number(p.amount).toFixed(2)} less retainage ${held.toFixed(2)})` : ""}`,
+          };
+        })
+        .filter((l) => l.amount !== 0);
+      return {
+        id: i.id as string,
+        unresolved: !sub.has(i.sub_id as string) || !job.has(i.project_id as string),
+        vendor: sub.get(i.sub_id as string) ?? "Unknown sub",
+        job: job.get(i.project_id as string) ?? "Job",
+        client: clientOf.get(i.project_id as string) ?? null,
+        date: i.invoice_date as string,
+        docNumber: (i.invoice_no as string | null) ?? null,
+        amount: cents(lines.reduce((t, l) => t + l.amount, 0)),
+        lines,
+      };
+    });
 }
 
 /** Sent or paid client invoices. */
 export async function gatherInvoices(supabase: DB, onlyUnsent: boolean): Promise<(InvoiceInput & { id: string; unresolved: boolean })[]> {
-  const [invRes, projectsRes, clientsRes, done] = await Promise.all([
+  const [invRes, projectsRes, clientsRes, done, goes] = await Promise.all([
     supabase.from("client_invoices").select("*").in("status", ["sent", "paid"]).order("invoice_date"),
     supabase.from("projects").select("id, name, number, client_id"),
     supabase.from("clients").select("id, name"),
     onlyUnsent ? synced(supabase, "client_invoice") : Promise.resolve(new Set<string>()),
+    goesToQuickBooks(supabase),
   ]);
-  const list = must(invRes, "client invoices").filter((i) => !done.has(i.id as string));
+  const list = must(invRes, "client invoices").filter((i) => !done.has(i.id as string) && goes(i.project_id));
   const ids = list.map((i) => i.id as string);
   // An invoice must never go out with its lines missing.
   const lines = ids.length
@@ -126,11 +162,10 @@ async function record(supabase: DB, entity: string, localId: string, qboId: stri
 const unlinked = (what: string, qboId: string, why: string) =>
   `${what} was made in QuickBooks (#${qboId}) but Job Manager couldn't mark it sent (${why}). Sending stopped so nothing is made twice. Check QuickBooks before sending again.`;
 
-/** Sends approved bills not sent yet: all of them, or only the ones in `only`. `stopped` means don't send anything more. */
-async function sendBills(supabase: DB, qb: Awaited<ReturnType<typeof qboClient>>, only?: string[]): Promise<{ bills: number; errors: string[]; stopped: boolean }> {
+/** Sends these approved bills. `stopped` means don't send anything more. */
+async function sendBills(supabase: DB, qb: Awaited<ReturnType<typeof qboClient>>, billList: Awaited<ReturnType<typeof gatherBills>>): Promise<{ bills: number; errors: string[]; stopped: boolean }> {
   const errors: string[] = [];
   let bills = 0;
-  const billList = (await gatherBills(supabase, true)).filter((b) => !only || only.includes(b.id));
   if (billList.length) {
     for (const b of billList) {
       if (b.unresolved) {
@@ -139,10 +174,12 @@ async function sendBills(supabase: DB, qb: Awaited<ReturnType<typeof qboClient>>
       }
       let qboId: string;
       try {
-        const accountId = await qb.billAccount(b.tradeAccount, !!b.client);
+        const locationId = await qb.locationFor(b.job);
+        const accountIds: string[] = [];
+        for (const l of b.lines) accountIds.push(await qb.billAccount(l.tradeAccount, !!b.client));
         const vendorId = await qb.findOrCreate("Vendor", b.vendor);
         const jobCustomerId = await qb.findOrCreateJob(b.job, b.client ?? null);
-        const r = await qb.call<{ Bill: { Id: string } }>("POST", "/bill", billPayload(b, { vendorId, accountId, jobCustomerId }), qboRequestId("sub_invoice", b.id));
+        const r = await qb.call<{ Bill: { Id: string } }>("POST", "/bill", billPayload(b, { vendorId, accountIds, jobCustomerId, locationId }), qboRequestId("sub_invoice", b.id));
         qboId = r.Bill.Id;
       } catch (e) {
         errors.push(`${b.vendor} ${b.docNumber ?? ""}: ${(e as Error).message}`);
@@ -171,9 +208,11 @@ export async function autoSendBills(supabase: DB, ids: string[], isOwner: boolea
     if (!config || config.sandbox || !ids.length) return null;
     const { data } = await supabase.rpc("qbo_status");
     if (!(data as { auto_send_bills?: boolean } | null)?.auto_send_bills) return null;
+    const bills = (await gatherBills(supabase, true)).filter((b) => ids.includes(b.id));
+    if (!bills.length) return { ok: true, note: "Not sent to QuickBooks: it's a test, or its job is left out in Settings." };
     // Only an owner may use the saved QuickBooks sign-in.
     if (!isOwner) return { ok: true, note: "An owner still needs to send it to QuickBooks from Bills." };
-    const r = await sendBills(supabase, await qboClient(supabase), ids);
+    const r = await sendBills(supabase, await qboClient(supabase), bills);
     if (r.errors.length) return { ok: false, note: `Approved, but it didn't all reach QuickBooks: ${r.errors.slice(0, 2).join(" · ")}` };
     return { ok: true, note: r.bills === 1 ? "Sent to QuickBooks." : `Sent ${r.bills} bills to QuickBooks.` };
   } catch (e) {
@@ -191,7 +230,7 @@ export async function sentToQuickBooks(supabase: DB, id: string): Promise<string
 /** Sends everything not sent yet. Returns counts and the first error, if any. */
 export async function sendAllToQuickBooks(supabase: DB): Promise<{ bills: number; invoices: number; errors: string[]; paidBills: number; paidInvoices: number }> {
   const qb = await qboClient(supabase);
-  const sent = await sendBills(supabase, qb);
+  const sent = await sendBills(supabase, qb, await gatherBills(supabase, true));
   const { bills, errors } = sent;
   if (sent.stopped) return { bills, invoices: 0, errors, paidBills: 0, paidInvoices: 0 };
 
@@ -206,8 +245,9 @@ export async function sendAllToQuickBooks(supabase: DB): Promise<{ bills: number
       }
       let qboId: string;
       try {
+        const locationId = await qb.locationFor(i.customer);
         const customerId = await qb.findOrCreateJob(i.customer, i.client ?? null);
-        const r = await qb.call<{ Invoice: { Id: string } }>("POST", "/invoice", invoicePayload(i, { customerId, itemId }), qboRequestId("client_invoice", i.id));
+        const r = await qb.call<{ Invoice: { Id: string } }>("POST", "/invoice", invoicePayload(i, { customerId, itemId, locationId }), qboRequestId("client_invoice", i.id));
         qboId = r.Invoice.Id;
       } catch (e) {
         errors.push(`Invoice ${i.docNumber}: ${(e as Error).message}`);
@@ -248,16 +288,20 @@ export async function pullPaymentsFromQuickBooks(supabase: DB, qb: Awaited<Retur
     const open = must(
       await supabase
         .from("sub_invoices")
-        .select("id, sub_id, invoice_date")
+        .select("id, sub_id, invoice_date, invoice_no, payment_returned_at")
         .eq("status", "approved")
         .in("id", billLinks.map((l) => l.local_id as string)),
       "approved sub invoices",
     );
-    const openRow = new Map(open.map((r) => [r.id as string, r as { id: string; sub_id: string; invoice_date: string }]));
+    const openRow = new Map(open.map((r) => [r.id as string, r as { id: string; sub_id: string; invoice_date: string; invoice_no: string | null; payment_returned_at: string | null }]));
     const pending = billLinks.filter((l) => openRow.has(l.local_id as string));
     if (pending.length) {
       const bal = await qb.balances("Bill", pending.map((l) => l.qbo_id as string));
-      const paidLinks = pending.filter((l) => bal.get(l.qbo_id as string)?.balance === 0);
+      // A voided bill also shows nothing owed, but at a $0 total. That isn't paid.
+      const paidLinks = pending.filter((l) => {
+        const b = bal.get(l.qbo_id as string);
+        return !!b && b.balance === 0 && b.total > 0;
+      });
       if (paidLinks.length) {
         // The payment itself: its date, check # or direct deposit (Bill Pay ACH).
         // If QuickBooks doesn't answer, the bills stay unpaid here until next time
@@ -271,6 +315,11 @@ export async function pullPaymentsFromQuickBooks(supabase: DB, qb: Awaited<Retur
         for (const l of paidLinks) {
           const row = openRow.get(l.local_id as string)!;
           const pay = paymentFromQbo(byBill.get(l.qbo_id as string), setup.get(row.sub_id), today);
+          // The payment that came back is still in QuickBooks: don't call the bill paid because of it.
+          if (row.payment_returned_at && pay.paid_date <= localDate(row.payment_returned_at)) {
+            errors.push(`Invoice ${row.invoice_no ?? "(no number)"} was marked "payment came back" here, but QuickBooks still shows it paid. Void that payment in QuickBooks.`);
+            continue;
+          }
           const { data: done, error } = await supabase
             .from("sub_invoices")
             .update({ status: "paid", ...pay })

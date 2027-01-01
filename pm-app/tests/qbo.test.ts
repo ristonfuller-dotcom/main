@@ -6,30 +6,35 @@ import { seal, unseal } from "@/lib/qbo-secret";
 describe("QuickBooks payloads", () => {
   it("builds a bill tagged to the job for job costing", () => {
     const b = billPayload(
-      { vendor: "Arctic Plumbing", job: "Fourplex 5", date: "2026-12-01", docNumber: "INV-101", amount: 12000, description: "Rough-in" },
-      { vendorId: "56", accountId: "7", jobCustomerId: "88" },
+      { vendor: "Arctic Plumbing", job: "Fourplex 5", date: "2026-12-01", docNumber: "INV-101", amount: 12000, lines: [{ amount: 9000, description: "Rough-in" }, { amount: 3000, description: "Drains" }] },
+      { vendorId: "56", accountIds: ["7", "8"], jobCustomerId: "88", locationId: "31" },
     );
     expect(b).toMatchObject({
       VendorRef: { value: "56" },
+      DepartmentRef: { value: "31" },
       TxnDate: "2026-12-01",
       DocNumber: "INV-101",
-      Line: [{ Amount: 12000, DetailType: "AccountBasedExpenseLineDetail", AccountBasedExpenseLineDetail: { AccountRef: { value: "7" }, CustomerRef: { value: "88" } } }],
+      Line: [
+        { Amount: 9000, DetailType: "AccountBasedExpenseLineDetail", AccountBasedExpenseLineDetail: { AccountRef: { value: "7" }, CustomerRef: { value: "88" } } },
+        { Amount: 3000, AccountBasedExpenseLineDetail: { AccountRef: { value: "8" }, CustomerRef: { value: "88" } } },
+      ],
     });
   });
 
   it("builds an invoice with one line per invoice line", () => {
     const i = invoicePayload(
       { customer: "Jane Smith", date: "2026-12-02", dueDate: "2026-12-17", docNumber: "12-1", lines: [{ description: "10% of contract", amount: 1100 }, { description: "CO #1", amount: 11000 }] },
-      { customerId: "3", itemId: "9" },
+      { customerId: "3", itemId: "9", locationId: "31" },
     );
     expect(i.Line).toHaveLength(2);
-    expect(i).toMatchObject({ CustomerRef: { value: "3" }, DueDate: "2026-12-17", DocNumber: "12-1" });
+    expect(i).toMatchObject({ CustomerRef: { value: "3" }, DepartmentRef: { value: "31" }, DueDate: "2026-12-17", DocNumber: "12-1" });
     expect(i.Line[1].SalesItemLineDetail).toEqual({ ItemRef: { value: "9" }, Qty: 1, UnitPrice: 11000 });
   });
 
   it("writes import files QuickBooks accepts, and defuses spreadsheet formulas", () => {
-    const csv = billsCsv([{ vendor: "A, Inc", job: "Job", date: "2026-12-01", docNumber: null, amount: 5, description: "=cmd", account: "Subs" }]);
+    const csv = billsCsv([{ vendor: "A, Inc", job: "Job", date: "2026-12-01", docNumber: null, amount: 7, lines: [{ amount: 5, description: "=cmd", account: "Subs" }, { amount: 2, description: "x", account: "Paving" }] }]);
     expect(csv.split("\r\n")[1]).toBe(',"A, Inc",12/01/2026,12/01/2026,,,Job,Subs,\'=cmd,5.00,Job');
+    expect(csv.split("\r\n")[2]).toBe(',"A, Inc",12/01/2026,12/01/2026,,,Job,Paving,x,2.00,Job');
     expect(invoicesCsv([{ customer: "Jane", date: "2026-12-02", dueDate: null, docNumber: "1-1", item: "Construction", lines: [{ description: "x", amount: 2 }] }])).toContain("1-1,Jane,12/02/2026,,Construction,x,1,2.00,2.00");
     expect(toCsv([['he said "hi"']])).toBe('"he said ""hi"""\r\n');
   });
@@ -147,17 +152,45 @@ describe("QuickBooks connect, check and disconnect", () => {
     await expect(checkConnection(db)).rejects.toThrow(/connect again/);
   });
 
+  it("finds or makes the job's Location, reusing one grouped under a parent", async () => {
+    const { db } = setup();
+    const { qboClient } = await import("@/lib/qbo");
+    let tracking = true;
+    let found: unknown[] = [{ Id: "31", Name: "Example job", SubDepartment: true, FullyQualifiedName: "Example LLC:Example job" }];
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      const u = decodeURIComponent(url);
+      calls.push(`${init.method} ${u}`);
+      if (u.includes("/preferences")) return new Response(JSON.stringify({ Preferences: { AccountingInfoPrefs: { TrackDepartments: tracking } } }));
+      if (init.method === "POST") return new Response(JSON.stringify({ Department: { Id: "32" } }));
+      return new Response(JSON.stringify({ QueryResponse: found.length ? { Department: found } : {} }));
+    });
+    expect(await (await qboClient(db)).locationFor("Example job")).toBe("31");
+    expect(calls.some((c) => c.includes("Name = 'Example job'"))).toBe(true);
+    expect(calls.some((c) => c.startsWith("POST"))).toBe(false);
+    found = [];
+    expect(await (await qboClient(db)).locationFor("New job")).toBe("32");
+    found = [{ Id: "1" }, { Id: "2" }];
+    await expect((await qboClient(db)).locationFor("Twice")).rejects.toThrow(/more than one Location/);
+
+    calls.length = 0;
+    tracking = false;
+    await expect((await qboClient(db)).locationFor("Example job")).rejects.toThrow(/Location tracking is off/);
+    expect(calls).toHaveLength(1);
+  });
+
   it("checks the link with reads only, and names what QuickBooks is missing", async () => {
     const { db } = setup();
     const methods: string[] = [];
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
       methods.push(init.method!);
       const u = decodeURIComponent(url);
+      if (u.includes("/preferences")) return new Response(JSON.stringify({ Preferences: { AccountingInfoPrefs: { TrackDepartments: false } } }));
       if (u.includes("/companyinfo/1")) return new Response(JSON.stringify({ CompanyInfo: { CompanyName: "Example Co" } }));
       return new Response(JSON.stringify({ QueryResponse: u.includes("from Account") ? { Account: [{ Id: "7", Name: "Plumbing" }] } : {} }));
     });
     const { checkConnection } = await import("@/lib/qbo");
-    expect(await checkConnection(db)).toEqual({ company: "Example Co", missing: ['product/service "Construction"'], tradesMissing: JOB_ACCOUNTS.length - 1 });
+    expect(await checkConnection(db)).toEqual({ company: "Example Co", missing: ['product/service "Construction"', expect.stringMatching(/Location tracking/)], tradesMissing: JOB_ACCOUNTS.length - 1 });
     expect(new Set(methods)).toEqual(new Set(["GET"]));
   });
 });

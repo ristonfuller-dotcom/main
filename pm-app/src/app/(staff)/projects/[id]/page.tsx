@@ -119,6 +119,8 @@ export default async function ProjectPage({
       );
     return null;
   };
+  const { data: papers } = isOwner ? await supabase.rpc("job_signed_papers", { p_project: p.id }) : { data: null };
+  const signedPapers = papers as string | null;
   const onSite = (gear ?? []) as Equipment[];
 
   const ests = (estimates ?? []) as Estimate[];
@@ -379,6 +381,11 @@ export default async function ProjectPage({
       {isOwner ? (
       <details className="card">
         <summary>Delete job</summary>
+        {signedPapers ? (
+          <p style={{ marginBottom: 0 }}>
+            This job has signed papers ({signedPapers}), so it can&apos;t be deleted. To take it off your list, set its status to Done or Dropped.
+          </p>
+        ) : (
         <form action={deleteProject} className="row" style={{ marginTop: "0.75rem" }}>
           <input type="hidden" name="id" value={p.id} />
           <label className="check">
@@ -391,6 +398,7 @@ export default async function ProjectPage({
           ) : null}
           <button className="btn danger">Delete</button>
         </form>
+        )}
       </details>
       ) : null}
     </>

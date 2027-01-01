@@ -6,6 +6,7 @@ import { requireStaff } from "@/lib/auth";
 import { num, text } from "@/lib/form";
 import { createClient } from "@/lib/supabase/server";
 import { emailOwner } from "@/lib/notify";
+import { emailSubPart } from "@/lib/sub-emails";
 import { requestOrigin } from "@/lib/origin";
 import { money } from "@/lib/format";
 
@@ -26,6 +27,7 @@ function fields(fd: FormData) {
     price_change: num(fd, "price_change"),
     subcontract_id: text(fd, "subcontract_id"),
     sub_change: num(fd, "sub_change"),
+    before_task_id: text(fd, "before_task_id"),
     days_change: Math.round(num(fd, "days_change")),
   };
 }
@@ -89,6 +91,18 @@ export async function approveChangeOrderInHouse(fd: FormData) {
     p_id: id,
     p_name: `${me.full_name || me.email} (approved in house)`,
   });
+  if (!error) await emailSubPart(id, await requestOrigin());
+  go(projectId, id, error?.message);
+}
+
+/** The sub said no to their part, or it was taken back: ask again, maybe at a new price. */
+export async function askSubAgain(fd: FormData) {
+  await requireStaff();
+  const projectId = text(fd, "project_id")!;
+  const id = text(fd, "id")!;
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("ask_sub_again", { p_id: text(fd, "part_id"), p_amount: num(fd, "amount", NaN) || null });
+  if (!error) await emailSubPart(data as string, await requestOrigin());
   go(projectId, id, error?.message);
 }
 

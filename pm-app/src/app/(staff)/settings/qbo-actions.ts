@@ -4,9 +4,10 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireOwner, requireStaff } from "@/lib/auth";
 import { text } from "@/lib/form";
-import { gatherBills, gatherInvoices, sendAllToQuickBooks } from "@/lib/qbo-sync";
-import { addTradeAccounts, checkConnection, qboConfig, removeConnection } from "@/lib/qbo";
+import { gatherBills, gatherInvoices, pullPaymentsFromQuickBooks, sendAllToQuickBooks } from "@/lib/qbo-sync";
+import { addTradeAccounts, checkConnection, qboClient, qboConfig, removeConnection } from "@/lib/qbo";
 import { pullCosts } from "@/lib/qbo-costs";
+import { checkMismatches } from "@/lib/qbo-mismatch";
 import { clearQboNote, leaveQboNote } from "@/lib/qbo-note";
 import { createClient } from "@/lib/supabase/server";
 
@@ -25,7 +26,7 @@ export async function saveQboSettings(fd: FormData) {
   const supabase = await createClient();
   const { error } = await supabase
     .from("qbo_connection")
-    .update({ costs_from: text(fd, "costs_from"), expense_account: text(fd, "expense_account") ?? "", income_item: text(fd, "income_item") ?? "", auto_send_bills: fd.get("auto_send_bills") === "on" })
+    .update({ costs_from: text(fd, "costs_from"), expense_account: text(fd, "expense_account") ?? "", income_item: text(fd, "income_item") ?? "", auto_send_bills: fd.get("auto_send_bills") === "on", left_out_job_ids: fd.getAll("left_out_job_ids").map(String), bills_checked_at: null })
     .eq("id", true);
   if (error) await leaveQboNote({ error: error.message });
   back(error ? "qbo=problem" : "qbo=saved");
@@ -73,7 +74,7 @@ export async function setUpTradeAccounts() {
     if (r.wrongType.length) {
       await leaveQboNote({ error: `Already in QuickBooks as a different type of account, so bills can't use them yet: ${r.wrongType.join(", ")}. Fix the type or rename them there.` });
     }
-    q = `qbo_trades_made=${r.made}`;
+    q = `qbo_trades_made=${r.made}&qbo_trades_renamed=${r.renamed}`;
   } catch (e) {
     await leaveQboNote({ error: (e as Error).message });
     q = "qbo=problem";
@@ -96,6 +97,8 @@ export async function sendToQuickBooks(fd?: FormData) {
     const r = await sendAllToQuickBooks(supabase);
     q = `qbo_sent=${r.bills},${r.invoices},${r.paidBills},${r.paidInvoices}`;
     if (r.errors.length) await leaveQboNote({ error: r.errors.slice(0, 3).join(" · ") });
+    // What's sent is sent. If comparing fails, the next visit to Bills tries again and says so.
+    await checkMismatches(supabase).catch(() => console.error("[qbo] comparing bills failed"));
   } catch (e) {
     await leaveQboNote({ error: (e as Error).message });
     q = "qbo=problem";
@@ -132,6 +135,75 @@ export async function freshenQuickBooksCosts(): Promise<boolean> {
     console.error("[qbo] reading costs failed");
     return false;
   }
+}
+
+/** Compares our bills with QuickBooks when an owner opens Bills or Today. Returns what went wrong, if anything. */
+export async function compareOnOpen(): Promise<{ error?: string }> {
+  await requireOwner();
+  try {
+    await checkMismatches(await createClient());
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+  return {};
+}
+
+/** Does one thing about the mismatches, compares again, and goes back to the list. Writes nothing in QuickBooks. */
+async function thenCompare(act: (supabase: Awaited<ReturnType<typeof createClient>>) => Promise<string>): Promise<never> {
+  await requireOwner();
+  await clearQboNote();
+  let ok = "";
+  try {
+    const supabase = await createClient();
+    ok = await act(supabase);
+    await checkMismatches(supabase);
+    const { count } = await supabase.from("qbo_mismatches").select("key", { count: "exact", head: true }).eq("hidden", false);
+    ok = [ok, count === 0 ? "Every bill matches QuickBooks." : ""].filter(Boolean).join(" ");
+  } catch (e) {
+    await leaveQboNote({ error: (e as Error).message });
+  }
+  revalidatePath("/bills");
+  redirect(`/bills${ok ? `?ok=${encodeURIComponent(ok)}` : ""}`);
+}
+
+export async function checkMismatchesNow() {
+  await thenCompare(async () => "");
+}
+
+/** Marks the bills paid in QuickBooks as paid here, without sending anything there. */
+export async function bringInPayments() {
+  await thenCompare(async (supabase) => {
+    if (qboConfig()?.sandbox) throw new Error("This is a practice QuickBooks company, so no payments were brought in.");
+    const r = await pullPaymentsFromQuickBooks(supabase, await qboClient(supabase));
+    if (r.errors.length) throw new Error(r.errors.slice(0, 2).join(" · "));
+    return `${r.bills} bill${r.bills === 1 ? "" : "s"} marked paid here.`;
+  });
+}
+
+/** The bill found in QuickBooks is this one: remember that here, so it's never sent again. */
+export async function linkMismatch(fd: FormData) {
+  await thenCompare(async (supabase) => {
+    // Which two bills comes from the saved list, not from the page.
+    const { data: m } = await supabase.from("qbo_mismatches").select("local_id, qbo_id").eq("key", text(fd, "key") ?? "").eq("kind", "link").maybeSingle();
+    if (!m) return "That one is already sorted out.";
+    const { error } = await supabase
+      .from("qbo_links")
+      .upsert({ entity: "sub_invoice", local_id: m.local_id, qbo_id: m.qbo_id, synced_at: new Date().toISOString(), error: null }, { onConflict: "entity,local_id" });
+    if (error) throw new Error(error.message);
+    return "Linked.";
+  });
+}
+
+/** The owner says a difference is fine. With no key: show all of those again. */
+export async function hideMismatch(fd: FormData) {
+  await requireOwner();
+  await clearQboNote();
+  const key = text(fd, "key");
+  const q = (await createClient()).from("qbo_mismatches").update({ hidden: !!key });
+  const { error } = await (key ? q.eq("key", key) : q.eq("hidden", true));
+  if (error) await leaveQboNote({ error: error.message });
+  revalidatePath("/bills");
+  redirect("/bills");
 }
 
 /** Office costs and the like: stop asking which job this one belongs to, or ask again. */

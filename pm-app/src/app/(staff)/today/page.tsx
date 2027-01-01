@@ -2,7 +2,9 @@ import Link from "next/link";
 import { estCompletion, jobProgress, type ProgressTask } from "@/lib/schedule";
 import { requireStaff } from "@/lib/auth";
 import { OnNowStrip } from "@/components/OnNowStrip";
+import { CompareWithQuickBooks } from "@/components/CompareWithQuickBooks";
 import { JarvisTalk } from "@/components/JarvisTalk";
+import { VoiceLogStrip } from "@/components/VoiceLog";
 import { createClient } from "@/lib/supabase/server";
 import { clientFeaturesOn } from "@/lib/settings";
 import { date, localDate, money, PROJECT_STATUS_LABEL, todayLocal, type ProjectStatus } from "@/lib/format";
@@ -18,6 +20,7 @@ import { dueBy, myList, needsAttention } from "@/lib/today";
 import { loadBudget } from "@/lib/budget";
 import { barParts, isOver, type JobForecast } from "@/lib/forecast";
 import { payBlockers } from "@/lib/pay-check";
+import { waiverJobMissing } from "@/lib/waivers";
 import { carryAll, deleteItem, moveItem, quickAdd, setDone, setJob } from "./actions";
 
 export const metadata = { title: "Today" };
@@ -41,11 +44,11 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   // Open items, plus ones finished since yesterday (for "Done today").
   const since = new Date(Date.now() - 2 * 86400000).toISOString();
   const [projects, openTodos, doneTodos, tasks, subInv, sels, scopes, bids, cos, cinv, draws, subs, contracts, totals, waitQ, profiles, ownerReqs, extraAsks] = await Promise.all([
-    supabase.from("projects").select("id, name, status, target_date").order("name"),
+    supabase.from("projects").select("id, name, status, target_date, warranty_start, warranty_end, property_owner, address, legal_description").order("name"),
     supabase.from("todos").select("*").is("done_at", null).order("created_at"),
     supabase.from("todos").select("*").gte("done_at", since).order("created_at"),
     supabase.from("schedule_tasks").select("id, project_id, name, start_date, end_date, status, sub_id, percent_complete").order("start_date"),
-    supabase.from("sub_invoices").select("id, amount, status").in("status", ["submitted", "approved"]),
+    supabase.from("sub_invoices").select("id, project_id, amount, status, waiver_status").in("status", ["submitted", "approved"]),
     supabase.from("selections").select("id, project_id, item, status, due_date").neq("status", "approved"),
     supabase.from("scopes").select("id, project_id, title, bid_due, status").eq("status", "bidding"),
     supabase.from("sub_bids").select("scope_id, status").eq("status", "submitted"),
@@ -61,7 +64,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
     supabase.from("owner_requests").select("project_id, kind, title").eq("status", "open").order("created_at"),
     supabase.from("sub_extra_requests").select("id, amount").eq("status", "open"),
   ]);
-  const jobs = (projects.data ?? []) as { id: string; name: string; status: ProjectStatus; target_date: string | null }[];
+  const jobs = (projects.data ?? []) as { id: string; name: string; status: ProjectStatus; target_date: string | null; warranty_start: string | null; warranty_end: string | null }[];
   const jobName = new Map(jobs.map((j) => [j.id, j.name]));
   const subName = new Map(((subs.data ?? []) as R[]).map((s) => [s.id as string, s.name as string]));
   const open = (openTodos.data ?? []) as Todo[];
@@ -93,14 +96,23 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   const notReadyToPay = new Set([...blockers].filter(([, b]) => b.length > 0).map(([id]) => id));
 
   // Things waiting on you, built from the jobs themselves (src/lib/today.ts).
+  // Jobs whose lien waivers can't be filled in yet.
+  const waitingWaiver = new Set(((subInv.data ?? []) as R[]).filter((v) => v.waiver_status === "none").map((v) => v.project_id));
+  const waiverDetails = ((projects.data ?? []) as unknown as { id: string; name: string; property_owner: string | null; address: string | null; legal_description: string | null }[]).filter((p) => waitingWaiver.has(p.id) && waiverJobMissing(p).length).map((p) => p.name);
   const needs = needsAttention({
-    notReadyToPay,
-    today, in3, in30, jobName, subName, subsLate,
+    notReadyToPay, waiverDetails,
+    today, in3, in30, jobName, subName, subsLate, warranties: jobs,
     clientsOn: await clientFeaturesOn(),
     subInvoices: subInv.data as R[] | null, extraAsks: extraAsks.data as R[] | null, selections: sels.data as R[] | null, scopes: scopes.data as R[] | null,
     bids: bids.data as R[] | null, contracts: contracts.data as R[] | null, changeOrders: cos.data as R[] | null,
     clientInvoices: cinv.data as R[] | null, ownerRequests: ownerReqs.data as R[] | null, draws: draws.data as R[] | null, subs: subs.data as R[] | null,
   });
+
+  // Bills that don't match QuickBooks. Only on this page: what's read from QuickBooks never goes to the AI.
+  const { count: offBooks } = me.role === "owner"
+    ? await supabase.from("qbo_mismatches").select("key", { count: "exact", head: true }).eq("hidden", false)
+    : { count: 0 };
+  if (offBooks) needs.unshift({ text: `${offBooks} QuickBooks mismatch${offBooks === 1 ? "" : "es"} to fix`, href: "/bills#quickbooks", tone: "bad" });
 
   // Every job at a glance.
   const totalRows = (totals.data ?? []) as R[];
@@ -185,10 +197,10 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
         <button className="tick" aria-label="Done" title="Done">✓</button>
       </form>
       <div className="grow">
-        <div>{t.kind === "punch" && <span className="small muted">Punch: </span>}{t.title}{partOf(t)}{orderNote(t)}</div>
+        <div>{t.kind === "punch" && <span className="small muted">Punch: </span>}{t.kind === "warranty" && <span className="small muted">Warranty: </span>}{t.title}{partOf(t)}{orderNote(t)}</div>
         <div className="small muted">
-          {/* A subtask is always on its main task's job, an order on its schedule's. */}
-          {t.parent_id || t.lead_weeks ? <span>{(t.project_id && jobName.get(t.project_id)) || "General"}</span> : <JobPicker action={setJob} id={t.id} value={t.project_id} jobs={pickJobs} />}
+          {/* A subtask is always on its main task's job, an order on its schedule's, a warranty repair on its building's. */}
+          {t.parent_id || t.lead_weeks || t.kind === "warranty" ? <span>{(t.project_id && jobName.get(t.project_id)) || "General"}</span> : <JobPicker action={setJob} id={t.id} value={t.project_id} jobs={pickJobs} />}
           {!t.project_id && !t.parent_id && (() => {
             const g = guessJob(t.title, pickJobs);
             return g && (
@@ -198,7 +210,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
               </form>
             );
           })()}
-          {t.project_id && <Link href={`/projects/${t.project_id}/todos`} className="job-open" title="Open this job's list">↗</Link>}
+          {t.project_id && <Link href={`/projects/${t.project_id}/${t.kind === "warranty" ? "warranty" : "todos"}`} className="job-open" title="Open this job's list">↗</Link>}
           {t.location ? ` · ${t.location}` : ""}
           {dueBy(t)! < today && <span className="late"> · {t.lead_weeks && !t.planned_for ? "order by" : "from"} {dayName(dueBy(t)!)} {date(dueBy(t)!)}</span>}
         </div>
@@ -230,8 +242,12 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
         </p>
       )}
       {error && <p className="error">{error}</p>}
+      {me.role === "owner" ? <CompareWithQuickBooks /> : null}
       {me.role === "owner" ? <OnNowStrip myId={me.id} /> : null}
       {me.role === "owner" ? <JarvisTalk ownerId={me.id} stats={deck} /> : null}
+      {me.role === "owner" ? (
+        <VoiceLogStrip ownerId={me.id} jobs={activeJobs.filter((j) => j.status !== "signed").map((j) => ({ id: j.id, name: j.name, logged: lastLog.get(j.id) === today }))} />
+      ) : null}
 
       {activeJobs.length > 0 && (
         <section className="card money-bars">
@@ -395,7 +411,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
                       {estDone(j)}
                     </td>
                     <td className="right"><Link href={`/projects/${j.id}/todos`}>{items}</Link></td>
-                    <td className={`small nowrap${stale ? " late" : ""}`}>{log ? date(log) : "None yet"}</td>
+                    <td className={`small nowrap${stale ? " late" : ""}`}><Link href={`/projects/${j.id}/logs`}>{log ? date(log) : "None yet"}</Link></td>
                   </tr>
                 );
               })}

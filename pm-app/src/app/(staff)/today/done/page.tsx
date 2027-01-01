@@ -57,8 +57,8 @@ export default async function DoneItemsPage({ searchParams }: { searchParams: Pr
               {list.map((t) => (
                 <tr key={t.id}>
                   <td className="nowrap small">{date(localDate(t.done_at))}{t.done_by_name ? <div className="muted">{t.done_by_name}</div> : null}</td>
-                  <td>{t.kind === "punch" && <span className="small muted">Punch: </span>}{t.title}{t.location ? <span className="small muted"> · {t.location}</span> : null}</td>
-                  <td className="small">{t.project_id ? <Link href={`/projects/${t.project_id}/todos?show=all`}>{jobName.get(t.project_id) ?? "Job"}</Link> : <span className="muted">General</span>}</td>
+                  <td>{t.kind === "punch" && <span className="small muted">Punch: </span>}{t.kind === "warranty" && <span className="small muted">Warranty: </span>}{t.title}{t.location ? <span className="small muted"> · {t.location}</span> : null}</td>
+                  <td className="small">{t.project_id ? <Link href={`/projects/${t.project_id}/${t.kind === "warranty" ? "warranty" : "todos?show=all"}`}>{jobName.get(t.project_id) ?? "Job"}</Link> : <span className="muted">General</span>}</td>
                   <td className="nowrap small muted">{date(localDate(t.created_at))}</td>
                 </tr>
               ))}
