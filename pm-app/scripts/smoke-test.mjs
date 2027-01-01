@@ -370,7 +370,7 @@ try {
 
   // Warranty: the date, a repair for the sub, and the sub marks it done.
   await o.go(`/projects/${job}/warranty`);
-  await o.page.fill("input[name=warranty_start]", new Date().toISOString().slice(0, 8) + "01");
+  await o.page.fill("input[name=warranty_start]", new Date().toLocaleDateString("en-CA", { timeZone: "America/Anchorage" }).slice(0, 8) + "01");
   await o.submit('form:has(input[name=warranty_start]) button:has-text("Save")');
   await o.page.click('summary:has-text("Add a sale")');
   await o.page.fill('form:has(button:has-text("Add sale")) input[name=closed_on]', new Date(Date.now() + 40 * 86400000).toISOString().slice(0, 10));
@@ -390,6 +390,16 @@ try {
   check(/Fixed \(1\)/.test(await o.page.innerText("main")), "a repair the sub fixed should move to Fixed");
   step("warranty date set, sub given 2 repairs and fixed one");
 
+  // An approved bill's cost can't be deleted from the budget, and its trades count apart in Cost history.
+  await o.go(`/projects/${job}/budget`);
+  const billCosts = o.page.locator("#costs tr", { hasText: "North Plumbing" });
+  check((await billCosts.count()) === 4, `the budget should list 4 costs from sub bills, not ${await billCosts.count()}`);
+  check((await billCosts.locator('a:has-text("Sub bill")').count()) === 4 && (await billCosts.locator("button").count()) === 0, "a sub bill's cost shouldn't offer Delete");
+  await o.go("/cost-history");
+  const history = await o.page.innerText("main");
+  check(/Plumbing\s*\$21,500/.test(history) && /HVAC\s*\$500/.test(history), "a bill split by trade should count under each trade");
+  step("sub bill costs protected, split bill counted by trade");
+
   // A double click saves once.
   await o.go(`/projects/${job}/budget`);
   const cost = o.page.locator('form:has(button:has-text("Add cost"))');
@@ -401,6 +411,12 @@ try {
   const copies = ((await o.page.innerText("main")).match(/Double Click Lumber/g) ?? []).length;
   check(copies === 1, `double-clicking Add cost saved it ${copies} times`);
   step("double click on Add cost saved once");
+  // Even an old or altered page can't delete a sub bill's cost.
+  const billCost = await o.page.locator("#costs tr", { hasText: "North Plumbing" }).first().locator("input[name=ids]").inputValue();
+  await o.page.locator('#costs form:has(button[aria-label="Delete cost"]) input[name=id]').first().evaluate((el, id) => (el.value = id), billCost);
+  await o.submit('#costs button[aria-label="Delete cost"]');
+  await o.go(`/projects/${job}/budget`);
+  check((await o.page.locator(`#costs input[value="${billCost}"]`).count()) === 1, "a sub bill's cost was deleted from the budget page");
 
   // 7. Crew login.
   const c = await as("crew@smoke.test");

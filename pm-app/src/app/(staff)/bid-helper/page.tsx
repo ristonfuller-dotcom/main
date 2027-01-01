@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
-import { loadBudget } from "@/lib/budget";
+import { loadBudget, tradePortions } from "@/lib/budget";
 import { suggestBid, type PastJob } from "@/lib/bid-helper";
 import { BUILDING_TYPES, mixesKinds, normalizeType, NO_TYPE, pricingGroup } from "@/lib/cost-history";
 import { money } from "@/lib/format";
@@ -49,8 +49,9 @@ export default async function BidHelperPage({ searchParams }: { searchParams: Pr
       const basis = (p.pricing_basis as "actual" | "budget") ?? "actual";
       const byCategory = new Map<string, number>();
       for (const r of budget.rows) {
-        const v = basis === "actual" ? r.actual : r.budget;
-        if (v) byCategory.set(r.label, (byCategory.get(r.label) ?? 0) + v);
+        // Bills split by trade count under each trade.
+        const parts = basis === "actual" ? tradePortions(r, r.actual) : [{ label: r.label, amount: r.budget }];
+        for (const p of parts) if (p.amount) byCategory.set(p.label, (byCategory.get(p.label) ?? 0) + p.amount);
       }
       return {
         id: p.id as string,

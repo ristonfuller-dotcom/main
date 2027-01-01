@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { barParts, isOver, jobForecast, projectLine } from "@/lib/forecast";
-import { buildBudget } from "@/lib/budget";
+import { buildBudget, tradePortions } from "@/lib/budget";
 
 const line = (o: Partial<Parameters<typeof projectLine>[0]>) => ({ budget: 0, committed: 0, actual: 0, openOnContracts: null, finished: false, ...o });
 
@@ -100,6 +100,36 @@ describe("buildBudget", () => {
     expect(b.totals.projected).toBe(111000);
     expect(b.forecast.variance).toBe(9000);
     expect(b.forecast.unbudgeted).toBe(1000);
+  });
+  it("counts a bill split by trade under each trade, without moving it off the contract's budget line", () => {
+    const b = buildBudget({
+      lines: [{ id: "L1", name: "Plumbing", category: "Plumbing", sort: 1, budgeted_cost: 41550, committed_cost: 41550, source: "bid", finished: false }],
+      costs: [
+        { id: "a", budget_line_id: "L1", category: "Plumbing", amount: 15000 },
+        { id: "b", budget_line_id: "L1", category: "Plumbing", amount: 1500 },
+        { id: "c", budget_line_id: "L1", category: "Mechanical", amount: 500 },
+        // Filed on this line by hand, not split: stays the line's.
+        { id: "d", budget_line_id: "L1", category: "Fixtures", amount: 200 },
+      ],
+      drawLines: [],
+      contracts: [{ id: "C1", budget_line_id: "L1", amount: 41550 }],
+      billedInvoices: [
+        { subcontract_id: "C1", amount: 15000, split: null },
+        { subcontract_id: "C1", amount: 2000, split: [{ cost_entry_id: "b" }, { cost_entry_id: "c" }] },
+      ],
+      jobDone: false,
+    });
+    expect(b.rows).toHaveLength(1);
+    expect(b.rows[0].actual).toBe(17200);
+    expect(tradePortions(b.rows[0], 17200)).toEqual([
+      { label: "Plumbing", type: "hard", amount: 16700 },
+      { label: "Mechanical", type: "hard", amount: 500 },
+    ]);
+    // Counting the budget for a job still building: the rest of it stays Plumbing.
+    expect(tradePortions(b.rows[0], 41550)).toEqual([
+      { label: "Plumbing", type: "hard", amount: 41050 },
+      { label: "Mechanical", type: "hard", amount: 500 },
+    ]);
   });
   it("a done job projects only what was spent", () => {
     const b = buildBudget({

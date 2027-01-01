@@ -1,7 +1,6 @@
 import type { createClient } from "./supabase/server";
-import { loadBudget } from "./budget";
+import { loadBudget, tradePortions } from "./budget";
 import { rowAmount, summarizeJob, type JobSummary } from "./cost-history";
-import { rowPortions } from "./cost-groups";
 
 type DB = Awaited<ReturnType<typeof createClient>>;
 
@@ -32,10 +31,8 @@ export async function loadHistory(supabase: DB, opts: HistoryOptions): Promise<{
           buildingType: (p.project_type as string | null) ?? null,
           squareFeet: p.square_feet ? Number(p.square_feet) : null,
           units: p.units ? Number(p.units) : null,
-          // Each row split by cost type, so costs moved to another type count there.
-          rows: budget.rows.flatMap((r) =>
-            rowPortions(r, rowAmount(r, p.status as string, opts.expected)).map((x) => ({ label: r.label, type: x.type, amount: x.amount })),
-          ),
+          // Each row by cost type and trade, so costs moved to another type and bills split by trade count where they belong.
+          rows: budget.rows.flatMap((r) => tradePortions(r, rowAmount(r, p.status as string, opts.expected))),
           notJobCost: budget.excluded.actual,
         });
       }),
