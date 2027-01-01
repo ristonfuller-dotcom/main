@@ -63,7 +63,7 @@ export type OwnerUpdate = { id: string; project_id: string; body: string; create
 export const OWNER_STATUS: Record<string, string | null> = {
   lead: "Planning",
   bidding: "Planning",
-  signed: "Ready to build",
+  signed: "Planning",
   active: "Building",
   punch_list: "Final touches",
   done: "Finished",

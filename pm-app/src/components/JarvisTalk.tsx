@@ -46,6 +46,7 @@ const SESSION_TIMEOUT_MS = 10_000;
 const SESSION_RETRY_MS = 30_000;
 const SESSION_EVERY_MS = 2 * 60_000;
 const MAX_SECONDS = 30;
+const OPEN_KEY = "jm_jarvis_open";
 /** Tap-to-ask examples, also what to say after "Hey Jarvis". Sent as typed questions. */
 const SAMPLES = [
   "Status report",
@@ -96,9 +97,12 @@ type Wx = {
 export function JarvisTalk({
   ownerId,
   stats,
+  children,
 }: {
   ownerId: string;
   stats?: DeckStats;
+  /** Sits on the strip next to Open (the daily log button). */
+  children?: React.ReactNode;
 }) {
   const router = useRouter();
   const [state, setState] = useState<State>("idle");
@@ -113,6 +117,13 @@ export function JarvisTalk({
   const [voice, setVoice] = useState<HTMLAudioElement | null>(null);
   const [stage, setStage] = useState(false);
   const [sheet, setSheet] = useState(false);
+  /** One strip until it's opened; this device remembers which. */
+  const [open, setOpen] = useState(false);
+  useEffect(() => setOpen(recall(OPEN_KEY)), []);
+  const toggleOpen = () => {
+    remember(OPEN_KEY, !open);
+    setOpen(!open);
+  };
   const [wx, setWx] = useState<Wx | null>(null);
   const holdStart = useRef(0);
   const stopWhenReady = useRef(false);
@@ -824,8 +835,81 @@ export function JarvisTalk({
         };
   });
 
+  // The same Talk button and question box, on the strip and on the open deck.
+  const ask = (
+    <>
+      <button
+        type="button"
+        className={`jv-sq is-gold jv-talk${state === "listening" ? " is-live" : ""}`}
+        onClick={onTalk}
+        disabled={state === "thinking" || state === "asking"}
+        aria-pressed={state === "listening"}
+      >
+        {micText}
+      </button>
+      <form onSubmit={askTyped} className="jv-typed">
+        <input
+          value={typed}
+          onChange={(e) => setTyped(e.target.value)}
+          placeholder="…or type a question"
+          maxLength={500}
+          disabled={state !== "idle"}
+          aria-label="Type a question for Jarvis"
+        />
+        <button
+          type="submit"
+          className="jv-sq"
+          disabled={state !== "idle" || !typed.trim()}
+        >
+          Ask
+        </button>
+      </form>
+    </>
+  );
+  const wakeBadge = wakeOn ? (
+    <span className={`jv-mono wake-state ${wakeStatus}`}>
+      <i className="wake-dot" aria-hidden="true" />
+      {wakeLabel(wakeStatus).toUpperCase()}
+    </span>
+  ) : null;
+
   return (
     <>
+      <section className={`jv-strip${open ? " is-open" : ""}`} aria-label="Jarvis" data-jarvis-ignore>
+        {open ? null : (
+          <>
+            <button type="button" className="jv-strip-orb" onClick={onTalk} disabled={state === "thinking" || state === "asking"} aria-label={talking ? "Stop Jarvis" : "Talk to Jarvis"}>
+              <JarvisOrb state={orb} size={48} audio={voice} />
+            </button>
+            <div className="jv-strip-text">
+              <span className={`jv-mono jv-state-${orb}`} role="status">
+                JARVIS{orb === "idle" ? "" : ` \u00b7 ${label.toUpperCase()}`}
+              </span>
+              <Link href="/wind">
+                {wx?.tempF != null ? `${wx.tempF}\u00b0` : "Weather"}
+                {wx?.wind ? ` \u00b7 wind ${wx.wind.text.toLowerCase()}` : ""}
+              </Link>
+              {wx?.alert ? <em>{wx.alert}</em> : null}
+            </div>
+            {ask}
+          </>
+        )}
+        <div className="jv-strip-end">
+          {children}
+          <button type="button" className="jv-sq" onClick={toggleOpen} aria-expanded={open}>
+            {open ? "Close Jarvis \u25b4" : "Open Jarvis \u25be"}
+          </button>
+        </div>
+        {/* Trouble, or a live microphone, shows even while he's folded up. */}
+        {!open && (wakeOn || error || wakeNote) ? (
+          <div className="jv-strip-note">
+            {wakeBadge}
+            {error ? <span className="jv-err">{error}</span> : null}
+            {wakeNote ? <span>{wakeNote}</span> : null}
+          </div>
+        ) : null}
+      </section>
+      {open ? (
       <section className={`jv-deck${answer?.mood ? ` lv-${answer.mood.level}` : ""}`} aria-label="Ask Jarvis" data-jarvis-ignore>
         <button
           type="button"
@@ -847,12 +931,7 @@ export function JarvisTalk({
             <span className={`jv-mono jv-state-${orb}`} role="status">
               JARVIS · {label.toUpperCase()}
             </span>
-            {wakeOn ? (
-              <span className={`jv-mono wake-state ${wakeStatus}`}>
-                <i className="wake-dot" aria-hidden="true" />
-                {wakeLabel(wakeStatus).toUpperCase()}
-              </span>
-            ) : null}
+            {wakeBadge}
           </div>
           <p className="jv-caption">{caption}</p>
           <div className="jv-readouts">
@@ -893,32 +972,7 @@ export function JarvisTalk({
             ) : null}
           </div>
           <div className="jv-controls">
-            <button
-              type="button"
-              className={`jv-sq is-gold jv-talk${state === "listening" ? " is-live" : ""}`}
-              onClick={onTalk}
-              disabled={state === "thinking" || state === "asking"}
-              aria-pressed={state === "listening"}
-            >
-              {micText}
-            </button>
-            <form onSubmit={askTyped} className="jv-typed">
-              <input
-                value={typed}
-                onChange={(e) => setTyped(e.target.value)}
-                placeholder="…or type a question"
-                maxLength={500}
-                disabled={state !== "idle"}
-                aria-label="Type a question for Jarvis"
-              />
-              <button
-                type="submit"
-                className="jv-sq"
-                disabled={state !== "idle" || !typed.trim()}
-              >
-                Ask
-              </button>
-            </form>
+            {ask}
             <button
               type="button"
               className="jv-sq"
@@ -970,6 +1024,7 @@ export function JarvisTalk({
           {error && answer ? <p className="jv-note jv-err">{error}</p> : null}
         </div>
       </section>
+      ) : null}
 
       {answer ? (
         <section className="jv-readout" aria-label="Jarvis's answer">

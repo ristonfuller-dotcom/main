@@ -4,10 +4,12 @@ import { requireStaff } from "@/lib/auth";
 import { OnNowStrip } from "@/components/OnNowStrip";
 import { CompareWithQuickBooks } from "@/components/CompareWithQuickBooks";
 import { JarvisTalk } from "@/components/JarvisTalk";
-import { VoiceLogStrip } from "@/components/VoiceLog";
+import { DailyLogButton, UnsavedLogs } from "@/components/VoiceLog";
 import { createClient } from "@/lib/supabase/server";
 import { clientFeaturesOn } from "@/lib/settings";
 import { date, localDate, money, PROJECT_STATUS_LABEL, todayLocal, type ProjectStatus } from "@/lib/format";
+import { AddBox } from "@/components/AddBox";
+import { Pop } from "@/components/Pop";
 import { JobPicker } from "@/components/JobPicker";
 import { waitTag } from "@/lib/email-track";
 import { shortDue, sortWaiting, type WaitingItem } from "@/lib/waiting";
@@ -16,7 +18,7 @@ import { GoodNightButton } from "@/components/MorningGreeting";
 import { greetingFiles } from "@/lib/files";
 import { guessJob } from "@/lib/guess-job";
 import { orderWhy, type OrderFields } from "@/lib/order-ahead";
-import { dueBy, myList, needsAttention } from "@/lib/today";
+import { dueBy, jobsOnToday, lateTaskNeeds, myList, needsAttention } from "@/lib/today";
 import { loadBudget } from "@/lib/budget";
 import { barParts, isOver, type JobForecast } from "@/lib/forecast";
 import { payBlockers } from "@/lib/pay-check";
@@ -29,7 +31,6 @@ type Todo = OrderFields & { id: string; parent_id: string | null; project_id: st
 type Task = { id: string; project_id: string; name: string; start_date: string; end_date: string; status: string; sub_id: string | null };
 type R = Record<string, unknown>;
 
-const ACTIVE: ProjectStatus[] = ["signed", "active", "punch_list"];
 const usd = (n: number) => "$" + Math.round(n).toLocaleString("en-US");
 const dayName = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString("en-US", { weekday: "short" });
 
@@ -119,7 +120,11 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   const lastLog = new Map(totalRows.filter((r) => r.last_log).map((r) => [r.project_id as string, r.last_log as string]));
   const tasksByJob = new Map<string, ProgressTask[]>();
   for (const t of everyTask) tasksByJob.set(t.project_id, [...(tasksByJob.get(t.project_id) ?? []), t]);
-  const activeJobs = jobs.filter((j) => ACTIVE.includes(j.status));
+  const moving = new Set([
+    ...((contracts.data ?? []) as R[]).filter((c) => c.sent_at).map((c) => c.project_id as string),
+    ...totalRows.filter((t) => Number(t.spent) > 0).map((t) => t.project_id as string),
+  ]);
+  const activeJobs = jobsOnToday(jobs, moving);
   // Jarvis's command deck readouts.
   const deck = {
     jobs: activeJobs.length,
@@ -149,7 +154,28 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
     (a, f) => ({ budget: a.budget + f.budget, billed: a.billed + f.spent, projected: a.projected + f.projected }),
     { budget: 0, billed: 0, projected: 0 },
   );
+  const noLog = (j: (typeof jobs)[number]) => { const log = lastLog.get(j.id); return j.status === "active" && (!log || log < todayLocal(-3)); };
+  // Under each job's bar: where the schedule, to-dos and daily logs stand.
+  const facts = (j: (typeof jobs)[number]) => {
+    const jt = allTasks.filter((t) => t.project_id === j.id);
+    const progress = jobProgress(tasksByJob.get(j.id) ?? []);
+    const lateN = jt.filter((t) => t.end_date < today).length;
+    const next = jt.find((t) => t.end_date >= today);
+    const items = open.filter((t) => t.project_id === j.id).length;
+    const log = lastLog.get(j.id);
+    return (
+      <div className="small money-facts">
+        {j.status !== "active" && <span className={`badge ${j.status}`}>{PROJECT_STATUS_LABEL[j.status]}</span>}
+        <Link href={`/projects/${j.id}/schedule`}>{progress === null ? "No schedule" : `${progress}% of schedule done`}</Link>
+        {lateN > 0 && <Link className="late" href={`/projects/${j.id}/schedule`}>{lateN} late</Link>}
+        {next && <span>Next: {next.name}</span>}
+        <Link href={`/list?job=${j.id}`}>{items} to-do{items === 1 ? "" : "s"}</Link>
+        <Link className={noLog(j) ? "late" : undefined} href={`/projects/${j.id}/logs`}>{log ? `Last daily log ${date(log)}` : "No daily log yet"}</Link>
+      </div>
+    );
+  };
   const allDiff = all.budget - all.projected;
+  needs.unshift(...lateTaskNeeds(late, jobName));
   for (const j of activeJobs) {
     const f = forecastBy.get(j.id);
     // Small overruns (under $500) show on the bar but don't nag in Needs you.
@@ -215,14 +241,14 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
           {dueBy(t)! < today && <span className="late"> · {t.lead_weeks && !t.planned_for ? "order by" : "from"} {dayName(dueBy(t)!)} {date(dueBy(t)!)}</span>}
         </div>
       </div>
-      <div className="row move">
+      <Pop label={"Move \u25be"} className="move">
         {(["tomorrow", "monday", "someday"] as const).map((w) => (
           <form key={w} action={moveItem}>
             <input type="hidden" name="id" value={t.id} /><input type="hidden" name="when" value={w} />
-            <button className="btn small">{w === "tomorrow" ? "Tomorrow" : w === "monday" ? "Monday" : "Someday"}</button>
+            <button>{w === "tomorrow" ? "Tomorrow" : w === "monday" ? "Monday" : "Someday"}</button>
           </form>
         ))}
-      </div>
+      </Pop>
     </li>
   );
 
@@ -244,13 +270,30 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
       {error && <p className="error">{error}</p>}
       {me.role === "owner" ? <CompareWithQuickBooks /> : null}
       {me.role === "owner" ? <OnNowStrip myId={me.id} /> : null}
-      {me.role === "owner" ? <JarvisTalk ownerId={me.id} stats={deck} /> : null}
       {me.role === "owner" ? (
-        <VoiceLogStrip ownerId={me.id} jobs={activeJobs.filter((j) => j.status !== "signed").map((j) => ({ id: j.id, name: j.name, logged: lastLog.get(j.id) === today }))} />
+        <>
+          <JarvisTalk ownerId={me.id} stats={deck}>
+            <DailyLogButton jobs={activeJobs.filter((j) => j.status === "active" || j.status === "punch_list").map((j) => ({ id: j.id, name: j.name, logged: lastLog.get(j.id) === today }))} />
+          </JarvisTalk>
+          <UnsavedLogs ownerId={me.id} />
+        </>
       ) : null}
 
-      {activeJobs.length > 0 && (
+      {activeJobs.length === 0 ? (
+        <section className="card">
+          <h2 style={{ marginTop: 0 }}>Jobs</h2>
+          {jobs.length === 0 ? (
+            <p className="muted">No jobs yet. Start one on <Link href="/projects/new">Jobs → New job</Link>.</p>
+          ) : (
+            <p className="muted">
+              No job is being built yet. A job shows here once a contract goes out, money is spent on it, or its status on{" "}
+              <Link href="/projects">Jobs</Link> is {PROJECT_STATUS_LABEL.signed}, {PROJECT_STATUS_LABEL.active} or {PROJECT_STATUS_LABEL.punch_list}.
+            </p>
+          )}
+        </section>
+      ) : (
         <section className="card money-bars">
+          <h2 style={{ marginTop: 0 }}>Jobs</h2>
           <div className="money-legend small muted">
             <span><i className="sw billed" />Billed</span><span><i className="sw left" />Still to come</span><span><i className="sw over" />Over budget</span><span><i className="sw track" />Under budget</span>
           </div>
@@ -285,8 +328,9 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
                     <div className={`small money-proj ${over ? "late" : "muted"}`}>
                       <strong>Projected final {usd(f.projected)}</strong> · {over ? `${usd(-f.variance)} over` : f.variance >= 1 ? `${usd(f.variance)} under` : "on"} budget of {usd(f.budget)}
                     </div>
+                    {facts(j)}
                   </div>
-                ) : <div className="small muted">No budget yet · {usd(f.spent)} billed</div>}
+                ) : <div className="money-wrap"><div className="small muted">No budget yet · {usd(f.spent)} billed</div>{facts(j)}</div>}
                 <strong className={`money-pct${over ? " late" : pct === null ? " muted" : ""}`} title="Billed so far, as % of budget">{pct !== null ? `${pct}%` : "—"}</strong>
               </div>
             );
@@ -297,33 +341,34 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
           </div>
         </section>
       )}
-      <form action={quickAdd} className="card stack quick-add">
-        <textarea name="items" rows={2} placeholder={"Add to your list, one per line\nCall the inspector about framing"} aria-label="New items" />
-        <div className="row">
-          <select name="project_id" aria-label="Job" defaultValue="">
-            <option value="">General (no job)</option>
-            {jobs.filter((j) => j.status !== "done" && j.status !== "lost").map((j) => <option key={j.id} value={j.id}>{j.name}</option>)}
-          </select>
-          <select name="when" aria-label="When" defaultValue="today">
-            <option value="today">Today</option>
-            <option value="tomorrow">Tomorrow</option>
-            <option value="monday">Next Monday</option>
-            <option value="someday">Someday</option>
-          </select>
-          <button className="btn primary">Add</button>
-        </div>
-      </form>
-
       <div className="grid-2">
         <section className="card">
           <div className="page-head" style={{ margin: 0 }}>
             <h2 style={{ margin: 0 }}>My list <span className="small muted">{list.length + waitNow.length}</span></h2>
-            <div className="row">
-              {carried.length > 1 && <form action={carryAll}><button className="btn small">Move {carried.length} old items to today</button></form>}
-              <Link href="/list" className="btn small">Full list</Link>
-              <Link href="/today/done" className="btn small">Done items</Link>
-            </div>
+            <div className="small today-links"><Link href="/list">Full list</Link><Link href="/today/done">Done items</Link></div>
           </div>
+          <form action={quickAdd} className="quick-add today-add">
+            <div className="today-add-line">
+              <AddBox key={open.length} />
+              <button className="btn primary">Add</button>
+            </div>
+            <details>
+              <summary className="small">Pick a job or day</summary>
+              <div className="row">
+                <select name="project_id" aria-label="Job" defaultValue="">
+                  <option value="">General (no job)</option>
+                  {jobs.filter((j) => j.status !== "done" && j.status !== "lost").map((j) => <option key={j.id} value={j.id}>{j.name}</option>)}
+                </select>
+                <select name="when" aria-label="When" defaultValue="today">
+                  <option value="today">Today</option>
+                  <option value="tomorrow">Tomorrow</option>
+                  <option value="monday">Next Monday</option>
+                  <option value="someday">Someday</option>
+                </select>
+              </div>
+            </details>
+          </form>
+          {carried.length > 1 && <form action={carryAll}><button className="btn small">Move {carried.length} old items to today</button></form>}
           {list.length + waitNow.length === 0 ? <p className="muted">Nothing on your list. Add something above.</p> : <ul className="today-list">{waitNow.map(waitRow)}{list.map(row)}</ul>}
           {upcoming.length + waitLater.length > 0 && (
             <details>
@@ -365,60 +410,16 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
             </ul>
           )}
           <h3>On site</h3>
-          {onNow.length + starting.length + late.length === 0 ? <p className="muted small">Nothing on the schedule for the next few days.</p> : (
-            <ul className="needs">
-              {late.map((t) => <li key={t.id} className="bad"><Link href={`/projects/${t.project_id}/schedule`}>Late: {t.name}, was due {date(t.end_date)} ({jobName.get(t.project_id)})</Link></li>)}
-              {onNow.map((t) => <li key={t.id}><Link href={`/projects/${t.project_id}/schedule`}>Now: {t.name}{t.sub_id ? `, ${subName.get(t.sub_id)}` : ""} ({jobName.get(t.project_id)}), until {date(t.end_date)}</Link></li>)}
+          {onNow.length + starting.length === 0 ? <p className="muted small">Nothing on the schedule for the next few days.</p> : (
+            <ul className="needs small">
+              {[...new Set(onNow.map((t) => t.project_id))].map((id) => (
+                <li key={id}><Link href={`/projects/${id}/schedule`}>{jobName.get(id)}: {onNow.filter((t) => t.project_id === id).map((t) => `${t.name}${t.sub_id ? ` (${subName.get(t.sub_id)})` : ""} until ${date(t.end_date)}`).join(", ")}</Link></li>
+              ))}
               {starting.map((t) => <li key={t.id}><Link href={`/projects/${t.project_id}/schedule`}>{dayName(t.start_date)}: {t.name} starts{t.sub_id ? `, ${subName.get(t.sub_id)}` : ""} ({jobName.get(t.project_id)})</Link></li>)}
             </ul>
           )}
         </section>
       </div>
-
-      <h2>Every job</h2>
-      <section className="card table-wrap">
-        {activeJobs.length === 0 ? (
-          jobs.length === 0 ? (
-            <p className="muted">No jobs yet. Start one on <Link href="/projects/new">Jobs → New job</Link>.</p>
-          ) : (
-            <p className="muted">
-              No job is set to Ready to build, Building or Punch list yet. Open a job on <Link href="/projects">Jobs</Link>{" "}
-              and change its status to show it here.
-            </p>
-          )
-        ) : (
-          <table>
-            <thead>
-              <tr><th>Job</th><th>Status</th><th>Schedule</th><th className="right">Open items</th><th>Last daily log</th></tr>
-            </thead>
-            <tbody>
-              {activeJobs.map((j) => {
-                const jt = allTasks.filter((t) => t.project_id === j.id);
-                const progress = jobProgress(tasksByJob.get(j.id) ?? []);
-                const lateN = jt.filter((t) => t.end_date < today).length;
-                const next = jt.find((t) => t.end_date >= today);
-                const items = open.filter((t) => t.project_id === j.id).length;
-                const log = lastLog.get(j.id);
-                const stale = j.status === "active" && (!log || log < todayLocal(-3));
-                return (
-                  <tr key={j.id}>
-                    <td><Link href={`/projects/${j.id}`}>{j.name}</Link></td>
-                    <td><span className={`badge ${j.status}`}>{PROJECT_STATUS_LABEL[j.status]}</span></td>
-                    <td className="small">
-                      {progress !== null ? <><strong>{progress}% complete</strong><div className="progress"><span style={{ width: `${progress}%` }} /></div></> : "No schedule"}
-                      {lateN > 0 && <span className="late"> · {lateN} late</span>}
-                      {next && <div className="muted">Next: {next.name}</div>}
-                      {estDone(j)}
-                    </td>
-                    <td className="right"><Link href={`/projects/${j.id}/todos`}>{items}</Link></td>
-                    <td className={`small nowrap${stale ? " late" : ""}`}><Link href={`/projects/${j.id}/logs`}>{log ? date(log) : "None yet"}</Link></td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        )}
-      </section>
     </>
   );
 }

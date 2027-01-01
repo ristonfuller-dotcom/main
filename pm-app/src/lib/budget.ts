@@ -1,7 +1,7 @@
 import type { createClient } from "./supabase/server";
 import { round2 } from "./estimate-math";
 import { jobForecast, projectLine, type JobForecast, type ProjectBasis } from "./forecast";
-import { JOB_COST_TYPES, defaultType, effectiveType, type CostType } from "./cost-groups";
+import { JOB_COST_TYPES, defaultType, effectiveType, rowPortions, type CostType } from "./cost-groups";
 
 type DB = Awaited<ReturnType<typeof createClient>>;
 
@@ -25,6 +25,8 @@ export type BudgetRow = {
   jobCost: boolean;
   /** What was spent on this row, by each cost's type. Adds up to actual. */
   spentByType: Partial<Record<CostType, number>>;
+  /** The part of actual that bills split by trade put on another trade than this row's. */
+  otherTrades: { label: string; type: CostType; amount: number }[];
 };
 
 export type TypeTotal = { type: Exclude<CostType, "not_job_cost">; budget: number; spent: number };
@@ -63,7 +65,7 @@ export async function loadBudget(supabase: DB, projectId: string): Promise<Budge
     supabase.from("cost_entries").select(COST_COLUMNS).eq("project_id", projectId),
     supabase.from("draws").select("id, status").eq("project_id", projectId),
     supabase.from("subcontracts").select("id, budget_line_id, amount").eq("project_id", projectId),
-    supabase.from("sub_invoices").select("subcontract_id, amount").eq("project_id", projectId).in("status", ["approved", "paid"]),
+    supabase.from("sub_invoices").select("subcontract_id, amount, split").eq("project_id", projectId).in("status", ["approved", "paid"]),
     supabase.from("projects").select("status").eq("id", projectId).maybeSingle(),
   ]);
   const liveDraws = (draws ?? []).filter((d) => d.status === "submitted" || d.status === "funded").map((d) => d.id as string);
@@ -113,7 +115,7 @@ const extraKey = (jobCost: boolean, label: string) => `${jobCost ? "x" : "n"}-${
  * connector loads its rows with plain SQL and calls this, so both agree.
  * lines are budget_lines in display order; costs are cost_entries (with
  * category and cost_type); drawLines are draw_lines of submitted/funded draws;
- * billedInvoices are approved or paid sub_invoices.
+ * billedInvoices are approved or paid sub_invoices, with their split by trade.
  */
 export function buildBudget(input: { lines: R[]; costs: R[]; drawLines: R[]; contracts: R[]; billedInvoices: R[]; jobDone: boolean }): BudgetSummary {
   const { lines, costs, drawLines, contracts, jobDone } = input;
@@ -133,7 +135,7 @@ export function buildBudget(input: { lines: R[]; costs: R[]; drawLines: R[]; con
 
   const blank = (o: Partial<BudgetRow> & Pick<BudgetRow, "label" | "jobCost">): BudgetRow => ({
     id: null, category: o.label, sort: 9999, budget: 0, committed: 0, actual: 0, drawn: 0, remaining: 0, source: null,
-    finished: false, openOnContracts: null, projected: 0, toCome: 0, basis: "spent", spentByType: {}, ...o,
+    finished: false, openOnContracts: null, projected: 0, toCome: 0, basis: "spent", spentByType: {}, otherTrades: [], ...o,
   });
   const rows: BudgetRow[] = lines.map((l) => {
     const label = (l.category as string | null) || (l.name as string);
@@ -156,6 +158,8 @@ export function buildBudget(input: { lines: R[]; costs: R[]; drawLines: R[]; con
 
   const extra = new Map<string, BudgetRow>();
   let excludedCount = 0;
+  // Cost rows made from a bill split by trade. They sit on the contract's budget line but can be another trade's.
+  const fromSplit = new Set(input.billedInvoices.flatMap((v) => ((v.split as { cost_entry_id?: string }[] | null) ?? []).map((p) => p.cost_entry_id)));
   for (const c of costs) {
     const amount = Number(c.amount);
     const p = place(c);
@@ -164,6 +168,8 @@ export function buildBudget(input: { lines: R[]; costs: R[]; drawLines: R[]; con
     row.actual += amount;
     row.spentByType[p.type] = (row.spentByType[p.type] ?? 0) + amount;
     if (!p.line) extra.set(p.rowKey, row);
+    const trade = (c.category as string | null)?.trim();
+    if (trade && fromSplit.has(c.id as string) && key(trade) !== key(row.label)) row.otherTrades.push({ label: trade, type: p.type, amount });
   }
   // Their bills land under "Uncategorized"; what's still to bill shows on its own row.
   if (openNoLine >= 0.01) {
@@ -211,6 +217,19 @@ export function buildBudget(input: { lines: R[]; costs: R[]; drawLines: R[]; con
     forecast: jobForecast(counted),
     jobDone,
   };
+}
+
+/**
+ * One budget row's dollars by trade and cost type, for comparing trades across
+ * jobs: parts of split bills go to their own trade, the rest stays the row's.
+ * The parts add up to `amount`.
+ */
+export function tradePortions(r: BudgetRow, amount: number): { label: string; type: CostType; amount: number }[] {
+  const moved = round2(r.otherTrades.reduce((s, p) => s + p.amount, 0));
+  const spentByType = { ...r.spentByType };
+  for (const p of r.otherTrades) spentByType[p.type] = round2((spentByType[p.type] ?? 0) - p.amount);
+  const own = rowPortions({ label: r.label, actual: round2(r.actual - moved), spentByType }, round2(amount - moved));
+  return [...own.map((p) => ({ label: r.label, ...p })), ...r.otherTrades];
 }
 
 /** Key of the row a cost lands on: the line id, or "x-<category>" ("n-" for Not job cost) for costs outside the budget. */

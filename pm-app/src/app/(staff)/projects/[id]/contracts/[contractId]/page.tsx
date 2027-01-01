@@ -5,8 +5,10 @@ import { getProfile } from "@/lib/auth";
 import { money, date } from "@/lib/format";
 import { companyName, loadContract } from "@/lib/contract";
 import { lastSigner } from "@/lib/signature";
+import { waiverJobMissing } from "@/lib/waivers";
 import { KeepForm } from "@/components/KeepForm";
 import { OurSignature } from "@/components/OurSignature";
+import { PropertyFields } from "@/components/PropertyFields";
 import { ContractDoc, ContractStatus } from "@/components/ContractDoc";
 import { ContractForm } from "@/components/ContractForm";
 import { CompanyMissing } from "@/components/CompanyMissing";
@@ -36,7 +38,7 @@ export default async function StaffContractPage({
   const d = c.doc;
   const tasks = d.schedule;
   const subName = d.sub?.name ?? "the sub";
-  const [{ data: changeRows }, { data: asked }, { data: scans }, me, { data: priced }] = await Promise.all([
+  const [{ data: changeRows }, { data: asked }, { data: scans }, me, { data: priced }, { data: job }, { data: subAsks }] = await Promise.all([
     supabase.rpc("sub_contract_changes", { p_contract: contractId }),
     supabase
       .from("change_orders")
@@ -48,12 +50,15 @@ export default async function StaffContractPage({
     supabase.from("documents").select("id, file_name").eq("subcontract_id", contractId).order("created_at"),
     getProfile(),
     supabase.from("subcontracts").select("trade_prices").eq("id", contractId).maybeSingle(),
+    supabase.from("projects").select("property_owner, address, legal_description").eq("id", id).maybeSingle(),
+    supabase.from("sub_extra_requests").select("amount").eq("subcontract_id", contractId).eq("status", "open"),
   ]);
   const prices = (priced?.trade_prices as SplitPart[] | null) ?? null;
   const named = tradesNamed(d.title ?? "");
   // A change order or a new price moved the contract, and nobody said which trade it was.
   const off = prices ? Math.round((Number(c.amount) - prices.reduce((t, p) => t + Number(p.amount), 0)) * 100) / 100 : 0;
   const signer = await lastSigner(supabase, me?.full_name ?? null);
+  const propertyMissing = waiverJobMissing(job ?? {});
   const us = companyName(d.company);
   const changes = (changeRows ?? []) as ContractChange[];
   const waiting = (asked ?? []) as { id: string; number: number; title: string; description: string | null; sub_change: number; sub_asked_at: string; status: string; decline_reason: string | null }[];
@@ -85,6 +90,7 @@ export default async function StaffContractPage({
                 <form action={sendContract} className="stack" style={{ marginTop: 8 }}>
                   <input type="hidden" name="project_id" value={id} />
                   <input type="hidden" name="contract_id" value={contractId} />
+                  <PropertyFields missing={propertyMissing} required />
                   <OurSignature signer={signer} company={us} />
                   <div><button className="btn primary">Sign and send to sub</button></div>
                 </form>
@@ -120,6 +126,7 @@ export default async function StaffContractPage({
             sent={!draft}
             signer={signer}
             company={us}
+            propertyMissing={propertyMissing}
             defaults={{
               title: d.title,
               amount: c.amount,
@@ -135,6 +142,11 @@ export default async function StaffContractPage({
       )}
       {!draft && !editing && (
         <ContractChanges amount={c.amount} rows={changes}>
+          {(subAsks?.length ?? 0) > 0 && (
+            <p className="notice small" style={{ margin: 0 }}>
+              {subName} asked for {money(subAsks!.reduce((t, r) => t + Number(r.amount), 0))} of extra work. <Link href="/bills#extra">Say yes or no in Bills</Link>.
+            </p>
+          )}
           {waiting.map((w) => (
             <div key={w.id} className="notice">
               <strong>{w.status === "declined" ? "The sub said no" : "Waiting for the sub to agree"}: {w.title}, {money(w.sub_change)}</strong>

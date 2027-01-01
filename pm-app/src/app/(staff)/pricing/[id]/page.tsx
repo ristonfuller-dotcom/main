@@ -4,7 +4,10 @@ import { answered, ballpark, closestJobs, COUNTED } from "@/lib/ballpark";
 import { loadBallpark } from "@/lib/ballpark-load";
 import { roughDollars, wholeDollars } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
-import { deleteBuilding } from "../actions";
+import { aiEnabled } from "@/lib/ai-writeup";
+import { round2 } from "@/lib/estimate-math";
+import { AiWriteUp } from "../AiWriteUp";
+import { deleteBuilding, startJob } from "../actions";
 import { Questionnaire } from "../Questionnaire";
 
 export const metadata = { title: "Ballpark" };
@@ -17,7 +20,8 @@ const amount = (v: string | undefined) => {
 };
 export default async function BuildingPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<SP> }) {
   const [{ id }, sp] = await Promise.all([params, searchParams]);
-  const { buildings, jobs, past, quote } = await loadBallpark(await createClient());
+  const supabase = await createClient();
+  const { buildings, jobs, past, quote } = await loadBallpark(supabase);
   const b = buildings.find((x) => x.id === id);
   if (!b) notFound();
   const isPast = past.some((p) => p.job.id === b.projectId);
@@ -44,6 +48,25 @@ export default async function BuildingPage({ params, searchParams }: { params: P
   const r = ballpark(b.facts, using, up, quote);
   const names = using.map((p) => p.job.name).join(" and ");
   const sf = Number(b.facts.square_feet ?? 0);
+
+  // One number per trade: the average of what each past job points to, so they add up to the ballpark.
+  const lines = r.trades.map((t) => {
+    const each = r.jobs.flatMap((j) => j.lines.get(t.trade)?.here ?? []);
+    return { trade: t.trade, each, amount: round2(each.reduce((s, v) => s + v, 0) / r.jobs.length) };
+  });
+  // The write-up goes to an AI, which may not be given numbers read from QuickBooks.
+  const ids = using.map((p) => p.job.id);
+  const fromQbo = ids.length
+    ? await Promise.all([
+        supabase.from("cost_entries").select("id").eq("source", "quickbooks").in("project_id", ids).limit(1),
+        supabase.from("budget_lines").select("id").eq("from_quickbooks", true).in("project_id", ids).limit(1),
+      ])
+    : [];
+  const noAi = fromQbo.some((x) => x.error || x.data?.length);
+  const query = new URLSearchParams();
+  if (sp.up) query.set("up", sp.up);
+  if (sp.land) query.set("land", sp.land);
+  for (const j of ticked) query.append("jobs", j);
 
   const priceFrom = (
     <form className="card stack" method="get" style={{ margin: "1rem 0" }}>
@@ -79,7 +102,7 @@ export default async function BuildingPage({ params, searchParams }: { params: P
   return (
     <>
       <p className="small">
-        <Link href="/ballpark">Ballpark</Link>
+        <Link href="/pricing">Pricing</Link>
       </p>
       <div className="page-head">
         <div>
@@ -104,7 +127,7 @@ export default async function BuildingPage({ params, searchParams }: { params: P
       ) : !past.length ? (
         <p className="notice">
           Saved, but there is no past job to price it from yet. A job needs costs and square feet. Add square feet on the{" "}
-          <Link href="/cost-history#facts">Cost history</Link> page.
+          <Link href="/pricing#past">Pricing</Link> page.
         </p>
       ) : !sf ? (
         <p className="notice">Add square feet below to see a ballpark.</p>
@@ -154,7 +177,7 @@ export default async function BuildingPage({ params, searchParams }: { params: P
               const own = buildings.find((x) => x.projectId === p.id);
               return (
                 <div key={p.id}>
-                  <Link href={own ? `/ballpark/${own.id}#questions` : `/ballpark/new?job=${p.id}`}>Answer for {p.name}</Link>:{" "}
+                  <Link href={own ? `/pricing/${own.id}#questions` : `/pricing/new?job=${p.id}`}>Answer for {p.name}</Link>:{" "}
                   {p.questions.join(", ")}. Those parts are priced by square feet until then.
                 </div>
               );
@@ -239,6 +262,45 @@ export default async function BuildingPage({ params, searchParams }: { params: P
               </tbody>
             </table>
           </div>
+
+          {!b.projectId && lines.length ? (
+            <form action={startJob} className="card stack" style={{ marginTop: "1rem" }}>
+              <h2 style={{ margin: 0 }}>Start a job with this budget</h2>
+              <input type="hidden" name="building_id" value={b.id} />
+              <input type="hidden" name="query" value={query.toString()} />
+              <input type="hidden" name="lines" value={JSON.stringify(lines.map((l) => ({ category: l.trade, amount: l.amount })))} />
+              <input type="hidden" name="from_quickbooks" value={noAi ? "yes" : "no"} />
+              <div className="form-grid">
+                <label>
+                  Job name
+                  <input name="name" required maxLength={120} defaultValue={b.name} />
+                </label>
+              </div>
+              <p className="muted small" style={{ margin: 0 }}>
+                Makes a job in Getting bids with one budget line per trade above. You can change every line after.
+              </p>
+              <div>
+                <button className="btn primary">Create job</button>
+              </div>
+            </form>
+          ) : null}
+          {noAi ? (
+            <p className="small muted">No AI write-up here: these jobs have costs from QuickBooks, which can&apos;t be shared with the AI.</p>
+          ) : lines.length ? (
+            <AiWriteUp
+              enabled={aiEnabled()}
+              input={JSON.stringify({
+                squareFeet: sf,
+                units: b.facts.units ?? null,
+                jobType: b.facts.building_type ?? null,
+                escalationPct: up,
+                notes: "",
+                jobs: using.map(({ job }) => ({ name: job.name, squareFeet: job.squareFeet, total: job.buildCost, perSf: round2(job.buildCost / (job.squareFeet || 1)), basis: job.status === "done" ? "actual" : "budget" })),
+                categories: lines.map((l) => ({ category: l.trade, avg: round2(l.amount / sf), min: round2(Math.min(...l.each) / sf), max: round2(Math.max(...l.each) / sf), jobsWithIt: l.each.length, suggested: l.amount })),
+                total: r.construction,
+              })}
+            />
+          ) : null}
         </>
       )}
 

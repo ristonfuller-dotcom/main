@@ -12,10 +12,10 @@ import { jobProgress, type ProgressTask } from "@/lib/schedule";
 import { myList, needsAttention } from "@/lib/today";
 import { EMAIL_TAG, type EmailState } from "@/lib/email-track";
 import { cleanLink } from "@/lib/waiting";
-import { buildBudget } from "@/lib/budget";
+import { buildBudget, tradePortions } from "@/lib/budget";
 import { benchByTrade, scorecards, tradeGroup, type ScorecardData, type Scorecard } from "@/lib/scorecard";
 import { mixesKinds, pricingGroup } from "@/lib/cost-history";
-import { COST_TYPE_NAMES, TYPE_LABEL, defaultType, parseCostTypes, rowPortions } from "@/lib/cost-groups";
+import { COST_TYPE_NAMES, TYPE_LABEL, defaultType, parseCostTypes } from "@/lib/cost-groups";
 
 export const MAX_ROWS = 200;
 
@@ -1073,7 +1073,7 @@ const perSf = (amount: number, sf: number | null) => (sf && sf > 0 ? r2(amount /
 /** One job's budget rows, the same numbers as its Budget page. */
 async function jobBudget(tx: Transaction, projectId: string) {
   const lines = await rows(tx, "select id, name, category, sort, case when from_quickbooks then 0 else budgeted_cost end as budgeted_cost, committed_cost, source, finished from public.budget_lines where project_id = $1 order by sort, created_at", [projectId]);
-  const costs = await rows(tx, "select budget_line_id, category, cost_type, amount from public.cost_entries where project_id = $1 and source <> 'quickbooks'", [projectId]);
+  const costs = await rows(tx, "select id, budget_line_id, category, cost_type, amount from public.cost_entries where project_id = $1 and source <> 'quickbooks'", [projectId]);
   const drawLines = await rows(
     tx,
     `select dl.budget_line_id, dl.amount from public.draw_lines dl join public.draws d on d.id = dl.draw_id
@@ -1083,7 +1083,7 @@ async function jobBudget(tx: Transaction, projectId: string) {
     [projectId],
   );
   const contracts = await rows(tx, "select id, budget_line_id, amount from public.subcontracts where project_id = $1", [projectId]);
-  const billedInvoices = await rows(tx, "select subcontract_id, amount from public.sub_invoices where project_id = $1 and status in ('approved', 'paid')", [projectId]);
+  const billedInvoices = await rows(tx, "select subcontract_id, amount, split from public.sub_invoices where project_id = $1 and status in ('approved', 'paid')", [projectId]);
   const status = await rows(tx, "select status from public.projects where id = $1", [projectId]);
   return buildBudget({ lines, costs, drawLines, contracts, billedInvoices, jobDone: status[0]?.status === "done" });
 }
@@ -1163,7 +1163,7 @@ const compareCosts: Tool = {
     properties: {
       category: { type: "string", description: "Part of a cost category name, e.g. drywall. Leave out for totals only." },
       cost_type: { type: "string", enum: COST_TYPE_NAMES, description: "Only this cost type. Construction means hard + soft costs; Loan and financing means interest + loan fees." },
-      jobs: { type: "string", enum: ["pricing", "all"], description: "pricing (default) = jobs ticked 'use in the bid helper'; all = every job." },
+      jobs: { type: "string", enum: ["pricing", "all"], description: "pricing (default) = jobs ticked for pricing; all = every job." },
     },
     additionalProperties: false,
   },
@@ -1191,14 +1191,14 @@ const compareCosts: Tool = {
         const b = await jobBudget(tx, j.id as string);
         const useBudget = j.pricing_basis === "budget";
         // A row's dollars in the wanted types: its budget goes by the category's type; what was spent, by each bill's type.
-        const val = (r: (typeof b.rows)[number], want: string[] | null) =>
-          useBudget
-            ? !want || want.includes(defaultType(r.label)) ? r.budget : 0
-            : rowPortions(r, r.actual).filter((p) => !want || want.includes(p.type)).reduce((s, p) => s + p.amount, 0);
-        const total = b.rows.reduce((s, r) => s + val(r, types), 0);
-        const hard = b.rows.reduce((s, r) => s + val(r, ["hard"]), 0);
-        const hits = category ? b.rows.filter((r) => r.label.toLowerCase().includes(category) && (!types || types.includes(defaultType(r.label)) || val(r, types))) : [];
-        const catTotal = hits.reduce((s, r) => s + val(r, types), 0);
+        // A bill split by trade counts under each trade.
+        const parts = b.rows.flatMap((r) => (useBudget || !r.actual ? [{ label: r.label, type: defaultType(r.label), amount: useBudget ? r.budget : 0 }] : tradePortions(r, r.actual)));
+        const sum = (list: typeof parts) => list.reduce((s, p) => s + p.amount, 0);
+        const wanted = parts.filter((p) => !types || types.includes(p.type));
+        const total = sum(wanted);
+        const hard = sum(parts.filter((p) => p.type === "hard"));
+        const hits = category ? wanted.filter((p) => p.label.toLowerCase().includes(category)) : [];
+        const catTotal = sum(hits);
         out.push({
           job: `#${j.number} ${j.name}`,
           status: PROJECT_STATUS_LABEL[j.status as ProjectStatus] ?? j.status,
@@ -1209,7 +1209,7 @@ const compareCosts: Tool = {
           total_per_sf: perSf(total, sf),
           hard_cost_per_sf: perSf(hard, sf),
           ...(category
-            ? { category_matches: hits.map((h) => h.label), category_total: r2(catTotal), category_per_sf: catTotal ? perSf(catTotal, sf) : null }
+            ? { category_matches: [...new Set(hits.map((h) => h.label))], category_total: r2(catTotal), category_per_sf: catTotal ? perSf(catTotal, sf) : null }
             : {}),
           link: link(ctx, `/projects/${j.id}/budget`),
         });

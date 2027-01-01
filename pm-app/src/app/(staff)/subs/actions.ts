@@ -277,7 +277,7 @@ export async function saveInvoiceSplit(fd: FormData) {
 export async function enterInvoice(fd: FormData) {
   await requireStaff();
   const supabase = await createClient();
-  const error = await submitInvoiceFromForm(supabase, fd);
+  const { error } = await submitInvoiceFromForm(supabase, fd);
   done(backTo(fd, "/subs"), error, "Invoice added. Check it and approve it under 1. To approve.");
 }
 

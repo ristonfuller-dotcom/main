@@ -32,6 +32,15 @@ export const NEEDS_OUR_SIGNATURE = "Type your name and title to sign for the com
 
 export type Signer = { name: string; title: string };
 
+/** The name and title a sub signed with last time, on a waiver or a contract. */
+export async function lastSubSigner(supabase: DB, subId: string): Promise<Signer> {
+  const last = (table: "lien_waivers" | "subcontracts") =>
+    supabase.from(table).select("signed_name, signed_title, signed_at").eq("sub_id", subId).eq("signed_how", "portal").order("signed_at", { ascending: false }).limit(1).maybeSingle();
+  const [w, c] = await Promise.all([last("lien_waivers"), last("subcontracts")]);
+  const [latest] = [w.data, c.data].filter((r) => r?.signed_at).sort((a, b) => String(b!.signed_at).localeCompare(String(a!.signed_at)));
+  return { name: (latest?.signed_name as string | null) ?? "", title: (latest?.signed_title as string | null) ?? "" };
+}
+
 /** Fill in the signer: this person's name, and the title they used last time. */
 export async function lastSigner(supabase: DB, fullName: string | null): Promise<Signer> {
   const name = fullName?.trim() ?? "";

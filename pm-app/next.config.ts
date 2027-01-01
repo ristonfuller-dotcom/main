@@ -20,6 +20,14 @@ const nextConfig: NextConfig = {
   // Plans (up to 95 MB) and spreadsheet imports are sent through server actions. The middleware has its own limit,
   // 10 MB unless set, and silently cuts anything bigger, so both have to be raised together.
   experimental: { serverActions: { bodySizeLimit: "100mb" }, middlewareClientMaxBodySize: "100mb" },
+  // Three pages became one. Saved links and bookmarks still land.
+  async redirects() {
+    return [
+      { source: "/cost-history", destination: "/pricing", permanent: false },
+      { source: "/bid-helper", destination: "/pricing", permanent: false },
+      { source: "/ballpark/:path*", destination: "/pricing/:path*", permanent: false },
+    ];
+  },
   async headers() {
     return [{ source: "/((?!_next/|icon.svg|manifest.webmanifest).*)", headers: HEADERS }];
   },

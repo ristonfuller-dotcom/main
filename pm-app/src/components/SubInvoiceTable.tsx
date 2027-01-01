@@ -9,7 +9,15 @@ import { PAY_STEPS } from "@/lib/pay-check";
 import { TradeRows } from "./TradeRows";
 import type { SupplierWaiver } from "@/lib/waivers";
 
-type Row = SubInvoice & { subName?: string; jobName?: string; contractTitle?: string };
+type Row = SubInvoice & { subName?: string; jobName?: string; contractTitle?: string; madeOutTo?: { owner: string | null; address: string | null } };
+
+/** The invoice should carry the property's owner and address. Worth a look, never a reason to stop. */
+function madeOutNotes(i: Row): string[] {
+  const { owner, address } = i.madeOutTo ?? { owner: null, address: null };
+  return (i.made_out_missing ?? []).flatMap((m) =>
+    m === "owner" ? (owner ? [`The invoice doesn't show ${owner}, the property owner.`] : []) : address ? [`The invoice doesn't show the job's address, ${address}.`] : [],
+  );
+}
 
 /**
  * Sub invoices for staff: open the PDF, approve or reject one at a time, or
@@ -54,7 +62,7 @@ export function SubInvoiceTable({
   // Extra work is a yes of its own, so it never rides along in "Approve ticked" unless it's ticked by hand.
   const hasExtra = (i: SubInvoice) => i.status === "submitted" && Number(i.extra_amount ?? 0) > 0;
   // Same when the split by trade has something to look at first.
-  const toCheck = (i: SubInvoice) => (i.status === "submitted" ? (i.split_note?.check ?? []) : []);
+  const toCheck = (i: Row) => (i.status === "submitted" ? [...madeOutNotes(i), ...(i.split_note?.check ?? [])] : []);
   const payable = toPay.filter((i) => !blocked(i));
   const billFiles = (id: string) => docs?.get(id)?.filter((d) => d.doc_kind !== "waiver" && d.doc_kind !== "supplier_waiver");
   const cols = 7 + (bulk ? 1 : 0) + (showSub || showJob ? 1 : 0);
@@ -149,6 +157,9 @@ export function SubInvoiceTable({
                       <strong>Check before approving:</strong>
                       <ul style={{ margin: "2px 0 0", paddingLeft: 18 }}>{toCheck(i).map((t) => <li key={t}>{t}</li>)}</ul>
                     </div>
+                  )}
+                  {i.status === "submitted" && !i.made_out_missing && i.madeOutTo?.owner && (
+                    <div className="small muted">Should be made out to {[i.madeOutTo.owner, i.madeOutTo.address].filter(Boolean).join(", ")}</div>
                   )}
                   {(i.status === "submitted" || i.status === "approved") && !i.is_retainage_release && (
                     <details className="no-print">

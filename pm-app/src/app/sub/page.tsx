@@ -31,10 +31,10 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
     steps.push({
       key: "registration",
       tone: "info",
-      title: "Add your legal name and contractor registration",
-      detail: "They go on your contracts. We only ask once.",
+      title: "Add your contractor registration number",
+      detail: "It's on your State of Alaska registration certificate. If your work doesn't need one, say so there.",
       href: "/sub/paperwork#registration",
-      cta: "Add them",
+      cta: "Add it",
     });
   }
   for (const c of p.toSign) {

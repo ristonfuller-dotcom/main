@@ -4,16 +4,15 @@ import { createClient } from "@/lib/supabase/server";
 import { date, todayLocal } from "@/lib/format";
 import { todoTree, type TodoRow } from "@/lib/todo-list";
 import { requireStaff } from "@/lib/auth";
-import { WaitingCard } from "@/components/WaitingCard";
 import { ProjectHeader } from "@/components/ProjectHeader";
 import { addTodo, deleteTodo, toggleTodo } from "../../field-actions";
 
-export const metadata = { title: "To-dos" };
+export const metadata = { title: "Punch list" };
 
 type Todo = TodoRow & { done_by_name: string | null; owner_shown?: boolean; owner_added?: boolean };
 
 export default async function TodosPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string; ok?: string; show?: string }> }) {
-  const me = await requireStaff();
+  await requireStaff();
   const { id } = await params;
   const { error, show, ok } = await searchParams;
   const supabase = await createClient();
@@ -28,8 +27,10 @@ export default async function TodosPage({ params, searchParams }: { params: Prom
   const today = todayLocal();
   const showDone = show === "all";
 
-  const list = (kind: "todo" | "punch", heading: string) => {
-    const items = all.filter((t) => t.kind === kind);
+  const todos = all.filter((t) => t.kind === "todo" && !t.done_at).length;
+
+  const list = () => {
+    const items = all.filter((t) => t.kind === "punch");
     const open = items.filter((t) => !t.done_at);
     // Subtasks go right under their main task.
     const shown = showDone ? items : open;
@@ -40,7 +41,7 @@ export default async function TodosPage({ params, searchParams }: { params: Prom
     });
     return (
       <section className="card">
-        <h2 style={{ marginTop: 0 }}>{heading} <span className="muted small">{open.length} open of {items.length}</span></h2>
+        <h2 style={{ marginTop: 0 }}>Punch list <span className="muted small">{open.length} open of {items.length}</span></h2>
         {visible.length === 0 ? <p className="muted">{items.length ? "All done." : "Nothing here yet."}</p> : (
           <div className="table-wrap">
             <table>
@@ -80,19 +81,17 @@ export default async function TodosPage({ params, searchParams }: { params: Prom
       <ProjectHeader
         id={id}
         name={project.name as string}
-        title="To-dos and punch list"
+        title="Punch list"
         active="todos"
         error={error} ok={ok}
-        actions={<div className="row"><Link className="btn small" href={`/list?job=${id}`}>Main tasks and subtasks</Link><a className="btn small" href={`/projects/${id}/todos${showDone ? "" : "?show=all"}`}>{showDone ? "Hide done items" : "Show done items"}</a></div>}
+        actions={<div className="row"><Link className="btn small" href={`/list?job=${id}`}>{todos ? `To-dos for this job (${todos})` : "To-dos for this job"}</Link><a className="btn small" href={`/projects/${id}/todos${showDone ? "" : "?show=all"}`}>{showDone ? "Hide done items" : "Show done items"}</a></div>}
       />
       <form action={addTodo} className="card stack">
-        <h2 style={{ margin: 0 }}>Add items</h2>
+        <h2 style={{ margin: 0 }}>Add to the punch list</h2>
         <input type="hidden" name="project_id" value={id} />
+        <input type="hidden" name="kind" value="punch" />
         <label>One item per line<textarea name="titles" rows={3} required placeholder={"Touch up paint by front door\nReplace cracked outlet cover"} /></label>
         <div className="row">
-          <label>List
-            <select name="kind" defaultValue="todo"><option value="todo">To-do</option><option value="punch">Punch list</option></select>
-          </label>
           <label>Where<input name="location" placeholder="Unit 2 kitchen" /></label>
           <label>Who
             <select name="assigned_sub_id" defaultValue="">
@@ -105,9 +104,7 @@ export default async function TodosPage({ params, searchParams }: { params: Prom
         <p className="small muted" style={{ margin: 0 }}>A sub you assign sees the item in their portal and can mark it done.</p>
         <div><button className="btn primary">Add</button></div>
       </form>
-      <WaitingCard projectId={id} meId={me.id} />
-      {list("todo", "To-dos")}
-      {list("punch", "Punch list")}
+      {list()}
     </>
   );
 }

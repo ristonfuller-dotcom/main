@@ -150,6 +150,16 @@ try {
   // 2. Subs: paperwork, then bid.
   for (const [email, amount] of [["acme@smoke.test", "42,000"], ["north@smoke.test", "39,500"]]) {
     const s = await as(email);
+    // First time in: the legal name and registration, then the page they came for.
+    await s.go("/sub/bids");
+    check((await s.page.locator('a[href^="/sub/scopes/"]').count()) === 0, `${email} should answer the sign-up questions first`);
+    await s.page.fill("#sign-up input[name=legal_name]", email.startsWith("north") ? "North Plumbing LLC" : "Acme Plumbing Inc");
+    await s.page.check(`#sign-up input[name=license][value=${email.startsWith("north") ? "yes" : "later"}]`);
+    if (email.startsWith("north")) await s.page.fill("#sign-up input[name=license_no]", "000000");
+    await s.submit('#sign-up button:has-text("Continue")');
+    check((await s.page.locator('a[href^="/sub/scopes/"]').count()) > 0, `${email} should land on Bids after signing up`);
+    await s.go("/sub");
+    check(/Add your contractor registration number/.test(await s.page.innerText("main")) === email.startsWith("acme"), `${email}: only the one who said "later" gets a reminder`);
     // Only bidding so far: no red box about invoices, on any page.
     for (const p of ["/sub", "/sub/bids", "/sub/money"]) {
       await s.go(p);
@@ -213,8 +223,17 @@ try {
   await o.go(contractPath);
   await o.page.fill(`${builder} input[name=company_signed_name]`, "Sam Smoke");
   await o.page.fill(`${builder} input[name=company_signed_title]`, "Manager");
+  // Nor without knowing who owns the property.
+  await o.submit(`${builder} button:has-text("Sign and send to sub")`);
+  check(/fill in the property owner and the address/.test(o.url()), "sending without the property owner should be refused: " + o.url());
+  check((await o.page.inputValue(`${builder} input[name=company_signed_title]`)) === "Manager", "the signature should still be typed in");
+  await o.page.fill(`${builder} input[name=property_owner]`, "Smoke Holdings LLC");
+  await o.page.fill(`${builder} input[name=address]`, "1 Test Rd");
+  if (shots) await o.page.locator(builder).screenshot({ path: path.join(shots, "contract-property.png") });
   await o.submit(`${builder} button:has-text("Sign and send to sub")`);
   check(/Sent\./.test(o.url()), "contract should be sent: " + o.url());
+  await o.go(`/projects/${job}`);
+  check(/Getting bids/i.test(await o.page.innerText("main")), "still getting bids until a sub signs");
   step("awarded North Plumbing, contract sent");
 
   // 4. Sub signs, bills, signs the waiver.
@@ -231,14 +250,30 @@ try {
   const copyText = (await copy.body()).toString("latin1");
   check(copyText.startsWith("%PDF") && copyText.includes("Pat North, Owner") && copyText.includes("Sam Smoke, Manager"), "the signed copy should carry both signatures");
   if (shots) fs.writeFileSync(path.join(shots, "contract.pdf"), await copy.body());
+  // The invoice and its conditional waiver go together. The name and title are remembered.
+  const signAndSend = async (what) => {
+    await n.page.click('button:has-text("Next: sign the lien waiver")');
+    await n.page.waitForSelector(".sign-step");
+    const box = n.page.locator(".sign-step");
+    check(/Property owner: Smoke Holdings LLC/.test(await box.innerText()), `${what}: the waiver should name the property owner`);
+    const who = [await box.locator("input[name=signed_name]").inputValue(), await box.locator("input[name=signed_title]").inputValue()];
+    check(who.join() === "Pat North,Owner", `${what}: the signer should be filled in, not ${who.join()}`);
+    await box.locator("input[name=owe][value=no]").check();
+    await box.locator("input[name=agree]").check();
+    await n.submit('button:has-text("Sign and send invoice")');
+    check(/sent=signed/.test(n.url()), `${what}: ${n.url()}`);
+  };
+  await n.go(subContract);
+  check(/Make your invoice out to Smoke Holdings LLC, 1 Test Rd/.test(await n.page.innerText("main")), "the sub should see who to make the invoice out to");
   for (const [no, amount] of [["N-1", "15000"], ["N-2", "5000"]]) {
     await n.page.fill("input[name=invoice_no]", no);
     await n.page.fill("input[name=amount]", amount);
     await n.page.check("input[name=extra][value=no]");
     await n.page.setInputFiles("input[name=file]", pdf);
-    await n.submit('button:has-text("Send invoice")');
-    check(/sent=1/.test(n.url()), `sending invoice ${no}: ${n.url()}`);
+    await signAndSend(`sending invoice ${no}`);
   }
+  await o.go(`/projects/${job}`);
+  check(/Planning, signed/i.test(await o.page.innerText("main")), "a signed sub means planning, not Building");
   const signWaivers = async () => {
     let count = 0;
     while (await n.page.locator('button:has-text("Sign waiver")').count()) {
@@ -246,22 +281,26 @@ try {
       if ((await box.getAttribute("open")) === null) await box.locator("summary").first().click();
       for (const c of await box.locator("input[type=checkbox]").all()) await c.check();
       await box.locator("input[name=owe][value=no]").check();
-      await box.locator("input[name=signed_name]").fill("Pat North");
-      await box.locator("input[name=signed_title]").fill("Owner");
+      check((await box.locator("input[name=signed_name]").inputValue()) === "Pat North", "the signer's name should be remembered");
       await n.submit('details[open] button:has-text("Sign waiver")');
       check(/waiver=1/.test(n.url()), "signing a waiver: " + n.url());
       count++;
     }
     return count;
   };
-  // The job has no property owner yet, so there's nothing to sign until the office fills it in on Bills.
-  check((await signWaivers()) === 0, "a waiver with no property owner on it shouldn't be signable");
-  await o.go("/bills");
-  await o.page.fill(".waiver-details input[name=property_owner]", "Smoke Holdings LLC");
-  if (await o.page.locator(".waiver-details input[name=address]").count()) await o.page.fill(".waiver-details input[name=address]", "1 Test Rd");
-  await o.submit('.waiver-details button:has-text("Save")');
-  await n.go(subContract);
-  check((await signWaivers()) === 2, "2 conditional waivers to sign");
+  check((await signWaivers()) === 0, "both conditional waivers were signed with the invoices");
+  // Changing the amount after reading the waiver means reading it again. A used number is refused before anything is sent.
+  await n.page.fill("input[name=invoice_no]", "N-2");
+  await n.page.fill("input[name=amount]", "100");
+  await n.page.check("input[name=extra][value=no]");
+  await n.page.setInputFiles("input[name=file]", pdf);
+  await n.page.click('button:has-text("Next: sign the lien waiver")');
+  await n.page.waitForSelector("text=already sent");
+  await n.page.fill("input[name=invoice_no]", "N-2b");
+  await n.page.click('button:has-text("Next: sign the lien waiver")');
+  await n.page.waitForSelector(".sign-step");
+  await n.page.fill("input[name=amount]", "200");
+  check((await n.page.locator(".sign-step").count()) === 0, "a new amount should put the old waiver away");
   step("sub signed the contract, sent 2 invoices, signed 2 conditional waivers");
 
   // 5. Owner approves both and pays them with one check.
@@ -287,8 +326,7 @@ try {
   await n.page.fill("input[name=extra_amount]", "500");
   await n.page.fill("input[name=extra_reason]", "Hit rock at the north wall");
   await n.page.setInputFiles("input[name=file]", pdf);
-  await n.submit('button:has-text("Send invoice")');
-  check(/sent=1/.test(n.url()), "sending an invoice with extra work: " + n.url());
+  await signAndSend("sending an invoice with extra work");
   await n.page.click('summary:has-text("Ask for a change order")');
   await n.page.fill("input[name=ask_amount]", "300");
   await n.page.fill("input[name=ask_reason]", "Second hose bib");
@@ -338,25 +376,25 @@ try {
   await n.page.check("input[name=extra][value=no]");
   await n.page.setInputFiles("input[name=file]", invoicePdf);
   if (shots) await n.page.locator("#invoice").screenshot({ path: path.join(shots, "sub-invoice.png") });
-  await n.submit('button:has-text("Send invoice")');
-  check(/sent=1/.test(n.url()), "sending an invoice for two trades: " + n.url());
+  await signAndSend("sending an invoice for two trades");
   await n.ctx.close();
   await o.go("/bills");
   const bills = await o.page.innerText("main");
   check(/Plumbing: \$2,800\.00/.test(bills) && /Mechanical: \$200\.00/.test(bills), "the bill should arrive split by trade");
   check(/Check before approving/.test(bills) && /Change Order 2 \$100\.00/.test(bills), "a change order on the invoice should be pointed out");
+  check(/The invoice doesn't show Smoke Holdings LLC, the property owner/.test(bills), "an invoice made out to someone else should be pointed out");
   if (shots) await o.page.screenshot({ path: path.join(shots, "bills-split.png") });
   step("a sub's bill for two trades arrived split from its PDF");
   await o.go(`/projects/${job}`);
   check(/signed papers \(1 contract/.test(await o.page.locator("details:has-text('Delete job')").last().textContent()), "a job with signed papers shouldn't offer Delete");
   step("unconditional waivers signed, change order agreed, job can't be deleted");
 
-  // Signed papers: the contract, the agreed change and all four waivers, and one zip with a PDF of each.
+  // Signed papers: the contract, the agreed change and all six waivers, and one zip with a PDF of each.
   await o.go("/signed");
-  check(/Lien waivers \(4\)/.test(await o.page.innerText("main")), "Signed papers should list 4 waivers");
+  check(/Lien waivers \(6\)/.test(await o.page.innerText("main")), "Signed papers should list 6 waivers");
   if (shots) await o.page.screenshot({ path: path.join(shots, "signed-papers.png"), fullPage: true });
   const zip = Buffer.from(await (await o.ctx.request.get(`${BASE}/exports/signed`)).body()).toString("latin1");
-  check((zip.match(/%PDF-1\.4/g) ?? []).length === 6, "the signed papers zip should hold 6 PDFs");
+  check((zip.match(/%PDF-1\.4/g) ?? []).length === 8, "the signed papers zip should hold 8 PDFs");
   check(zip.includes("/Subcontracts/") && zip.includes("/Change orders/") && zip.includes("Pat North, Owner"), "the zip should hold the signed contract and the agreed change order");
 
   // The check that paid both bills bounces: both go back to unpaid, and one is paid again.
@@ -390,6 +428,17 @@ try {
   check(/Fixed \(1\)/.test(await o.page.innerText("main")), "a repair the sub fixed should move to Fixed");
   step("warranty date set, sub given 2 repairs and fixed one");
 
+  // An approved bill's cost can't be deleted from the budget, and its trades count apart in Cost history.
+  await o.go(`/projects/${job}/budget`);
+  const billCosts = o.page.locator("#costs tr", { hasText: "North Plumbing" });
+  check((await billCosts.count()) === 4, `the budget should list 4 costs from sub bills, not ${await billCosts.count()}`);
+  check((await billCosts.locator('a:has-text("Sub bill")').count()) === 4 && (await billCosts.locator("button").count()) === 0, "a sub bill's cost shouldn't offer Delete");
+  await o.go("/cost-history"); // The old address still lands on Pricing.
+  check(/\/pricing/.test(o.url()), "Cost history should forward to Pricing: " + o.url());
+  const history = await o.page.innerText("main");
+  check(/Plumbing\s*\$21,500/.test(history) && /HVAC\s*\$500/.test(history), "a bill split by trade should count under each trade");
+  step("sub bill costs protected, split bill counted by trade");
+
   // A double click saves once.
   await o.go(`/projects/${job}/budget`);
   const cost = o.page.locator('form:has(button:has-text("Add cost"))');
@@ -401,6 +450,12 @@ try {
   const copies = ((await o.page.innerText("main")).match(/Double Click Lumber/g) ?? []).length;
   check(copies === 1, `double-clicking Add cost saved it ${copies} times`);
   step("double click on Add cost saved once");
+  // Even an old or altered page can't delete a sub bill's cost.
+  const billCost = await o.page.locator("#costs tr", { hasText: "North Plumbing" }).first().locator("input[name=ids]").inputValue();
+  await o.page.locator('#costs form:has(button[aria-label="Delete cost"]) input[name=id]').first().evaluate((el, id) => (el.value = id), billCost);
+  await o.submit('#costs button[aria-label="Delete cost"]');
+  await o.go(`/projects/${job}/budget`);
+  check((await o.page.locator(`#costs input[value="${billCost}"]`).count()) === 1, "a sub bill's cost was deleted from the budget page");
 
   // 7. Crew login.
   const c = await as("crew@smoke.test");

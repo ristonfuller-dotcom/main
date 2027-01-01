@@ -11,13 +11,13 @@ export default async function NewBuildingPage({ searchParams }: { searchParams: 
   const { job: jobId } = await searchParams;
   const { buildings, jobs } = await loadBallpark(await createClient());
   const already = jobId ? buildings.find((b) => b.projectId === jobId) : null;
-  if (already) redirect(`/ballpark/${already.id}`);
+  if (already) redirect(`/pricing/${already.id}`);
   const job = jobs.find((j) => j.id === jobId) ?? null;
   const taken = new Set(buildings.map((b) => b.projectId));
   return (
     <>
       <p className="small">
-        <Link href="/ballpark">Ballpark</Link>
+        <Link href="/pricing">Pricing</Link>
       </p>
       <div className="page-head">
         <div>

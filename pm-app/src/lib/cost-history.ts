@@ -328,7 +328,7 @@ export function typeAverages(jobs: JobSummary[]): TypeAverage[] {
 }
 
 /** Jobs under way, whose budget is a real expected cost (not a lead's or bid's estimate). */
-export const UNDER_WAY = ["signed", "active", "punch_list"];
+export const UNDER_WAY = ["active", "punch_list"];
 
 /**
  * The dollars per budget row a job counts with: what was spent. With

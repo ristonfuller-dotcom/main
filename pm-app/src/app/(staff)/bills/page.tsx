@@ -57,7 +57,8 @@ export default async function BillsPage({
   // On a client's job, extra work comes out of our pocket unless the client gets a change order.
   const clientJobs = new Set((projects ?? []).filter((p) => p.client_id).map((p) => p.id as string));
   const contractTitle = new Map(cs.map((c) => [c.id, c.title]));
-  const rows = inv.map((i) => ({ ...i, subName: subName.get(i.sub_id), jobName: jobName.get(i.project_id), contractTitle: contractTitle.get(i.subcontract_id) }));
+  const madeOutTo = new Map((projects ?? []).map((p) => [p.id as string, { owner: p.property_owner as string | null, address: p.address as string | null }]));
+  const rows = inv.map((i) => ({ ...i, madeOutTo: madeOutTo.get(i.project_id), subName: subName.get(i.sub_id), jobName: jobName.get(i.project_id), contractTitle: contractTitle.get(i.subcontract_id) }));
   const byOldest = (a: SubInvoice, b: SubInvoice) => a.invoice_date.localeCompare(b.invoice_date);
   const toApprove = rows.filter((i) => i.status === "submitted").sort(byOldest);
   const toPay = rows.filter((i) => i.status === "approved").sort(byOldest);

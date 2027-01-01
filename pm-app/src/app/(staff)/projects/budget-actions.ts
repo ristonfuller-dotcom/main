@@ -82,7 +82,7 @@ export async function deleteCost(fd: FormData) {
   await requireStaff();
   const projectId = text(fd, "project_id")!;
   const supabase = await createClient();
-  const { error } = await supabase.from("cost_entries").delete().eq("id", text(fd, "id") ?? "").neq("source", "quickbooks");
+  const { error } = await supabase.from("cost_entries").delete().eq("id", text(fd, "id") ?? "").neq("source", "quickbooks").neq("source", "sub_invoice");
   back(projectId, error?.message);
 }
 

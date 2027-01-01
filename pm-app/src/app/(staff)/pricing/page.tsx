@@ -14,25 +14,21 @@ import {
   type JobSummary,
 } from "@/lib/cost-history";
 import { JOB_COST_TYPES, TYPE_HELP, TYPE_LABEL } from "@/lib/cost-groups";
-import { money } from "@/lib/format";
-import { saveJobFacts } from "./actions";
+import { date, money, PROJECT_STATUS_LABEL, roughDollars, wholeDollars, type ProjectStatus } from "@/lib/format";
+import { answered, ballpark, closestJobs, COUNTED, QUESTIONS } from "@/lib/ballpark";
+import { loadBallpark } from "@/lib/ballpark-load";
+import { saveCounterQuote, saveJobFacts } from "./actions";
 
-export const metadata = { title: "Cost history" };
+export const metadata = { title: "Pricing" };
 
-type SP = { type?: string; jobs?: string | string[]; expected?: string; saved?: string; error?: string };
+type SP = { type?: string; jobs?: string | string[]; expected?: string; saved?: string; deleted?: string; quote?: string; error?: string };
 
 const sfText = (v: number | null) => (v === null ? "—" : `${money(v)}/sf`);
 const whole = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
 /** Whole dollars: cents are noise when comparing jobs. */
 const dollars = (v: number) => whole.format(v);
-const STATUS_WORD: Record<string, string> = {
-  done: "Done",
-  lead: "Lead",
-  bidding: "Bidding",
-  signed: "Signed",
-  active: "Building",
-  punch_list: "Punch list",
-};
+
+const materials = QUESTIONS.flatMap((q) => (q.key === "counter_top" && q.kind === "choice" ? q.options : []));
 
 /** Dollars with $/sf under it, or just dollars when the job has no square feet. */
 function Cell({ amount, sf }: { amount: number; sf: number | null }) {
@@ -46,13 +42,20 @@ function Cell({ amount, sf }: { amount: number; sf: number | null }) {
   );
 }
 
-export default async function CostHistoryPage({ searchParams }: { searchParams: Promise<SP> }) {
+/**
+ * Pricing, all in one place: price a building, see what past jobs cost, and
+ * keep the past jobs' facts that make both sharper.
+ */
+export default async function PricingPage({ searchParams }: { searchParams: Promise<SP> }) {
   const sp = await searchParams;
   const supabase = await createClient();
   const expected = sp.expected === "1";
   const typeFilter = sp.type?.trim() || "";
   const chosenIds = sp.jobs ? [sp.jobs].flat() : [];
-  const { all } = await loadHistory(supabase, { expected });
+  const [{ all }, { buildings, past, quote }] = await Promise.all([loadHistory(supabase, { expected }), loadBallpark(supabase)]);
+  const pastIds = new Set(past.map((p) => p.job.id));
+  const ideas = buildings.filter((b) => !b.projectId || !pastIds.has(b.projectId));
+  const pastJobs = past.map((p) => p.job);
   const ofType = all.filter((j) => !typeFilter || j.buildingType === typeFilter);
   const jobs = pickJobs(all, typeFilter, chosenIds);
   const picked = new Set(jobs.map((j) => j.id));
@@ -71,35 +74,128 @@ export default async function CostHistoryPage({ searchParams }: { searchParams: 
   if (typeFilter) query.set("type", typeFilter);
   if (expected) query.set("expected", "1");
   if (narrowed) for (const j of jobs) query.append("jobs", j.id);
-  const back = `/cost-history${query.size ? `?${query}` : ""}`;
+  const back = `/pricing${query.size ? `?${query}` : ""}`;
 
+  const questions = (jobId: string) => {
+    const p = past.find((x) => x.job.id === jobId);
+    const own = buildings.find((b) => b.projectId === jobId);
+    if (!p && !own) return <span className="small muted">Needs square feet and costs</span>;
+    return (
+      <>
+        <Link className="btn small" href={own ? `/pricing/${own.id}#questions` : `/pricing/new?job=${jobId}`}>
+          {own ? "Change answers" : "Answer"}
+        </Link>{" "}
+        <span className="small muted">
+          {answered(p?.facts ?? own!.facts)} of {COUNTED.length}
+        </span>
+      </>
+    );
+  };
   const groupsShown = JOB_COST_TYPES.filter((g) => jobs.some((j) => j.byType[g]));
 
   return (
     <>
       <div className="page-head">
         <div>
-          <h1>Cost history</h1>
+          <h1>Pricing</h1>
           <p className="muted small" style={{ margin: "0.25rem 0 0" }}>
-            What your jobs really cost, per square foot, by cost type and by trade. Use it to price the next job.
+            Price a new building from what your past jobs really cost.
           </p>
         </div>
-        <div className="row">
-          <a className="btn" href={`/exports/cost-history${query.size ? `?${query}` : ""}`}>
-            Download for Excel
-          </a>
-          <Link className="btn" href="/ballpark">
-            Ballpark a building
-          </Link>
-          <Link className="btn" href="/bid-helper">
-            Bid helper
-          </Link>
-        </div>
+        <Link className="btn primary" href="/pricing/new">
+          Price a building
+        </Link>
       </div>
       {sp.error ? <p className="error">{sp.error}</p> : null}
       {sp.saved ? <p className="success">Saved.</p> : null}
+      {sp.deleted ? <p className="success">Deleted.</p> : null}
+      {sp.quote ? <p className="success">Countertop price saved.</p> : null}
 
-      <form className="card stack" method="get">
+      <h2>Buildings you&apos;re pricing</h2>
+      {ideas.length ? (
+        <div className="card table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Building</th>
+                <th className="right">Square feet</th>
+                <th className="right">Construction ballpark</th>
+                <th className="right">Per sq ft</th>
+              </tr>
+            </thead>
+            <tbody>
+              {ideas.map((b) => {
+                const from = closestJobs(pastJobs, b.facts.building_type).jobs;
+                const r = ballpark(b.facts, past.filter((p) => from.includes(p.job)), 0, quote);
+                return (
+                  <tr key={b.id}>
+                    <td>
+                      <Link href={`/pricing/${b.id}`}>{b.name}</Link>
+                      <div className="small muted">{[b.facts.building_type, b.facts.style].filter(Boolean).join(", ")}</div>
+                    </td>
+                    <td className="right">{b.facts.square_feet ? Number(b.facts.square_feet).toLocaleString("en-US") : "—"}</td>
+                    <td className="right">
+                      <strong>{r.construction ? roughDollars(r.construction) : "—"}</strong>
+                    </td>
+                    <td className="right">{r.perSf ? wholeDollars(r.perSf) : "—"}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <p className="card">No buildings yet. Press Price a building to do your first one.</p>
+      )}
+
+      <details className="card" open={!!sp.quote}>
+        <summary>{quote ? `Countertops: ${quote.supplier} quote, ${wholeDollars(quote.sfPrice)} a sq ft${quote.quotedOn ? `, ${date(quote.quotedOn)}` : ""}` : "Have a countertop quote? Add it"}</summary>
+        <p className="small muted">New buildings use it instead of what past jobs paid for countertops.</p>
+        <form action={saveCounterQuote} className="stack" style={{ marginTop: "0.75rem" }}>
+          <div className="form-grid">
+            <label>
+              Who quoted it?
+              <input name="supplier" required maxLength={120} defaultValue={quote?.supplier ?? ""} />
+            </label>
+            <label>
+              Date of the quote
+              <input name="quoted_on" type="date" defaultValue={quote?.quotedOn ?? ""} />
+            </label>
+            <label>
+              Material
+              <select name="material" defaultValue={quote?.material ?? ""}>
+                <option value="">Not sure</option>
+                {materials.map((m) => (
+                  <option key={m}>{m}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Price per square foot of top
+              <input name="sf_price" inputMode="decimal" required defaultValue={quote?.sfPrice ?? ""} />
+            </label>
+            <label>
+              Square feet in the kitchen they quoted, island included
+              <input name="kitchen_sf" inputMode="decimal" required defaultValue={quote?.kitchenSf ?? ""} />
+            </label>
+            <label>
+              Each sink cutout
+              <input name="sink_price" inputMode="decimal" defaultValue={quote?.sinkPrice ?? ""} placeholder="0" />
+            </label>
+          </div>
+          <div>
+            <button className="btn primary">Save</button>
+          </div>
+        </form>
+      </details>
+
+      <div className="page-head" id="costs">
+        <h2 style={{ marginBottom: 0 }}>What past jobs cost</h2>
+        <a className="btn" href={`/exports/cost-history${query.size ? `?${query}` : ""}`}>
+          Download for Excel
+        </a>
+      </div>
+      <form className="card stack" method="get" action="/pricing#costs">
         <div className="form-grid">
           <label>
             Building type
@@ -147,7 +243,7 @@ export default async function CostHistoryPage({ searchParams }: { searchParams: 
               {noSf.length ? (
                 <div>
                   No square feet yet, so left out of the $/sf averages: {noSf.map((j) => j.name).join(", ")}. Add it in{" "}
-                  <a href="#facts">Building type and size</a> below.
+                  <a href="#past">Your past jobs</a> below.
                 </div>
               ) : null}
               {building.length ? (
@@ -162,7 +258,7 @@ export default async function CostHistoryPage({ searchParams }: { searchParams: 
             </div>
           ) : null}
 
-          <h2>Average by building type</h2>
+          <h3>Average by building type</h3>
           <p className="muted small" style={{ marginTop: 0 }}>
             All dollars ÷ all square feet of the jobs of that type, so a big job counts more than a small one.
           </p>
@@ -206,7 +302,7 @@ export default async function CostHistoryPage({ searchParams }: { searchParams: 
             </table>
           </div>
 
-          <h2>Jobs side by side</h2>
+          <h3>Jobs side by side</h3>
           <p className="muted small" style={{ marginTop: 0 }}>
             $/sf on top, dollars under it. Build cost is every job cost: rows marked Not job cost (rental operations) are left out.
           </p>
@@ -227,7 +323,7 @@ export default async function CostHistoryPage({ searchParams }: { searchParams: 
                   <td>Building type</td>
                   {jobs.map((j) => (
                     <td key={j.id} className="right small">
-                      {j.buildingType === NO_TYPE ? <a href="#facts">Add</a> : j.buildingType}
+                      {j.buildingType === NO_TYPE ? <a href="#past">Add</a> : j.buildingType}
                     </td>
                   ))}
                 </tr>
@@ -235,7 +331,7 @@ export default async function CostHistoryPage({ searchParams }: { searchParams: 
                   <td>Status</td>
                   {jobs.map((j) => (
                     <td key={j.id} className="right small">
-                      {STATUS_WORD[j.status] ?? j.status}
+                      {PROJECT_STATUS_LABEL[j.status as ProjectStatus] ?? j.status}
                     </td>
                   ))}
                 </tr>
@@ -243,7 +339,7 @@ export default async function CostHistoryPage({ searchParams }: { searchParams: 
                   <td>Square feet</td>
                   {jobs.map((j) => (
                     <td key={j.id} className="right">
-                      {j.squareFeet ? j.squareFeet.toLocaleString("en-US") : <a href="#facts">Add</a>}
+                      {j.squareFeet ? j.squareFeet.toLocaleString("en-US") : <a href="#past">Add</a>}
                     </td>
                   ))}
                 </tr>
@@ -293,7 +389,7 @@ export default async function CostHistoryPage({ searchParams }: { searchParams: 
             </table>
           </div>
 
-          <h2>By trade</h2>
+          <h3>By trade</h3>
           <p className="muted small" style={{ marginTop: 0 }}>
             Hard and soft costs only, grouped by trade. The average leaves out jobs that didn&apos;t have that trade, so one job
             without a well doesn&apos;t pull the well price down.
@@ -381,10 +477,10 @@ export default async function CostHistoryPage({ searchParams }: { searchParams: 
         </>
       )}
 
-      <h2 id="facts">Building type and size</h2>
+      <h2 id="past">Your past jobs</h2>
       <p className="muted small" style={{ marginTop: 0 }}>
-        Optional. Square feet is only needed for $/sf; jobs without it still show their dollars. Type any building type that
-        isn&apos;t on the list.
+        Square feet is what $/sf and new buildings are priced from. Answer the questions too, and a new building is also priced by things like bathrooms and
+        feet of countertop.
       </p>
       <datalist id="building-types">
         {typeChoices.map((t) => (
@@ -397,6 +493,7 @@ export default async function CostHistoryPage({ searchParams }: { searchParams: 
             <tr>
               <th>Job</th>
               <th>Building type, square feet, units</th>
+              <th>Questions</th>
             </tr>
           </thead>
           <tbody>
@@ -433,6 +530,7 @@ export default async function CostHistoryPage({ searchParams }: { searchParams: 
                     <button className="btn">Save</button>
                   </form>
                 </td>
+                <td className="nowrap">{questions(j.id)}</td>
               </tr>
             ))}
           </tbody>

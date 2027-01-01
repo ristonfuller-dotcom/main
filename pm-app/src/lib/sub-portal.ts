@@ -3,9 +3,10 @@ import { cache } from "react";
 import { requireSub } from "./auth";
 import { createClient } from "./supabase/server";
 import { paperworkStatus } from "./sub-paperwork";
-import { todayLocal } from "./format";
+import { money, todayLocal } from "./format";
 import { ledger, needsSignature, waiversToSign, type ChangeToAnswer, type ExtraRequest, type SubInvoice, type Subcontract } from "./subs";
 import type { SubPaySetup } from "./ach";
+import { lastSubSigner } from "./signature";
 
 export type PortalScope = { id: string; project_id: string; title: string; bid_due: string | null; status: string };
 export type PortalBid = { scope_id: string; amount: number; status: string };
@@ -19,9 +20,9 @@ export type PortalTodo = { id: string; project_id: string; kind: string; title: 
 export const loadPortal = cache(async () => {
   const me = await requireSub();
   const supabase = await createClient();
-  const [{ data: sub }, paper, { data: scopes }, { data: bids }, { data: invites }, { data: contracts }, { data: invoices }, { data: jobs }, { data: tasks }, { data: todos }, { data: asks }, { data: askFiles }, { data: company }, { data: changes }] =
+  const [{ data: sub }, paper, { data: scopes }, { data: bids }, { data: invites }, { data: contracts }, { data: invoices }, { data: jobs }, { data: tasks }, { data: todos }, { data: asks }, { data: askFiles }, { data: company }, { data: changes }, { data: madeOut }, signer] =
     await Promise.all([
-      supabase.from("subs").select("name, legal_name, email, pay_method, pay_email, ach_status").eq("id", me.sub_id).maybeSingle(),
+      supabase.from("subs").select("name, legal_name, license_no, license_not_needed, email, pay_method, pay_email, ach_status").eq("id", me.sub_id).maybeSingle(),
       paperworkStatus(supabase, me.sub_id),
       supabase.from("scopes").select("id, project_id, title, bid_due, status").order("bid_due"),
       supabase.from("sub_bids").select("scope_id, amount, status"),
@@ -33,8 +34,10 @@ export const loadPortal = cache(async () => {
       supabase.from("todos").select("id, project_id, kind, title, location, due_date, done_at, owner_note").is("done_at", null).order("due_date"),
       supabase.from("sub_extra_requests").select("*").neq("status", "withdrawn").order("created_at", { ascending: false }),
       supabase.from("documents").select("id, file_name, extra_request_id").not("extra_request_id", "is", null),
-      supabase.from("company_settings").select("name, phone, email").maybeSingle(),
+      supabase.from("company_settings").select("name, phone, email, supplier_waiver_min").maybeSingle(),
       supabase.rpc("sub_changes_to_answer"),
+      supabase.rpc("sub_invoice_to"),
+      lastSubSigner(supabase, me.sub_id),
     ]);
   const cs = (contracts ?? []) as Subcontract[];
   // Won = a contract, or a bid picked while the office still fills the contract in.
@@ -109,8 +112,15 @@ export const loadPortal = cache(async () => {
     askFiles: (askFiles ?? []) as { id: string; file_name: string; extra_request_id: string }[],
     /** Changes to a signed contract that need their yes or no. */
     changes: (changes ?? []) as ChangeToAnswer[],
-    /** They have work with us but never gave their legal name and registration. */
-    needsRegistration: cs.length > 0 && !sub?.legal_name,
+    /** First time in: they haven't given their legal name yet. */
+    needsSignUp: !sub?.legal_name,
+    /** They said they'd add their registration number later. */
+    needsRegistration: !!sub?.legal_name && !sub.license_no && !sub.license_not_needed,
+    /** For the invoice form: who signed last, and when a supplier has to be listed. */
+    signer,
+    supplierMin: money(Number(company?.supplier_waiver_min ?? 5000)),
+    /** Who an invoice on this job is made out to. */
+    invoiceTo: new Map(((madeOut ?? []) as { project_id: string; property_owner: string | null; address: string | null; waiver_ready: boolean }[]).map((j) => [j.project_id, { owner: j.property_owner, address: j.address, waiverReady: j.waiver_ready }])),
     waivers,
     rejected,
     totals: ledger(cs, inv),
@@ -118,6 +128,9 @@ export const loadPortal = cache(async () => {
     todos: (todos ?? []) as PortalTodo[],
   };
 });
+
+/** A job the office hasn't filled in yet. */
+export const NO_PROPERTY = { owner: null, address: null, waiverReady: false };
 
 /** Days from today to a date (negative = past). */
 export function daysUntil(d: string, today: string): number {

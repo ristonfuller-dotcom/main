@@ -20,12 +20,15 @@ function finish(error?: { message: string } | null, missing = false): Result {
 }
 
 /** One item per line, on a job or under a main task. */
-export async function addItems(input: { text: string; projectId?: string | null; parentId?: string | null; day?: string | null }): Promise<Result> {
+export async function addItems(input: { text: string; projectId?: string | null; parentId?: string | null; day?: string | null; subId?: string | null }): Promise<Result> {
   await requireStaff();
   const lines = String(input.text ?? "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean).slice(0, 100);
   if (!lines.length) return { error: "Type something to add." };
   const supabase = await createClient();
   const parent = input.parentId || null;
+  const sub = (!parent && input.subId) || null;
+  if (sub && !input.projectId) return { error: "Pick the job, so the sub knows which one it's for." };
+  const day = input.day && DAY.test(input.day) ? input.day : null;
   // No job picked: if the text names one job ("Bills for hyer"), put it on that job, like the Today page.
   const guess = !parent && !input.projectId;
   const { data: jobs } = guess ? await supabase.from("projects").select("id, name, status") : { data: [] };
@@ -39,7 +42,9 @@ export async function addItems(input: { text: string; projectId?: string | null;
       kind: "todo",
       parent_id: parent,
       project_id: parent ? null : input.projectId || guessJob(title, open)?.id || null,
-      planned_for: input.day && DAY.test(input.day) ? input.day : null,
+      assigned_sub_id: sub,
+      // A sub gets a due date. Our own items get the day we plan to do them.
+      ...(sub ? { due_date: day } : { planned_for: day }),
     })),
   );
   return finish(error);

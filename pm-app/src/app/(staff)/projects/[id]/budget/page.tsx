@@ -620,6 +620,9 @@ function CostTable({ costs, formId, projectId }: { costs: Cost[]; formId: string
                   </form>
                 ) : c.source === "quickbooks" && c.qbo_key ? (
                   <a className="small" href={qboLink(c.qbo_key)} target="_blank" rel="noreferrer">QuickBooks</a>
+                ) : c.source === "sub_invoice" ? (
+                  // It's the cost of an approved bill: only the bill itself can take it back.
+                  <Link className="small" href="/bills">Sub bill</Link>
                 ) : (
                   <details>
                     <summary className="small muted">Imported</summary>

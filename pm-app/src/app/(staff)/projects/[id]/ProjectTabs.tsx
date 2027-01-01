@@ -19,7 +19,8 @@ export async function ProjectTabs({ id, active }: { id: string; active: Tab }) {
       {tab("budget", `/projects/${id}/budget`, "Budget and costs")}
       {tab("schedule", `/projects/${id}/schedule`, "Schedule")}
       {tab("logs", `/projects/${id}/logs`, "Daily logs")}
-      {tab("todos", `/projects/${id}/todos`, "To-dos and punch")}
+      <Link href={`/list?job=${id}`} className="btn small">To-dos</Link>
+      {tab("todos", `/projects/${id}/todos`, "Punch list")}
       {tab("draws", `/projects/${id}/draws`, "Draws")}
       {tab("warranty", `/projects/${id}/warranty`, "Warranty")}
       {clients && tab("owner", `/projects/${id}/owner`, "Owner portal")}

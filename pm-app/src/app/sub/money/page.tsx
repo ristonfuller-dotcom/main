@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { date, money } from "@/lib/format";
 import { INVOICE_BADGE, INVOICE_STATUS_LABEL } from "@/lib/subs";
-import { loadPortal } from "@/lib/sub-portal";
+import { loadPortal, NO_PROPERTY } from "@/lib/sub-portal";
 import { docsForInvoices } from "@/lib/files";
 import { DocLinks } from "@/components/DocLinks";
 import { WaiversNeeded } from "@/components/WaiversNeeded";
@@ -24,7 +24,8 @@ export default async function SubMoneyPage({ searchParams }: { searchParams: Pro
     <>
       <h1>Money</h1>
       {error && <p className="error">{error}</p>}
-      {sent && <p className="success">Invoice sent. Now sign the lien waiver we filled in from it (just below) so it can be paid.</p>}
+      {sent === "signed" && <p className="success">Invoice sent and its lien waiver signed. We emailed you a copy. You&apos;ll see it change to Approved, then Paid.</p>}
+      {sent === "1" && <p className="success">Invoice sent. If there&apos;s a lien waiver just below, sign it so the invoice can be paid.</p>}
       {waiver && <p className="success">Thanks, the lien waiver is in. Signed here? We emailed you a link to your copy.</p>}
       {asked && <p className="success">Request sent. You&apos;ll get an email with the answer.</p>}
       {back && <p className="success">Taken back. Nobody will act on it.</p>}
@@ -39,7 +40,7 @@ export default async function SubMoneyPage({ searchParams }: { searchParams: Pro
         <div className="stat"><div className="label">Left to bill</div><div className="value">{money(t.remaining)}</div></div>
       </div>
 
-      <WaiversNeeded invoices={p.invoices} back="/sub/money" today={p.today} action={sendWaiver} signAction={signWaiver} supplierAction={sendSupplierWaiver} titles={p.contractTitle} />
+      <WaiversNeeded invoices={p.invoices} back="/sub/money" today={p.today} action={sendWaiver} signAction={signWaiver} supplierAction={sendSupplierWaiver} titles={p.contractTitle} signer={p.signer} />
 
       <section className="card stack" id="invoice">
         <h2 style={{ margin: 0 }}>Send an invoice</h2>
@@ -54,7 +55,7 @@ export default async function SubMoneyPage({ searchParams }: { searchParams: Pro
             {p.toSign.length ? "Sign your contract first (see Home), then you can bill against it." : "Nothing to bill right now. You can bill once you have a signed contract."}
           </p>
         ) : (
-          <SendInvoiceForm contracts={p.signed.map(({ c, left }) => ({ id: c.id, label: `${p.jobName.get(c.project_id)}: ${c.title}`, left }))} back="/sub/money" />
+          <SendInvoiceForm contracts={p.signed.map(({ c, left }) => ({ id: c.id, label: `${p.jobName.get(c.project_id)}: ${c.title}`, left, ...(p.invoiceTo.get(c.project_id) ?? NO_PROPERTY) }))} back="/sub/money" min={p.supplierMin} signer={p.signer} />
         )}
       </section>
 
