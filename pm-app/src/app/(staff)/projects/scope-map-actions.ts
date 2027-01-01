@@ -33,7 +33,7 @@ export async function setItemOwner(fd: FormData) {
   go(projectId, { ok: `Saved: handled by ${who}.` });
 }
 
-/** Put an often-missed item on one package's checklist, so the subs bidding it answer it. */
+/** Put an often-missed item on one package's scope, so the subs bidding it price it. */
 export async function addMissedItem(fd: FormData) {
   await requireStaff();
   const projectId = text(fd, "project_id")!;
@@ -47,5 +47,5 @@ export async function addMissedItem(fd: FormData) {
   const { error } = await supabase.from("scope_items").insert({ scope_id: scopeId, label, sort: Number(last?.[0]?.sort ?? -1) + 1 });
   if (error) go(projectId, { error: error.message });
   revalidatePath(`/projects/${projectId}/scopes/${scopeId}`);
-  go(projectId, { ok: `Added "${label}" to ${scope!.title as string}. Subs who already bid haven't answered it yet.` });
+  go(projectId, { ok: `Added "${label}" to ${scope!.title as string}. Subs who already bid haven't priced it, so let them know.` });
 }

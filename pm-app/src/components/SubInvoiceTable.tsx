@@ -349,7 +349,7 @@ function SupplierList({ suppliers, hidden, open }: { suppliers?: SupplierWaiver[
               <summary>no waiver yet</summary>
               <form action={supplierWaiver} className="stack" style={{ marginTop: 4, minWidth: 200 }}>
                 {hidden}
-                <input type="hidden" name="id" value={s.id} />
+                <input type="hidden" name="supplier_id" value={s.id} />
                 <input type="file" name="waiver_file" accept="application/pdf,image/jpeg,image/png" aria-label={`Waiver from ${s.name}`} />
                 <div className="row">
                   <button className="btn small">Save</button>

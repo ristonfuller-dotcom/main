@@ -22,7 +22,7 @@ const WHY: Record<ItemState, string> = {
   gap: "It's on an awarded package, and no awarded sub has it in their price.",
   double: "More than one awarded sub has it in their price. Make sure you don't pay for it twice.",
   extra: "Only priced as an extra. Check whether you accepted that price, or someone else has it.",
-  unanswered: "The awarded sub never answered this item. Ask them.",
+  unanswered: "The awarded sub's bid doesn't say. Ask them.",
   open: "No package with this item is awarded yet.",
   handled: "",
   owned: "",
@@ -35,7 +35,7 @@ function What({ r }: { r: MapRow }) {
   if (r.carriedBy.length) parts.push(`In the price: ${names(r.carriedBy)}`);
   if (r.pricedBy.length) parts.push(`Priced extra: ${r.pricedBy.map((x) => `${x.sub} ${x.amount != null ? money(x.amount) : ""}`.trim()).join(", ")}`);
   if (r.leftOutBy.length) parts.push(`Left out: ${names(r.leftOutBy)}`);
-  if (r.unansweredBy.length) parts.push(`No answer: ${names(r.unansweredBy)}`);
+  if (r.unansweredBy.length) parts.push(`Doesn't say: ${names(r.unansweredBy)}`);
   if (!parts.length) parts.push(`On ${r.packages.join(", ")}`);
   return (
     <div className="small">
@@ -153,7 +153,7 @@ export default async function ScopeMapPage({
         <div>
           <h1>Who owns it</h1>
           <p className="muted small" style={{ margin: "0.25rem 0 0" }}>
-            Every item on this job&apos;s bid checklists and which awarded sub has it in their price. Red is a gap between trades, gold may be paid twice.
+            Every line of this job&apos;s bid scopes and which awarded sub has it in their price. Red is a gap between trades, gold may be paid twice.
           </p>
         </div>
       </div>
@@ -164,7 +164,7 @@ export default async function ScopeMapPage({
       {scopes.length === 0 ? (
         <div className="card">
           <p style={{ margin: 0 }}>
-            No bid packages yet. <Link href={`/projects/${id}/scopes`}>Add the trades on the Bids page</Link>, and their checklists show up here.
+            No bid packages yet. <Link href={`/projects/${id}/scopes`}>Add the trades on the Bids page</Link>, and their scopes show up here.
           </p>
         </div>
       ) : (
@@ -173,7 +173,7 @@ export default async function ScopeMapPage({
             <div className="stat"><div className="label">Nobody owns it</div><div className="value" style={{ color: count("gap") ? "var(--bad)" : undefined }}>{count("gap")}</div></div>
             <div className="stat"><div className="label">Two subs carry it</div><div className="value">{count("double")}</div></div>
             <div className="stat"><div className="label">Only priced extra</div><div className="value">{count("extra")}</div></div>
-            <div className="stat"><div className="label">Not answered</div><div className="value">{count("unanswered")}</div></div>
+            <div className="stat"><div className="label">Ask the sub</div><div className="value">{count("unanswered")}</div></div>
             <div className="stat"><div className="label">Not awarded yet</div><div className="value">{count("open")}</div></div>
             <div className="stat"><div className="label">Owned or handled</div><div className="value">{count("owned") + count("handled")}</div></div>
           </div>
@@ -188,6 +188,14 @@ export default async function ScopeMapPage({
 
           <h2>Look at these first</h2>
           <section className="card table-wrap">
+            {awards.some((a) => a.exclusions) && (
+              <div className="notice small" style={{ marginBottom: "0.75rem" }}>
+                <strong>What the awarded bids say they leave out.</strong> Make sure someone has each one.
+                {awards.filter((a) => a.exclusions).map((a) => (
+                  <div key={`${a.scope_id}:${a.sub_id}`} style={{ whiteSpace: "pre-wrap", marginTop: 6 }}><strong>{a.sub}:</strong> {a.exclusions}</div>
+                ))}
+              </div>
+            )}
             {problems.length === 0 ? (
               <p className="muted" style={{ margin: 0 }}>No gaps or doubles on the awarded packages.</p>
             ) : (
@@ -208,7 +216,7 @@ export default async function ScopeMapPage({
                     <tr>
                       <th>Item</th>
                       <th>Usually</th>
-                      <th>Add to a package&apos;s checklist</th>
+                      <th>Add to a package&apos;s scope</th>
                     </tr>
                   </thead>
                   <tbody>

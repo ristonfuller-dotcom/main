@@ -1,13 +1,18 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { namesLine } from "@/lib/scope-map";
 import { createClient } from "@/lib/supabase/server";
 import { date, money, todayLocal } from "@/lib/format";
 import { BID_STATUS_LABEL, SCOPE_BADGE, SCOPE_STATUS_LABEL } from "@/lib/subs";
-import { tradeMatches } from "@/lib/trades";
+import { PROVIDE_IDEAS, isOldStock, subIdeas, tradeMatches } from "@/lib/trades";
+import { readScopeText, sameLines, startingScope } from "@/lib/scope-start";
+import { loadEarlierPackages } from "@/lib/bid-package";
 import { growthOf, inviteHint, loadScorecardData, scorecards } from "@/lib/scorecard";
-import { awardBid, deleteScope, saveInvites, saveScope, setScopeStatus } from "../../../../subs/actions";
-import { deleteBidDoc, enterBidWithFile, inviteTrade, uploadBidDocs } from "../../../bid-actions";
-import { BidLeveling, ChecklistEditor, InviteTracker, type InviteRow } from "@/components/BidFollowUp";
+import { awardBid, deleteScope, saveInvites, setScopeStatus } from "../../../../subs/actions";
+import { deleteBidDoc, enterBidWithFile, inviteTrade, savePackage, uploadBidDocs } from "../../../bid-actions";
+import { BidLeveling, InviteTracker, type InviteRow } from "@/components/BidFollowUp";
+import { ScopeEditor } from "@/components/ScopeEditor";
+import { ScopeSheet } from "@/components/ScopeSheet";
 import { PastCosts } from "@/components/PastCosts";
 import { pastCosts } from "@/lib/plan-history";
 import { loadPastCosts } from "@/lib/plan-history-load";
@@ -43,7 +48,7 @@ export default async function ScopePage({
     supabase.from("documents").select("id, file_name, sub_bid_id").eq("project_id", id).eq("doc_kind", "bid_doc").is("scope_id", null).order("created_at"),
   ]);
   const bids = (bidRows ?? []) as Bid[];
-  const [{ data: bidDocs }, { data: itemRows }, { data: answerRows }, { data: mailRows }, { data: contractRows }, scData, pastJobs] = await Promise.all([
+  const [{ data: bidDocs }, { data: itemRows }, { data: answerRows }, { data: mailRows }, { data: contractRows }, scData, pastJobs, earlier] = await Promise.all([
     bids.length
       ? supabase.from("documents").select("id, file_name, sub_bid_id").in("sub_bid_id", bids.map((b) => b.id))
       : Promise.resolve({ data: [] as Doc[] }),
@@ -56,6 +61,7 @@ export default async function ScopePage({
     loadScorecardData(supabase),
     // To hold the bids against. A draft has none yet.
     scope.status === "draft" ? Promise.resolve([]) : loadPastCosts(supabase, id),
+    scope.status === "draft" ? loadEarlierPackages(supabase, id) : Promise.resolve([]),
   ]);
   const cards = new Map(scorecards(scData, todayLocal(), todayLocal(30)).map((c) => [c.sub.id, c]));
   const items = (itemRows ?? []) as ChecklistItem[];
@@ -88,6 +94,13 @@ export default async function ScopePage({
       <input type="hidden" name="id" value={scopeId} />
     </>
   );
+  // Not "id": a field with that name hides the form's own id, and React then drops which button was pressed.
+  const saveIds = (
+    <>
+      <input type="hidden" name="project_id" value={id} />
+      <input type="hidden" name="scope_id" value={scopeId} />
+    </>
+  );
   const statusButton = (to: string, label: string, primary = false) => (
     <form action={setScopeStatus}>
       {hidden}
@@ -101,7 +114,9 @@ export default async function ScopePage({
         {list.map((d) => (
           <li key={d.id}>
             <a href={`/files/${d.id}`} target="_blank" rel="noopener noreferrer">📄 {d.file_name}</a>
-            {removable && (
+            {/* On a draft it's all one form, so adding or removing a file never loses what's typed in the scope. */}
+            {removable && draft && <button className="btn small danger" name="remove_doc" value={d.id} aria-label={`Remove ${d.file_name}`}>×</button>}
+            {removable && !draft && (
               <form action={deleteBidDoc} style={{ display: "inline" }}>
                 <input type="hidden" name="project_id" value={id} /><input type="hidden" name="scope_id" value={scopeId} /><input type="hidden" name="doc_id" value={d.id} />
                 <button className="btn small danger" aria-label="Remove file">×</button>
@@ -111,6 +126,15 @@ export default async function ScopePage({
         ))}
       </ul>
     ) : null;
+  const alreadySent = (invites ?? []).filter((i) => i.sent_at);
+  const { notes, provided } = readScopeText(scope.description as string | null);
+  const lines1 = items.filter((i) => !i.is_alternate).map((i) => i.label);
+  const start = draft ? startingScope(trade ?? (scope.title as string), earlier) : null;
+  // Only worth offering when it came from a job, or to clear out the list the app used to fill in by itself.
+  const offer = start && (start.from || isOldStock(lines1)) && !(sameLines(lines1, start.lines) && sameLines(provided, start.provided)) ? start : null;
+  const pdf = `/exports/scope/${scopeId}`;
+
+  const sentTo = new Map(alreadySent.map((i) => [i.sub_id as string, i.sent_at as string]));
   const inviteBox = (s: { id: unknown; name: unknown; trade: unknown; email: unknown }) => (
     <label key={s.id as string} className="check small" style={{ minWidth: 220 }}>
       <input type="checkbox" name="sub_ids" value={s.id as string} defaultChecked={invited.has(s.id as string)} />
@@ -118,11 +142,82 @@ export default async function ScopePage({
         {s.name as string}
         {s.trade ? <span className="muted"> ({s.trade as string})</span> : null}
         {!s.email ? <span className="muted"> · no email</span> : null}
+        {sentTo.has(s.id as string) ? <span className="good-text"> · sent {date(sentTo.get(s.id as string))}</span> : null}
         {cards.get(s.id as string) && inviteHint(cards.get(s.id as string)!) ? (
           <span className="muted" style={{ display: "block" }} title="From their scorecard">{inviteHint(cards.get(s.id as string)!)}</span>
         ) : null}
       </span>
     </label>
+  );
+
+  const filePick = (
+    <>
+      <input type="file" name="files" multiple accept="application/pdf,image/jpeg,image/png" aria-label="Plans and files" />
+      <label className="check small"><input type="checkbox" name="only_this" /> Only this trade sees it</label>
+    </>
+  );
+  const plansCard = (
+    <>
+      {(jobDocs ?? []).length === 0 ? (
+        <p className="error" style={{ margin: 0 }}><strong>No plans on this job yet.</strong> Subs would get the scope with no drawings.</p>
+      ) : (
+        <>
+          <div className="small muted">These go with every trade on this job by themselves:</div>
+          {docList((jobDocs ?? []) as Doc[], false)}
+        </>
+      )}
+      {(pkgDocs ?? []).length > 0 && (
+        <>
+          <div className="small muted">Only for this trade:</div>
+          {docList((pkgDocs ?? []) as Doc[], true)}
+        </>
+      )}
+      <details open={(jobDocs ?? []).length === 0}>
+        <summary className="small">{(jobDocs ?? []).length ? "Add another file" : "Add the plans"}</summary>
+        {draft ? (
+          <div className="row" style={{ marginTop: "0.5rem" }}>
+            {filePick}
+            <button className="btn small" name="next" value="stay">Upload</button>
+          </div>
+        ) : (
+          <form action={uploadBidDocs} className="row" style={{ marginTop: "0.5rem" }}>
+            <input type="hidden" name="project_id" value={id} /><input type="hidden" name="scope_id" value={scopeId} />
+            {filePick}
+            <button className="btn small">Upload</button>
+          </form>
+        )}
+      </details>
+    </>
+  );
+  const editor = (
+    <ScopeEditor
+      key={`${scope.updated_at as string}`}
+      lines={lines1}
+      provided={provided}
+      notes={notes}
+      alternates={items.filter((i) => i.is_alternate).map((i) => i.label)}
+      ideas={subIdeas(trade ?? (scope.title as string))}
+      provideIdeas={PROVIDE_IDEAS}
+      start={offer}
+    />
+  );
+  const nameFields = (
+    <details>
+      <summary className="small">Name, trade and budget line</summary>
+      <div className="form-grid" style={{ marginTop: "0.5rem" }}>
+        <label>Name<input name="title" required defaultValue={scope.title as string} /></label>
+        <label>Trade<input name="trade" defaultValue={trade ?? ""} placeholder="e.g. Plumbing" /></label>
+        <label>
+          Budget line
+          <select name="budget_line_id" defaultValue={(scope.budget_line_id as string) ?? ""}>
+            <option value="">Match by trade when awarded</option>
+            {(lines ?? []).map((l) => (
+              <option key={l.id as string} value={l.id as string}>{(l.category as string) || (l.name as string)}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+    </details>
   );
 
   return (
@@ -142,104 +237,69 @@ export default async function ScopePage({
           </div>
         </div>
         <div className="row">
-          {status === "draft" && <Link className="btn primary" href={`/projects/${id}/scopes/send?pick=${scopeId}`}>Review and send</Link>}
           {status === "bidding" && statusButton("draft", "Pull back to draft")}
           {status === "awarded" && statusButton("closed", "Close package")}
         </div>
       </div>
       {error && <p className="error">{error}</p>}
       {ok && <p className="success">{ok}</p>}
-      {status === "draft" && (
+      {draft && (
         <p className="notice">
-          <strong>Draft: only you can see this.</strong> Fill it out in the steps below and press Save on each part. Nothing goes to subs until you
-          press <strong>Review and send</strong> and confirm.
+          {alreadySent.length > 0 ? (
+            <><strong>You pulled this back.</strong> Already sent to {alreadySent.map((i) => `${subName.get(i.sub_id as string)} on ${date(i.sent_at as string)}`).join(", ")}. They can&apos;t see it until you send it again.</>
+          ) : (
+            <><strong>Not sent.</strong> Only you can see this.</>
+          )}
         </p>
       )}
 
       {draft ? (
         <>
-        <details className="card" open={draft || (open && !scope.description)}>
-          <summary>{draft ? <strong>1. What&apos;s included and due date</strong> : "Package details (what\u2019s included, due date)"}</summary>
-          <form action={saveScope} className="stack" style={{ marginTop: "0.75rem" }}>
-            {hidden}
-            <div className="form-grid">
-              <label>Name<input name="title" required defaultValue={scope.title as string} /></label>
-              <label>Trade<input name="trade" defaultValue={trade ?? ""} placeholder="e.g. Plumbing" /></label>
-              <label>Bids due<input name="bid_due" type="date" defaultValue={(scope.bid_due as string) ?? ""} /></label>
-              <label>
-                Budget line (optional)
-                <select name="budget_line_id" defaultValue={(scope.budget_line_id as string) ?? ""} disabled={!open}>
-                  <option value="">Match by trade when awarded</option>
-                  {(lines ?? []).map((l) => (
-                    <option key={l.id as string} value={l.id as string}>{(l.category as string) || (l.name as string)}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="wide">
-                What&apos;s included (subs see this)
-                <textarea name="description" defaultValue={(scope.description as string) ?? ""} style={{ minHeight: "6rem" }} />
-              </label>
-            </div>
-            {!open && <input type="hidden" name="budget_line_id" value={(scope.budget_line_id as string) ?? ""} />}
-            <div><button className="btn primary">Save</button></div>
-          </form>
-        </details>
-        <details className="card" open>
-          <summary><strong>1b. Scope checklist</strong> <span className="small muted">({items.length} item{items.length === 1 ? "" : "s"})</span></summary>
-          <div style={{ marginTop: "0.75rem" }}>
-            <ChecklistEditor projectId={id} scopeId={scopeId} items={items} hasBids={bids.length > 0} open={open} />
-          </div>
-        </details>
-        <div className="grid-2">
+        <form action={savePackage} className="stack" style={{ gap: 0 }}>
+          {/* What pressing Enter in a box does: a plain save, not the first button on the page. */}
+          <button className="enter-saves" tabIndex={-1} aria-hidden="true">Save</button>
           <section className="card stack">
-            <h2 style={{ margin: 0 }}>{draft ? "2. Scope of work and plans" : "Files subs see"}</h2>
-            <div className="small muted">Your scope of work (SOW) or scope sheet for this trade. Only subs on this package see it:</div>
-            {docList((pkgDocs ?? []) as Doc[], true) ?? <p className="small muted" style={{ margin: 0 }}>None.</p>}
-            <form action={uploadBidDocs} className="row">
-              <input type="hidden" name="project_id" value={id} /><input type="hidden" name="scope_id" value={scopeId} />
-              <input type="file" name="files" multiple accept="application/pdf,image/jpeg,image/png" aria-label="Files for this package" />
-              <button className="btn small">Upload</button>
-            </form>
-            <div className="small muted">Plus the whole job&apos;s plans{(jobDocs ?? []).length ? ":" : " (none uploaded yet)."}</div>
-            {docList((jobDocs ?? []) as Doc[], false)}
-            <Link className="small" href={`/projects/${id}/scopes`}>Add plans for the whole job</Link>
+            <h2 style={{ margin: 0 }}>1. Plans</h2>
+            {plansCard}
           </section>
-
+          {saveIds}
+          <input type="hidden" name="with_invites" value="1" />
           <section className="card stack">
-            <h2 style={{ margin: 0 }}>{draft ? "3. Who gets it" : "Who\u2019s invited"}</h2>
+            <div className="row" style={{ justifyContent: "space-between" }}>
+              <h2 style={{ margin: 0 }}>2. Scope of work</h2>
+              <a className="btn small" href={pdf} target="_blank" rel="noopener noreferrer">See it as a PDF</a>
+            </div>
+            <p className="small muted" style={{ margin: 0 }}>
+              Write it here. Subs read it, print it and price it from their portal, so there&apos;s no scope PDF to make. Your next {trade ?? "job like this"} package starts from this one.
+            </p>
+            {editor}
+          </section>
+          <section className="card stack">
+            <h2 style={{ margin: 0 }}>3. Who gets it, and when it&apos;s due</h2>
+            <label style={{ maxWidth: 220 }}>Bids due<input name="bid_due" type="date" defaultValue={(scope.bid_due as string) ?? ""} /></label>
             {(subs ?? []).length === 0 ? (
-              <p className="muted">No subs yet. <Link href="/subs">Add your subs</Link> first, with their trade.</p>
+              <p className="muted" style={{ margin: 0 }}>No subs yet. <Link href="/subs">Add your subs</Link> first, with their trade.</p>
             ) : (
               <>
-                {tradeSubs.length > 0 && (
-                  <form action={inviteTrade}>
-                    {hidden}
-                    <button className="btn small">Invite all {tradeSubs.length} {trade ?? ""} sub{tradeSubs.length === 1 ? "" : "s"}</button>
-                  </form>
+                {tradeSubs.length > 0 && <div className="trade-grid">{tradeSubs.map(inviteBox)}</div>}
+                {otherSubs.length > 0 && (
+                  <details open={tradeSubs.length === 0}>
+                    <summary className="small">Other subs ({otherSubs.length})</summary>
+                    <div className="trade-grid" style={{ marginTop: 6 }}>{otherSubs.map(inviteBox)}</div>
+                  </details>
                 )}
-                <form action={saveInvites} className="stack">
-                  {hidden}
-                  {tradeSubs.length > 0 && <div className="trade-grid">{tradeSubs.map(inviteBox)}</div>}
-                  {otherSubs.length > 0 && (
-                    <details open={tradeSubs.length === 0}>
-                      <summary className="small">Other subs ({otherSubs.length})</summary>
-                      <div className="trade-grid" style={{ marginTop: 6 }}>{otherSubs.map(inviteBox)}</div>
-                    </details>
-                  )}
-                  <div><button className="btn">Save invites</button></div>
-                </form>
               </>
             )}
+            {nameFields}
           </section>
-        </div>
-
-        <section className="card">
-          <h2 style={{ marginTop: 0 }}>4. Review and send</h2>
-          <p className="muted" style={{ marginTop: 0 }}>
-            Nothing has gone out yet. When this package is filled out, review it and send it. You&apos;ll see exactly what each sub gets before anything goes out.
-          </p>
-          <Link className="btn primary" href={`/projects/${id}/scopes/send?pick=${scopeId}`}>Review and send</Link>
-        </section>
+          <section className="card">
+            <div className="row">
+              <button className="btn primary" name="next" value="send">Save and review to send</button>
+              <button className="btn">Save</button>
+              <span className="small muted">Neither one sends it. You confirm on the next page.</span>
+            </div>
+          </section>
+        </form>
         </>
       ) : (
         <>
@@ -256,7 +316,7 @@ export default async function ScopePage({
                   <th className="right">vs. low</th>
                   {sf ? <th className="right">$/sf</th> : null}
                   {budget != null && <th className="right">vs. budget</th>}
-                  <th>What&apos;s in it</th>
+                  <th>Left out or priced separately</th>
                   <th>Their PDF</th>
                   <th>Status</th>
                   <th></th>
@@ -293,8 +353,12 @@ export default async function ScopePage({
                         </td>
                       )}
                       <td className="small" style={{ maxWidth: 320 }}>
-                        {b.notes ? <div style={{ whiteSpace: "pre-wrap" }}>{b.notes}</div> : null}
-                        {b.exclusions ? <div style={{ whiteSpace: "pre-wrap" }}><strong>Excludes:</strong> {b.exclusions}</div> : null}
+                        {b.exclusions ? <div className="left-out">{b.exclusions}</div> : <div className="muted">{files.length ? "Nothing listed. Check their PDF." : "Nothing listed"}</div>}
+                        {(() => {
+                          const hit = items.filter((i) => !i.is_alternate && namesLine(b.exclusions, i.label));
+                          return hit.length ? <div style={{ color: "var(--bad)" }}><strong>On your scope:</strong> {hit.map((i) => i.label).join(", ")}</div> : null;
+                        })()}
+                        {b.notes ? <div style={{ whiteSpace: "pre-wrap" }}><strong>Notes:</strong> {b.notes}</div> : null}
                       </td>
                       <td className="small">{files.map((d) => <div key={d.id}><a href={`/files/${d.id}`} target="_blank" rel="noopener noreferrer">📄 {d.file_name}</a></div>)}</td>
                       <td>{BID_STATUS_LABEL[b.status]}</td>
@@ -333,8 +397,8 @@ export default async function ScopePage({
                   ))}
                 </select>
                 <input name="amount" inputMode="decimal" placeholder="Price" required style={{ width: 120 }} />
-                <input name="notes" placeholder="What's included" />
-                <input name="exclusions" placeholder="Exclusions" />
+                <input name="notes" placeholder="Notes" />
+                <input name="exclusions" placeholder="Left out" />
                 <input name="file" type="file" accept="application/pdf,image/jpeg,image/png" aria-label="Their bid PDF" />
                 <button className="btn">Add bid</button>
               </form>
@@ -358,37 +422,42 @@ export default async function ScopePage({
           emails={lastMail}
           canResend={status === "bidding"}
         />
-        <details className="card">
-          <summary>Scope checklist ({items.length} item{items.length === 1 ? "" : "s"})</summary>
-          <div style={{ marginTop: "0.75rem" }}>
-            <ChecklistEditor projectId={id} scopeId={scopeId} items={items} hasBids={bids.length > 0} open={open} />
-          </div>
-        </details>
+        <section className="card">
+          <h2 style={{ marginTop: 0 }}>Scope of work</h2>
+          <ScopeSheet description={scope.description as string | null} items={items} pdf={pdf} />
+          {open && (
+            <details style={{ marginTop: "0.75rem" }}>
+              <summary className="small">Change the scope or due date</summary>
+              <form action={savePackage} className="stack" style={{ marginTop: "0.75rem" }}>
+                {saveIds}
+                {bids.length > 0 && (
+                  <p className="small notice" style={{ margin: 0 }}>Subs already bid on this scope. If you change it, send it to them again so they can update their price.</p>
+                )}
+                {editor}
+                <label style={{ maxWidth: 220 }}>Bids due<input name="bid_due" type="date" defaultValue={(scope.bid_due as string) ?? ""} /></label>
+                {nameFields}
+                <div><button className="btn primary">Save</button></div>
+              </form>
+            </details>
+          )}
+        </section>
         <div className="grid-2">
           <section className="card stack">
-            <h2 style={{ margin: 0 }}>{draft ? "2. Scope of work and plans" : "Files subs see"}</h2>
-            <div className="small muted">Your scope of work (SOW) or scope sheet for this trade. Only subs on this package see it:</div>
-            {docList((pkgDocs ?? []) as Doc[], true) ?? <p className="small muted" style={{ margin: 0 }}>None.</p>}
-            <form action={uploadBidDocs} className="row">
-              <input type="hidden" name="project_id" value={id} /><input type="hidden" name="scope_id" value={scopeId} />
-              <input type="file" name="files" multiple accept="application/pdf,image/jpeg,image/png" aria-label="Files for this package" />
-              <button className="btn small">Upload</button>
-            </form>
-            <div className="small muted">Plus the whole job&apos;s plans{(jobDocs ?? []).length ? ":" : " (none uploaded yet)."}</div>
-            {docList((jobDocs ?? []) as Doc[], false)}
-            <Link className="small" href={`/projects/${id}/scopes`}>Add plans for the whole job</Link>
+            <h2 style={{ margin: 0 }}>Plans and files</h2>
+            {plansCard}
           </section>
 
+          {open && (
           <section className="card stack">
-            <h2 style={{ margin: 0 }}>{draft ? "3. Who gets it" : "Who\u2019s invited"}</h2>
+            <h2 style={{ margin: 0 }}>Who&apos;s invited</h2>
             {(subs ?? []).length === 0 ? (
               <p className="muted">No subs yet. <Link href="/subs">Add your subs</Link> first, with their trade.</p>
             ) : (
               <>
-                {tradeSubs.length > 0 && (
+                {tradeSubs.some((t) => !invited.has(t.id as string)) && (
                   <form action={inviteTrade}>
                     {hidden}
-                    <button className="btn small">Invite all {tradeSubs.length} {trade ?? ""} sub{tradeSubs.length === 1 ? "" : "s"}</button>
+                    <button className="btn small">Send to all {tradeSubs.length} {trade ?? ""} sub{tradeSubs.length === 1 ? "" : "s"}</button>
                   </form>
                 )}
                 <form action={saveInvites} className="stack">
@@ -400,39 +469,16 @@ export default async function ScopePage({
                       <div className="trade-grid" style={{ marginTop: 6 }}>{otherSubs.map(inviteBox)}</div>
                     </details>
                   )}
-                  <div><button className="btn">Save invites</button></div>
+                  <div className="row">
+                    <button className="btn">Save invites</button>
+                    <span className="small muted">Newly ticked subs are emailed right away. Nobody is emailed twice.</span>
+                  </div>
                 </form>
               </>
             )}
           </section>
+          )}
         </div>
-
-        <details className="card" open={draft || (open && !scope.description)}>
-          <summary>{draft ? <strong>1. What&apos;s included and due date</strong> : "Package details (what\u2019s included, due date)"}</summary>
-          <form action={saveScope} className="stack" style={{ marginTop: "0.75rem" }}>
-            {hidden}
-            <div className="form-grid">
-              <label>Name<input name="title" required defaultValue={scope.title as string} /></label>
-              <label>Trade<input name="trade" defaultValue={trade ?? ""} placeholder="e.g. Plumbing" /></label>
-              <label>Bids due<input name="bid_due" type="date" defaultValue={(scope.bid_due as string) ?? ""} /></label>
-              <label>
-                Budget line (optional)
-                <select name="budget_line_id" defaultValue={(scope.budget_line_id as string) ?? ""} disabled={!open}>
-                  <option value="">Match by trade when awarded</option>
-                  {(lines ?? []).map((l) => (
-                    <option key={l.id as string} value={l.id as string}>{(l.category as string) || (l.name as string)}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="wide">
-                What&apos;s included (subs see this)
-                <textarea name="description" defaultValue={(scope.description as string) ?? ""} style={{ minHeight: "6rem" }} />
-              </label>
-            </div>
-            {!open && <input type="hidden" name="budget_line_id" value={(scope.budget_line_id as string) ?? ""} />}
-            <div><button className="btn primary">Save</button></div>
-          </form>
-        </details>
         </>
       )}
       {open && (

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildScopeMap, isPerTrade, itemKey, missingFromJob, type MapAnswer, type MapItem } from "@/lib/scope-map";
+import { buildScopeMap, isPerTrade, itemKey, missingFromJob, namesLine, type MapAnswer, type MapItem } from "@/lib/scope-map";
 
 const packages = [
   { id: "fr", title: "Framing labor", trade: "Framing", status: "awarded" },
@@ -62,6 +62,15 @@ describe("scope map", () => {
 
   it("flags an item only priced as an extra", () => {
     expect(row("Stairs")).toMatchObject({ state: "extra", pricedBy: [{ sub: "Chugach Framing", package: "Framing labor", amount: 4000 }] });
+  });
+
+  it("takes a bid with no line answers as the whole scope, less what the bid leaves out", () => {
+    const mine = items.filter((i) => i.scope_id === "fr");
+    const now = buildScopeMap({ packages, items: mine, awards: [{ ...awards[0], bid_id: "new", exclusions: "Permits\nStairs and railings" }], answers, overrides: [] });
+    expect(now.find((r) => r.label === "Fire blocking")!.state).toBe("owned");
+    expect(now.find((r) => r.label === "Stairs")).toMatchObject({ state: "gap", leftOutBy: [{ sub: "Chugach Framing", package: "Framing labor" }] });
+    expect(namesLine("Window trim", "Set windows and exterior doors")).toBe(false);
+    expect(namesLine("Setting of windows\nset exterior door and window", "Set windows and exterior doors")).toBe(true);
   });
 
   it("flags an item the awarded sub never answered", () => {

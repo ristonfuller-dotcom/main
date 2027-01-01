@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { TRADES, checklistFor, levelBids, tradeMatches } from "@/lib/trades";
+import { TRADES, firstScope, levelBids, subIdeas, tradeMatches } from "@/lib/trades";
 
 describe("tradeMatches", () => {
   it("matches a sub's trade to a package loosely", () => {
@@ -16,11 +16,11 @@ describe("tradeMatches", () => {
 });
 
 describe("scope checklist", () => {
-  it("starts with the common items and adds the trade's own", () => {
-    const l = checklistFor("Plumbing & Heating");
-    expect(l[0]).toBe("Permits and inspections for this trade");
-    expect(l).toContain("Water heaters");
-    expect(checklistFor("Something odd")).toHaveLength(5);
+  it("starts a new trade with the work only, and never decides who buys or hauls", () => {
+    expect(firstScope("Plumbing & Heating")).toContain("Rough-in");
+    expect(firstScope("Something odd")).toEqual(["All work for this trade shown on the plans"]);
+    for (const t of TRADES) expect(firstScope(t.trade).join()).not.toMatch(/permit|all materials|lifts|warranty|debris/i);
+    expect(subIdeas("Framing")).toContain("All materials");
   });
   it("adds separately priced items to the base and lists what's left out", () => {
     const items = [

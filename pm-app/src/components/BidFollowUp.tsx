@@ -1,8 +1,8 @@
 // Staff side of a bid package: who's been asked and where each sub stands,
-// the scope checklist, and the bids lined up item by item.
+// and the bids lined up line by line.
 import { date, money } from "@/lib/format";
 import { levelBids, type ChecklistAnswer, type ChecklistItem } from "@/lib/trades";
-import { resendInvites, saveChecklist } from "@/app/(staff)/projects/bid-actions";
+import { resendInvites } from "@/app/(staff)/projects/bid-actions";
 
 export type InviteRow = {
   sub_id: string;
@@ -59,7 +59,7 @@ export function InviteTracker({
         <div>
           <h2 style={{ margin: 0 }}>Who&apos;s bidding</h2>
           <div className="small muted">
-            {rows.length} invited · {count("Bid in")} bid in · {count("Will bid")} will bid · {count("Not bidding")} not bidding · {count("Opened") + count("Sent, not opened")} no answer yet
+            {rows.length} invited · {count("Bid in")} bid in · {count("Not bidding") ? `${count("Not bidding")} not bidding · ` : ""}{waiting.length} no bid yet
           </div>
         </div>
         {canResend && waiting.length > 0 && (
@@ -118,47 +118,6 @@ export function InviteTracker({
   );
 }
 
-export function ChecklistEditor({
-  projectId,
-  scopeId,
-  items,
-  hasBids,
-  open,
-}: {
-  projectId: string;
-  scopeId: string;
-  items: ChecklistItem[];
-  hasBids: boolean;
-  open: boolean;
-}) {
-  const base = items.filter((i) => !i.is_alternate).map((i) => i.label).join("\n");
-  const alts = items.filter((i) => i.is_alternate).map((i) => i.label).join("\n");
-  return (
-    <form action={saveChecklist} className="stack">
-      <input type="hidden" name="project_id" value={projectId} />
-      <input type="hidden" name="id" value={scopeId} />
-      <p className="small muted" style={{ margin: 0 }}>
-        Subs mark each item <strong>in my price</strong>, <strong>not included</strong>, or <strong>separate price</strong>. Then every bid covers
-        the same scope and you see what&apos;s missing before you award. One item per line.
-      </p>
-      <div className="form-grid">
-        <label className="wide">
-          Checklist items
-          <textarea name="items" defaultValue={base} style={{ minHeight: "8rem" }} disabled={!open} />
-        </label>
-        <label className="wide">
-          Alternates (optional add-ons you want priced separately)
-          <textarea name="alternates" defaultValue={alts} placeholder="e.g. Upgrade to 2x6 exterior walls" disabled={!open} />
-        </label>
-      </div>
-      {hasBids && open && (
-        <p className="small notice" style={{ margin: 0 }}>Subs already bid. Items you keep keep their answers; new items show as &ldquo;no answer&rdquo; until they update their bid.</p>
-      )}
-      {open && <div><button className="btn">Save checklist</button></div>}
-    </form>
-  );
-}
-
 export function BidLeveling({
   items,
   bids,
@@ -170,13 +129,15 @@ export function BidLeveling({
   answers: ChecklistAnswer[];
   subName: Map<string, string>;
 }) {
+  // Only bids from before subs sent their own PDF have answers line by line.
+  bids = bids.filter((b) => answers.some((a) => a.bid_id === b.id));
   if (!items.length || !bids.length) return null;
   const level = levelBids(items, bids, answers);
   const lv = new Map(level.map((l) => [l.bidId, l]));
   const by = new Map(answers.map((a) => [`${a.bid_id}:${a.item_id}`, a]));
   const lowTotal = Math.min(...level.map((l) => l.total));
   const gaps = items.filter((i) => !i.is_alternate && bids.some((b) => by.get(`${b.id}:${i.id}`)?.answer === "out"));
-  // Bids typed in from a phone call or email (or sent before the checklist changed) have blanks.
+  // Bids typed in from a phone call or email (or sent before the scope changed) have blanks.
   const unanswered = bids.filter((b) => items.some((i) => !i.is_alternate && !by.get(`${b.id}:${i.id}`)));
   const cell = (bidId: string, itemId: string) => {
     const a = by.get(`${bidId}:${itemId}`);
@@ -205,11 +166,11 @@ export function BidLeveling({
           that sub to price it, or plan to buy it separately.
         </p>
       ) : unanswered.length === 0 ? (
-        <p className="small muted" style={{ marginTop: 0 }}>Every bid covers every checklist item.</p>
+        <p className="small muted" style={{ marginTop: 0 }}>Every bid covers every scope line.</p>
       ) : null}
       {unanswered.length > 0 && (
         <p className="small muted" style={{ marginTop: 0 }}>
-          Checklist items with no answer from {unanswered.map((b) => subName.get(b.sub_id) ?? "a sub").join(", ")} (typed-in bids
+          Scope lines with no answer from {unanswered.map((b) => subName.get(b.sub_id) ?? "a sub").join(", ")} (typed-in bids
           and older bids have none). Check their PDF or ask them what&apos;s included before you award.
         </p>
       )}

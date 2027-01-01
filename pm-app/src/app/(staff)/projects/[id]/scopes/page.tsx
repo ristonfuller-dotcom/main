@@ -72,6 +72,42 @@ export default async function ScopesPage({ params, searchParams }: { params: Pro
   const gaps = mapRows.filter((r) => r.state === "gap").length;
   const doubles = mapRows.filter((r) => r.state === "double" || r.state === "extra").length;
 
+  const waiting = drafts > 0;
+  const steps: { label: string; done: boolean; body: React.ReactNode }[] = [
+    { label: "plans", done: (jobDocs ?? []).length > 0, body: <><a href="#plans">Upload the plans</a> once. They go with every trade.</> },
+    { label: "trades", done: scopeList.length > 0, body: <><a href="#add">Pick the trades</a> you need bids for.</> },
+    { label: "send", done: scopeList.length > 0 && !waiting, body: waiting ? <><Link href={`${back}/send`}>Check and send {drafts === 1 ? "the 1 trade" : `the ${drafts} trades`} not sent yet</Link>.</> : <>Check each scope and who gets it, then send.</> },
+    { label: "award", done: false, body: <>When bids come in, open the trade, compare, and press Award.</> },
+  ];
+  const nextStep = steps.findIndex((t) => !t.done);
+  const addForm = (
+      <form action={addPackages} className="card stack" id="add">
+        <h2 style={{ margin: 0 }}>Add trades to bid</h2>
+        <input type="hidden" name="project_id" value={id} />
+        {TRADES.some((t) => !have.has(t.trade.toLowerCase())) && <AllTrades />}
+        <div className="trade-grid">
+          {TRADES.map((t) => {
+            const already = have.has(t.trade.toLowerCase());
+            return (
+              <label key={t.trade} className="check" title={t.work.join(", ")}>
+                <input type="checkbox" name="trades" data-trade value={t.trade} disabled={already} />
+                {t.title}{already ? <span className="small muted"> (added)</span> : null}
+              </label>
+            );
+          })}
+        </div>
+        <label>Other trades, one per line<textarea name="custom" rows={2} placeholder={"Elevator\nGarage doors"} /></label>
+        <div className="row">
+          <label>Bids due<input name="bid_due" type="date" /></label>
+          <label className="check"><input type="checkbox" name="invite_matching" defaultChecked /> Line up my subs in each trade</label>
+        </div>
+        <p className="small muted" style={{ margin: 0 }}>
+          Next you check each trade&apos;s scope and who gets it. A trade you&apos;ve bid before starts from the scope you used last time. Nothing is sent yet.
+        </p>
+        <div><button className="btn primary">Add these trades</button></div>
+      </form>
+  );
+
   return (
     <>
       <div className="crumbs">
@@ -98,15 +134,14 @@ export default async function ScopesPage({ params, searchParams }: { params: Pro
           </Link>
         </p>
       )}
-      <ol className="notice small" style={{ margin: "0 0 1rem", paddingLeft: "1.75rem" }}>
-        <li className={scopeList.length ? "muted" : ""}><a href="#add">Add the trades</a> you need bids for. They start as drafts: nothing is sent.</li>
-        <li className={(jobDocs ?? []).length ? "muted" : ""}>Upload the plans for the whole job (below). Every invited sub will see them. Claude can draft the trades from them.</li>
-        <li>Open each trade and fill it out: what&apos;s included, your scope of work PDF, the due date, and who gets it.</li>
-        <li className={scopeList.length && !drafts ? "muted" : ""}>
-          Press <strong>Review and send</strong>. You see each package and who gets it, then confirm. Only then does it go out.
-        </li>
-        <li>When bids come in, open the trade, compare, and press <strong>Award</strong>. It becomes the sub&apos;s contract and goes into the budget.</li>
+      <ol className="notice" style={{ margin: "0 0 1rem", paddingLeft: "2rem" }}>
+        {steps.map((t, i) => (
+          <li key={t.label} className={t.done ? "muted" : ""}>
+            {t.done ? "✓ " : ""}{i === nextStep ? <strong>{t.body}</strong> : t.body}
+          </li>
+        ))}
       </ol>
+      {!scopeList.length && addForm}
 
       {scopeList.length > 0 && (
         <div className="stats" style={{ marginBottom: "1rem" }}>
@@ -123,7 +158,7 @@ export default async function ScopesPage({ params, searchParams }: { params: Pro
 
       <section className="card stack">
         <div className="row" style={{ justifyContent: "space-between" }}>
-          <h2 style={{ margin: 0 }}>Plans and specs for the whole job</h2>
+          <h2 id="plans" style={{ margin: 0 }}>Plans and specs for the whole job</h2>
           <span className="small muted">Every sub invited to any package on this job sees these.</span>
         </div>
         {(jobDocs ?? []).length ? (
@@ -196,31 +231,7 @@ export default async function ScopesPage({ params, searchParams }: { params: Pro
         )}
       </section>
 
-      <form action={addPackages} className="card stack" id="add">
-        <h2 style={{ margin: 0 }}>Add trades to bid</h2>
-        <input type="hidden" name="project_id" value={id} />
-        {TRADES.some((t) => !have.has(t.trade.toLowerCase())) && <AllTrades />}
-        <div className="trade-grid">
-          {TRADES.map((t) => {
-            const already = have.has(t.trade.toLowerCase());
-            return (
-              <label key={t.trade} className="check" title={t.description}>
-                <input type="checkbox" name="trades" data-trade value={t.trade} disabled={already} />
-                {t.title}{already ? <span className="small muted"> (added)</span> : null}
-              </label>
-            );
-          })}
-        </div>
-        <label>Other trades, one per line<textarea name="custom" rows={2} placeholder={"Elevator\nGarage doors"} /></label>
-        <div className="row">
-          <label>Bids due<input name="bid_due" type="date" /></label>
-          <label className="check"><input type="checkbox" name="invite_matching" defaultChecked /> Invite my subs in each trade</label>
-        </div>
-        <p className="small muted" style={{ margin: 0 }}>
-          Each trade is saved as a draft with a starting &quot;what&apos;s included&quot;. Open it to edit that, add your scope of work, and pick who gets it.
-        </p>
-        <div><button className="btn primary">Add as drafts</button></div>
-      </form>
+      {scopeList.length > 0 && addForm}
 
       {copyFrom.length > 0 && (
         <form action={copyPackages} className="card row">
