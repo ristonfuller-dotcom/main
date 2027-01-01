@@ -15,6 +15,9 @@ const accounts = [
   { Id: "4", Name: "Buildings", AccountType: "Fixed Asset", AccountSubType: "Buildings" },
   { Id: "5", Name: "Construction interest", AccountType: "Fixed Asset", AccountSubType: "OtherFixedAssets" },
   { Id: "6", Name: "Site utilities", AccountType: "Fixed Asset", AccountSubType: "OtherFixedAssets" },
+  { Id: "7", Name: "Cost of buildings sold", AccountType: "Cost of Goods Sold" },
+  { Id: "8", Name: "Repairs and maintenance", AccountType: "Expense" },
+  { Id: "9", Name: "Subcontractors", AccountType: "Cost of Goods Sold" },
 ];
 const line = (Id: string, Amount: number, acct: string, job?: string) => ({
   Id, Amount, DetailType: "AccountBasedExpenseLineDetail",
@@ -25,7 +28,7 @@ const je = (Id: string, Amount: number, acct: string, PostingType: "Debit" | "Cr
   JournalEntryLineDetail: { PostingType, AccountRef: { value: acct }, Entity: { Type: "Customer", EntityRef: { value: "9", name: job } } },
 });
 const books = (b: Partial<Books>): Books => ({ purchases: [], bills: [], credits: [], journals: [], accounts, items: [], ...b });
-const read = (b: Partial<Books>, sent: string[] = [], ours: Parameters<typeof costLines>[2] = []) => costLines(books(b), new Set(sent), ours);
+const read = (b: Partial<Books>, sent: string[] = [], ours: Parameters<typeof costLines>[2] = [], billAccount = "Construction in progress") => costLines(books(b), new Set(sent), ours, billAccount);
 
 describe("reading costs", () => {
   it("reads each line of a card charge with its own job, and a refund as money back", () => {
@@ -52,13 +55,31 @@ describe("reading costs", () => {
     const close: Txn = { Id: "31", Line: [je("1", 500, "2", "Credit"), je("2", 500, "4", "Debit")] };
     expect(read({ journals: [fix, close] }).map((c) => c.amount)).toEqual([-50, 50]);
   });
+  it("doesn't count the entry that moves a sold building out, or the one that undoes it", () => {
+    const sold: Txn = { Id: "32", Line: [je("1", 500, "2", "Credit"), je("2", 500, "7", "Debit")] };
+    const undo: Txn = { Id: "33", Line: [je("1", 500, "2", "Debit"), je("2", 500, "7", "Credit")] };
+    const moved: Txn = { Id: "34", Line: [je("1", 60, "2", "Credit"), je("2", 60, "9", "Debit", "Client job")] };
+    expect(read({ journals: [sold, undo, moved] }).map((c) => [c.job, c.amount])).toEqual([["Example job", -60], ["Client job", 60]]);
+  });
+  it("keeps a repair after move-in on the job but out of what it cost to build", () => {
+    const fix: Txn = { Id: "35", Line: [line("1", 80, "8", "Example job")] };
+    const costs = read({ purchases: [fix] });
+    const lines = [{ id: "l1", project_id: "a", name: "Repairs and maintenance" }];
+    const [own] = placeCosts(costs, [{ id: "a", name: "Example job" }], lines);
+    expect(own).toMatchObject({ project_id: "a", budget_line_id: null, category: "After move-in: Repairs and maintenance", amount: 80 });
+    expect(defaultType(own.category)).toBe("not_job_cost");
+    // A client's job is all expenses, so there it counts.
+    expect(placeCosts(costs, [{ id: "a", name: "Example job", client_id: "c" }], lines)[0]).toMatchObject({ budget_line_id: "l1" });
+    // And in books where the account for sub bills is an expense itself.
+    expect(read({ purchases: [fix] }, [], [], "Repairs and maintenance")[0].expense).toBe(false);
+  });
   it("stops when it can't tell what an account is", () => {
     expect(() => read({ purchases: [{ Id: "40", Line: [line("1", 5, "999")] }] })).toThrow(/Nothing was changed/);
   });
 });
 
 describe("placing costs", () => {
-  const cost = (account: string, job: string | null) => ({ key: "k", date: null, vendor: null, number: null, description: null, account, amount: 1, job });
+  const cost = (account: string, job: string | null) => ({ expense: false, key: "k", date: null, vendor: null, number: null, description: null, account, amount: 1, job });
   const jobs = [{ id: "a", name: "Example job" }, { id: "b", name: "Twin" }, { id: "c", name: "twin" }];
   it("uses the job's own budget line for the trade, and the right cost type", () => {
     const lines = [{ id: "l1", project_id: "a", name: "Utilities" }, { id: "l2", project_id: "b", name: "Paving" }];

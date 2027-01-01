@@ -7,6 +7,7 @@ import { num, text } from "@/lib/form";
 import { money, todayLocal } from "@/lib/format";
 import { attachToDailyLog, pickedFiles } from "@/lib/files";
 import { createClient } from "@/lib/supabase/server";
+import { isDay, type LogDraft } from "@/lib/voice-log";
 
 const go = (projectId: string, tab: string, error?: string | null, ok?: string): never => {
   const path = `/projects/${projectId}/${tab}`;
@@ -206,6 +207,31 @@ export async function saveDailyLog(fd: FormData) {
     }
   }
   go(projectId, "logs", null, `Log saved for ${date}.`);
+}
+
+/**
+ * Save a log written up from a recording. Added to the day's log, never over it, and safe
+ * to send twice. Answers instead of redirecting: with no signal the page keeps the draft.
+ */
+export async function saveVoiceLog(id: string, projectId: string, d: LogDraft, heard: string): Promise<{ error?: string; already?: boolean }> {
+  await requireStaff();
+  if (!isDay(d.log_date)) return { error: "Pick the date." };
+  if (d.log_date > todayLocal()) return { error: "That date hasn't happened yet." };
+  const whole = (v: string) => (v.trim() ? Math.round(Number(v)) : null);
+  const temp = whole(d.temp_f);
+  const crew = whole(d.crew_count);
+  if (Number.isNaN(temp) || Number.isNaN(crew)) return { error: "Temp and crew have to be numbers." };
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("save_voice_log", {
+    p_id: id, p_project_id: projectId, p_date: d.log_date, p_weather: d.weather, p_temp: temp, p_crew: crew,
+    p_work: d.work_done, p_issues: d.issues, p_heard: heard,
+  });
+  if (error) return { error: error.message };
+  revalidatePath(`/projects/${projectId}/logs`);
+  revalidatePath(`/projects/${projectId}`);
+  revalidatePath("/today");
+  const row = (Array.isArray(data) ? data[0] : data) as { already?: boolean } | null;
+  return { already: row?.already === true };
 }
 
 export async function deleteDailyLog(fd: FormData) {

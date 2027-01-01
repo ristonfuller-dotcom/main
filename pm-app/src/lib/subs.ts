@@ -1,3 +1,5 @@
+import { achArrivesBy } from "./ach";
+import type { SplitNote, SplitPart } from "./bill-split";
 import { round2 } from "./estimate-math";
 
 export type SubInvoice = {
@@ -22,12 +24,24 @@ export type SubInvoice = {
   waiver_status?: "none" | "conditional" | "unconditional";
   retainage_held?: number;
   is_retainage_release?: boolean;
+  /** The last payment on this contract, so its waivers are the final ones. */
+  is_final?: boolean;
+  /** Set when a payment on this bill was returned or reversed. */
+  payment_returned_at?: string | null;
+  payment_returned_note?: string | null;
+  payment_returns?: number;
   /** Part of amount that is extra work. In the contract only once this bill is approved. */
   extra_amount?: number;
   extra_reason?: string | null;
   /** Extra work taken off this bill when it was approved, and why. */
   extra_denied_amount?: number | null;
   extra_denied_reason?: string | null;
+  /** Which trade the extra work is in, on a contract with a price for each trade. */
+  extra_account?: string | null;
+  /** The bill's parts by trade. Null = all the contract's own trade. */
+  split?: SplitPart[] | null;
+  /** Where a new bill's split came from and what to check. Null once the office saves its own. */
+  split_note?: SplitNote | null;
 };
 
 /** Extra work a sub asked about before billing it. */
@@ -42,6 +56,9 @@ export type ExtraRequest = {
   answer_note: string | null;
   created_at: string;
 };
+
+/** A change the office wants on a signed contract, waiting for the sub's yes or no. */
+export type ChangeToAnswer = { id: string; subcontract_id: string; project_id: string; number: number; title: string; description: string | null; sub_change: number; asked_at: string };
 
 export type Subcontract = {
   id: string;
@@ -63,6 +80,8 @@ export type Subcontract = {
   start_date?: string | null;
   finish_date?: string | null;
   special_terms?: string | null;
+  /** Each trade's price, on a contract that covers several. */
+  trade_prices?: SplitPart[] | null;
 };
 
 /** Does this contract still need the sub's signature? */
@@ -133,17 +152,21 @@ export function ledger(contracts: Pick<Subcontract, "amount">[], invoices: Ledge
 
 /**
  * The lien waivers a sub still owes: a conditional one for each invoice sent
- * or approved, and an unconditional one for each payment made.
+ * or approved, and an unconditional one for each payment made. The
+ * unconditional one isn't due until the money has had time to clear (5
+ * business days, for a check or a direct deposit), so nobody is pushed to
+ * give up rights for money they don't have. It can be signed sooner.
  */
-export function waiversToSign<T extends Pick<SubInvoice, "status" | "waiver_status" | "is_retainage_release">>(invoices: T[]) {
+export function waiversToSign<T extends Pick<SubInvoice, "status" | "waiver_status" | "paid_date">>(invoices: T[], today: string) {
   return invoices
-    .filter((i) => !i.is_retainage_release)
-    .map((i) =>
-      i.status === "paid" && i.waiver_status !== "unconditional"
-        ? { i, kind: "unconditional" as const }
-        : (i.status === "approved" || i.status === "submitted") && (i.waiver_status ?? "none") === "none"
-          ? { i, kind: "conditional" as const }
-          : null,
-    )
+    .map((i) => {
+      if (i.status === "paid" && i.waiver_status !== "unconditional") {
+        const lands = i.paid_date ? achArrivesBy(i.paid_date) : null;
+        return { i, kind: "unconditional" as const, lands, due: !lands || lands <= today };
+      }
+      return (i.status === "approved" || i.status === "submitted") && (i.waiver_status ?? "none") === "none"
+        ? { i, kind: "conditional" as const, lands: null, due: true }
+        : null;
+    })
     .filter((x): x is NonNullable<typeof x> => !!x);
 }

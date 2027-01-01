@@ -8,6 +8,7 @@ import { payBlockers } from "@/lib/pay-check";
 import { BillFields } from "@/components/BillFields";
 import { SubInvoiceTable } from "@/components/SubInvoiceTable";
 import { docsForInvoices } from "@/lib/files";
+import { CertificateFile } from "@/components/CertificateFile";
 import { vendorKey } from "@/lib/vendors";
 import { loadScorecardData, scorecards } from "@/lib/scorecard";
 import { ScorecardCard } from "@/components/Scorecard";
@@ -36,6 +37,7 @@ export default async function SubPage({ params, searchParams }: { params: Promis
     loadScorecardData(supabase),
   ]);
   const card = scorecards(scData, todayLocal(), todayLocal(30)).find((c) => c.sub.id === id);
+  const { data: noFile } = await supabase.rpc("sub_certificates_missing", { p_sub_id: id });
   const retainageOn = !!settings?.retainage_enabled;
   const today = todayLocal();
   const ins = (sub.insurance_expires as string | null) ?? null;
@@ -112,6 +114,9 @@ export default async function SubPage({ params, searchParams }: { params: Promis
           {sub.workers_comp_exempt ? <span className="badge signed">Workers comp: no employees</span> : <span className={`badge ${flag(wc)}`}>Workers comp {wc ? `${wc < today ? "expired" : "good until"} ${date(wc)}` : "not on file"}</span>}
           <span className={`badge ${sub.w9_received ? "signed" : "punch_list"}`}>{sub.w9_received ? "W-9 on file" : "No W-9"}</span>
         </div>
+        {((noFile as string[] | null) ?? []).length > 0 && (
+          <div className="small late">We have a date but no certificate file for it. They can&apos;t send invoices until it&apos;s in. They can add it in their portal, or you can under Update paperwork.</div>
+        )}
         {(coiFiles.length > 0 || wcFiles.length > 0 || w9Files.length > 0) && (
           <div className="small">
             {coiFiles.map((d) => <a key={d.id} href={`/files/${d.id}`} target="_blank" rel="noopener noreferrer" style={{ marginRight: 8 }}>📄 Insurance: {d.file_name}</a>)}
@@ -128,12 +133,14 @@ export default async function SubPage({ params, searchParams }: { params: Promis
               that section has a policy number and dates. If it&apos;s blank, tick &quot;No employees&quot; or ask for their separate certificate.
             </p>
             <div className="form-grid">
+              <CertificateFile name="insurance_file" kind="insurance" label="Insurance certificate (PDF fills in the dates)" />
               <label>Liability insurance good until<input type="date" name="insurance_expires" defaultValue={ins ?? ""} /></label>
-              <label>Insurance certificate (PDF)<input type="file" name="insurance_file" accept="application/pdf,image/jpeg,image/png" /></label>
+              <CertificateFile name="workers_comp_file" kind="workers_comp" label="Separate workers comp certificate, if there is one" />
               <label>Workers comp good until<input type="date" name="workers_comp_expires" defaultValue={wc ?? ""} /></label>
-              <label>Separate workers comp certificate, if there is one<input type="file" name="workers_comp_file" accept="application/pdf,image/jpeg,image/png" /></label>
               <label className="row" style={{ flexDirection: "row", fontWeight: 400 }}><input type="checkbox" name="workers_comp_exempt" defaultChecked={!!sub.workers_comp_exempt} /> No employees (doesn&apos;t need workers comp)</label>
-              <label>Contractor license #<input name="license_no" defaultValue={(sub.license_no as string) ?? ""} /></label>
+              <label>Exact legal name, for contracts<input name="legal_name" defaultValue={(sub.legal_name as string) ?? ""} placeholder={sub.name as string} /></label>
+              <label>Alaska contractor registration #<input name="license_no" defaultValue={(sub.license_no as string) ?? ""} /></label>
+              <label className="row" style={{ flexDirection: "row", fontWeight: 400 }}><input type="checkbox" name="license_not_needed" defaultChecked={!!sub.license_not_needed} /> Registration not required for their work</label>
               <label>W-9 (PDF)<input type="file" name="w9_file" accept="application/pdf,image/jpeg,image/png" /></label>
               <label className="row" style={{ flexDirection: "row", fontWeight: 400 }}><input type="checkbox" name="w9_received" defaultChecked={!!sub.w9_received} /> W-9 received</label>
             </div>

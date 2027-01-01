@@ -507,9 +507,14 @@ input, select, textarea { border: 1.5px solid #9a9993; border-radius: 3px; }
 .owner-ask { gap: 6px; }
 .owner-answer { margin: 0; padding: 0.5rem 0.7rem; background: var(--gold-soft); border-left: 3px solid var(--gold); color: #111; white-space: pre-wrap; }
 .owner-kind { border: 0; margin: 0; padding: 0; display: flex; gap: 0.4rem 1.25rem; flex-wrap: wrap; }
+.tabbar .tab-out { display: contents; }
+.tabbar .tab-out button { background: none; border: 0; box-shadow: none; color: #cfcfcf; font-weight: 800; font-size: 0.72rem; text-transform: uppercase; }
+.owner-notright { flex-basis: 100%; }
+.owner-notright form { margin-top: 0.4rem; }
 .owner-pick input[name^="name_"] { width: 100%; min-width: 180px; }
 .owner-preview { border: 2px dashed var(--gold); border-radius: var(--radius); padding: 1rem; }
-.owner-contract-doc .signature { font-family: "Brush Script MT", "Segoe Script", cursive; font-size: 1.6rem; line-height: 1.2; }
+.our-signature { border: 1px solid var(--border); border-radius: 8px; padding: 0.75rem; margin: 0; }
+.contract-doc .signature, .owner-contract-doc .signature { font-family: "Brush Script MT", "Segoe Script", cursive; font-size: 1.6rem; line-height: 1.2; }
 /* Jarvis morning greeting banner (components/MorningGreeting.tsx) */
 .jarvis-hello {
   position: fixed; top: 16px; left: 50%; transform: translateX(-50%); z-index: 1000;
@@ -593,6 +598,11 @@ input, select, textarea { border: 1.5px solid #9a9993; border-radius: 3px; }
 .wc-pick { border: 0; margin: 0; padding: 0; min-width: 0; }
 .wc-pick legend { padding: 0; margin-bottom: 0.4rem; }
 .wc-pick label.check { align-items: flex-start; font-weight: 400; }
+/* A certificate box: the file sits beside its date, and what we read off it goes across the whole row below. */
+.cert-file { display: contents; }
+.form-grid:has(> .cert-file) { grid-auto-flow: dense; }
+.cert-note { grid-column: 1 / -1; }
+.cert-note:empty { position: absolute; }
 .wc-pick:not(:has(input[value="same"]:checked, input[value="separate"]:checked)) .wc-more { display: none; }
 .wc-pick:not(:has(input[value="separate"]:checked)) .wc-file { display: none; }
 a.sub-money { color: inherit; text-decoration: none; margin-bottom: 1rem; }
@@ -880,6 +890,26 @@ form[aria-busy="true"] button, form[aria-busy="true"] .btn { opacity: 0.6; curso
 .invoice-table input, .invoice-table select { max-width: 100%; }
 .item-facts .badge, table[data-cards="on"] .badge { white-space: normal; }
 .sub-help { margin: 1.5rem 0 0; }
+
+/* Daily log by voice: the Talk card on a job's Daily logs page. */
+.voice-log { display: flex; flex-direction: column; gap: 0.75rem; margin-bottom: 1rem; scroll-margin-top: 1rem; }
+.vl-talk { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; gap: 1rem; align-items: center; background: #0b0b0b; color: #fff; border-top: 4px solid var(--gold); padding: 1rem; }
+.vl-main p { margin: 0.25rem 0 0; }
+.vl-say { font-size: 1.15rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.btn.vl-btn { min-width: 9rem; min-height: 64px; font-size: 1.25rem; font-weight: 800; justify-content: center; background: var(--gold); border-color: var(--gold); color: #111; }
+.btn.vl-btn.is-on { background: #fff; border-color: #fff; color: #111; }
+.vl-review ul { margin: 0.25rem 0 0; padding-left: 1.1rem; }
+.voice-log audio { max-width: 100%; }
+.vl-else { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.4rem; }
+.vl-else li { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; justify-content: space-between; }
+.vl-strip { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; }
+.vl-strip .vl-else { flex-basis: 100%; }
+@media (max-width: 640px) {
+  .vl-talk { grid-template-columns: 72px minmax(0, 1fr); }
+  .vl-talk .jv-orb { width: 72px; height: 72px; }
+  .btn.vl-btn { grid-column: 1 / -1; width: 100%; }
+}
+
 /* Drafts from the plans: one tick and one editable line per scope item. */
 .plan-trade details { margin-top: 0.5rem; }
 .plan-item { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.6rem; align-items: start; }

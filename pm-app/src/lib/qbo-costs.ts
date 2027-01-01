@@ -5,7 +5,7 @@
 import "server-only";
 import { SENT_NOTE, qboClient, qboConfig } from "./qbo";
 import { must } from "./qbo-sync";
-import { categoryFor, tradeAccount } from "./qbo-trades";
+import { JOB_ACCOUNTS, categoryFor, currentName, tradeAccount } from "./qbo-trades";
 import type { createClient } from "./supabase/server";
 
 type DB = Awaited<ReturnType<typeof createClient>>;
@@ -26,17 +26,45 @@ export type Item = { Id: string; Name: string; ExpenseAccountRef?: Ref };
 export type Books = { purchases: Txn[]; bills: Txn[]; credits: Txn[]; journals: Txn[]; accounts: Account[]; items: Item[] };
 /** Approved bills here, which are job costs already. */
 export type OurBill = { vendor: string; number: string | null; date: string; amounts: number[] };
-export type QboCost = { key: string; date: string | null; vendor: string | null; number: string | null; description: string | null; account: string; amount: number; job: string | null };
+export type QboCost = { key: string; date: string | null; vendor: string | null; number: string | null; description: string | null; account: string; amount: number; job: string | null; /** On an expense account: running the building, not building it. */ expense: boolean };
 
 // Money that moved between a bank, a card, a loan or an owner isn't a cost.
 const COST_TYPES = new Set(["Expense", "Other Expense", "Cost of Goods Sold", "Fixed Asset", "Other Current Asset", "Other Asset"]);
 const NOT_COST = /undepositedfunds|depreciation|amortization|allowanceforbaddebts|retainage/i;
+const EXPENSE = new Set(["Expense", "Other Expense"]);
+/** Where a sold building's cost goes: "Cost of buildings sold", or QuickBooks' own "Cost of Goods Sold". */
+const SOLD = /\bsold\b|cost of sales/i;
+const ASSET = new Set(["Fixed Asset", "Other Current Asset", "Other Asset"]);
 const cents = (n: number) => Math.round(n * 100) / 100;
 const same = (a: string | null | undefined, b: string | null | undefined) => (a ?? "").trim().toLowerCase() === (b ?? "").trim().toLowerCase();
 
-/** Every cost line in these books that isn't one of the bills Job Manager sent. */
-export function costLines(books: Books, sentBillIds: Set<string>, ours: OurBill[]): QboCost[] {
+/**
+ * Moving a building's cost out of the job accounts when it's finished (to
+ * Buildings) or sold (to cost of buildings sold), or undoing that. It isn't new
+ * cost, and reading it would empty every trade on the job.
+ */
+function movesBuilding(t: Txn, account: Map<string, Account>): boolean {
+  const lines = (t.Line ?? []).flatMap((l) => {
+    const d = l.JournalEntryLineDetail;
+    const a = account.get(d?.AccountRef?.value ?? "");
+    return a ? [{ a, side: d?.PostingType }] : [];
+  });
+  if (lines.some(({ a }) => a.AccountSubType === "Buildings")) return true;
+  // The other side must be an asset: a plain cost of goods sold entry is a real cost.
+  return lines.some(
+    ({ a, side }) => a.AccountType === "Cost of Goods Sold" && SOLD.test(a.Name) && lines.some((o) => o.side !== side && ASSET.has(o.a.AccountType)),
+  );
+}
+
+/**
+ * Every cost line in these books that isn't one of the bills Job Manager sent.
+ * billAccount is the account in Settings. Only when that one is itself an expense
+ * do the job accounts count as building cost on expense accounts too.
+ */
+export function costLines(books: Books, sentBillIds: Set<string>, ours: OurBill[], billAccount: string): QboCost[] {
   const account = new Map(books.accounts.map((a) => [a.Id, a]));
+  const usesExpenses = books.accounts.some((a) => same(a.Name, billAccount) && EXPENSE.has(a.AccountType));
+  const jobAccount = (name: string) => same(name, billAccount) || JOB_ACCOUNTS.some((j) => same(j, currentName(name)));
   const item = new Map(books.items.map((i) => [i.Id, i]));
   const out: QboCost[] = [];
 
@@ -59,6 +87,7 @@ export function costLines(books: Books, sentBillIds: Set<string>, ours: OurBill[
         amount: cents(l.Amount * sign * (d.PostingType === "Credit" ? -1 : 1)),
         // "Client:Job" is the job under its client.
         job: customer?.name?.split(":").pop()?.trim() || null,
+        expense: EXPENSE.has(acct.AccountType) && !(usesExpenses && jobAccount(acct.Name)),
       });
     }
   };
@@ -75,18 +104,12 @@ export function costLines(books: Books, sentBillIds: Set<string>, ours: OurBill[
   }
   for (const t of books.credits) add("VendorCredit", t, t.VendorRef?.name ?? null, -1);
   for (const t of books.journals) {
-    // Moving a finished building out of construction in progress isn't new cost, and
-    // reading it would empty every trade on the job.
-    const finishes = (t.Line ?? []).some((l) => {
-      const a = account.get(l.JournalEntryLineDetail?.AccountRef?.value ?? "");
-      return l.JournalEntryLineDetail?.PostingType === "Debit" && a?.AccountSubType === "Buildings";
-    });
-    if (!finishes) add("JournalEntry", t, null, 1);
+    if (!movesBuilding(t, account)) add("JournalEntry", t, null, 1);
   }
   return out;
 }
 
-export type Job = { id: string; name: string };
+export type Job = { id: string; name: string; client_id?: string | null };
 export type BudgetLine = { id: string; project_id: string; name: string };
 
 /** Puts each cost on its job and budget line. project_id null = no job on it, or one we don't have. */
@@ -95,10 +118,15 @@ export function placeCosts(costs: QboCost[], jobs: Job[], lines: BudgetLine[]) {
     // QuickBooks names stop at 100 letters. Two jobs with one name: don't guess.
     const hits = c.job ? jobs.filter((j) => same(j.name.trim().slice(0, 100), c.job)) : [];
     const project_id = hits.length === 1 ? hits[0].id : null;
+    const { job, expense, ...rest } = c;
+    // A repair or a power bill after move-in: on the job, but not in what it cost to build.
+    // A client's job is different: all of its costs are expenses.
+    if (expense && !hits[0]?.client_id) {
+      return { ...rest, project_id, budget_line_id: null, category: `After move-in: ${c.account}`, qbo_job: job };
+    }
     const category = categoryFor(c.account);
     const mine = lines.filter((l) => l.project_id === project_id);
-    const line = mine.find((l) => same(l.name, category)) ?? mine.find((l) => same(tradeAccount(l.name), c.account));
-    const { job, ...rest } = c;
+    const line = mine.find((l) => same(l.name, category)) ?? mine.find((l) => same(tradeAccount(l.name), currentName(c.account)));
     return { ...rest, project_id, budget_line_id: line?.id ?? null, category: line?.name ?? category, qbo_job: job };
   });
 }
@@ -124,7 +152,7 @@ export async function pullCosts(supabase: DB): Promise<{ added: number; removed:
     supabase.from("qbo_links").select("qbo_id").eq("entity", "sub_invoice"),
     supabase.from("sub_invoices").select("sub_id, invoice_no, invoice_date, amount, retainage_held").in("status", ["approved", "paid"]),
     supabase.from("subs").select("id, name"),
-    supabase.from("projects").select("id, name"),
+    supabase.from("projects").select("id, name, client_id"),
     supabase.from("budget_lines").select("id, project_id, name"),
   ]);
   const sent = new Set(must(links, "what was sent to QuickBooks").map((l) => l.qbo_id as string).filter(Boolean));
@@ -136,7 +164,7 @@ export async function pullCosts(supabase: DB): Promise<{ added: number; removed:
     amounts: [Number(i.amount), cents(Number(i.amount) - Number(i.retainage_held ?? 0))],
   }));
   const rows = placeCosts(
-    costLines({ purchases, bills, credits, journals, accounts, items }, sent, ours),
+    costLines({ purchases, bills, credits, journals, accounts, items }, sent, ours, qb.conn.expense_account),
     must(jobs, "jobs") as Job[],
     must(lines, "budget lines") as BudgetLine[],
   );

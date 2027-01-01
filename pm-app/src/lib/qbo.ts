@@ -5,7 +5,7 @@
 import "server-only";
 import { seal, unseal } from "./qbo-secret";
 import type { createClient } from "./supabase/server";
-import { CATCH_ALL, CLIENT_JOB_ACCOUNT, JOB_ACCOUNTS } from "./qbo-trades";
+import { CATCH_ALL, CLIENT_JOB_ACCOUNT, JOB_ACCOUNTS, RENAMED } from "./qbo-trades";
 
 type DB = Awaited<ReturnType<typeof createClient>>;
 
@@ -149,6 +149,7 @@ export async function checkConnection(supabase: DB): Promise<{ company: string; 
   ] as const) {
     if (!(await qb.findByName(entity, name))) missing.push(`${label} "${name}"`);
   }
+  if (!(await qb.tracksLocations())) missing.push("Location tracking turned on (Account and settings, Advanced, Categories)");
   const have = await qb.accountsNamed(JOB_ACCOUNTS);
   return { company: r.CompanyInfo.CompanyName, missing, tradesMissing: JOB_ACCOUNTS.length - have.size };
 }
@@ -156,9 +157,10 @@ export async function checkConnection(supabase: DB): Promise<{ company: string; 
 /**
  * Adds the job accounts QuickBooks doesn't have yet. They get the same type as
  * the account picked for sub bills: "Construction in progress", a building asset,
- * because we build to keep. Changes nothing that exists.
+ * because we build to keep. An account with one of our older names is renamed, so
+ * what's posted there stays with it. Changes nothing else that exists.
  */
-export async function addTradeAccounts(supabase: DB): Promise<{ made: number; wrongType: string[] }> {
+export async function addTradeAccounts(supabase: DB): Promise<{ made: number; renamed: number; wrongType: string[] }> {
   const qb = await qboClient(supabase);
   let made = 0;
   let model: Pick<QboAccount, "AccountType" | "AccountSubType"> | null = await qb.accountByName(qb.conn.expense_account);
@@ -169,12 +171,23 @@ export async function addTradeAccounts(supabase: DB): Promise<{ made: number; wr
   }
   if (!model) throw new Error(`QuickBooks has no account named "${qb.conn.expense_account}". Type one it has as the account for sub bills, then try again.`);
   const have = await qb.accountsNamed(JOB_ACCOUNTS);
+  const old = await qb.accountsNamed(Object.keys(RENAMED));
+  let renamed = 0;
   for (const name of JOB_ACCOUNTS) {
     if (have.has(name.toLowerCase())) continue;
+    const before = Object.keys(RENAMED).find((k) => RENAMED[k] === name);
+    const was = before ? old.get(before.toLowerCase()) : undefined;
+    // Only one we made (a building asset). A plain "Property tax" expense is someone else's.
+    if (was && was.AccountType === "Fixed Asset" && was.AccountType === model.AccountType && was.AccountSubType === model.AccountSubType) {
+      // QuickBooks blanks any field left out of an account update, so send it all back.
+      await qb.call("POST", "/account", { ...was, Name: name });
+      renamed++;
+      continue;
+    }
     await qb.call("POST", "/account", { Name: name, AccountType: model.AccountType, AccountSubType: model.AccountSubType });
     made++;
   }
-  return { made, wrongType: [...have.values()].filter((a) => a.AccountType !== model.AccountType).map((a) => a.Name) };
+  return { made, renamed, wrongType: [...have.values()].filter((a) => a.AccountType !== model.AccountType).map((a) => a.Name) };
 }
 
 export type QboAccount = { Id: string; Name: string; AccountType: string; AccountSubType: string };
@@ -261,6 +274,23 @@ export async function qboClient(supabase: DB) {
     });
     return made.Customer.Id;
   };
+  const tracksLocations = async (): Promise<boolean> =>
+    (await call<{ Preferences?: { AccountingInfoPrefs?: { TrackDepartments?: boolean } } }>("GET", "/preferences")).Preferences?.AccountingInfoPrefs?.TrackDepartments === true;
+  let tracking: Promise<boolean> | null = null;
+  /**
+   * The Location named after the job (QuickBooks' API calls it a Department), made if it isn't
+   * there. A bill must never go without one: it would fall out of the job's balance sheet.
+   */
+  const locationFor = async (job: string): Promise<string> => {
+    if (!(await (tracking ??= tracksLocations()))) {
+      throw new Error("Location tracking is off in QuickBooks, so this wasn't sent. Turn it on there (Account and settings, Advanced, Categories), then send again.");
+    }
+    const name = job.trim().slice(0, 100);
+    // Name is the Location's own name, so one grouped under a parent (its LLC) is found too.
+    const found = await query<{ Id: string }>("Department", `Name = '${esc(name)}'`);
+    if (found.length > 1) throw new Error(`QuickBooks has more than one Location named "${name}", so this wasn't sent. Rename or hide the extra one there.`);
+    return found[0]?.Id ?? (await call<{ Department: { Id: string } }>("POST", "/department", { Name: name })).Department.Id;
+  };
   /** Open balance of bills or invoices already sent, by QuickBooks id. */
   const balances = async (entity: "Bill" | "Invoice", ids: string[]): Promise<Map<string, { balance: number; total: number }>> => {
     const out = new Map<string, { balance: number; total: number }>();
@@ -269,6 +299,24 @@ export async function qboClient(supabase: DB) {
       for (const r of await query<{ Id: string; Balance: number; TotalAmt: number }>(entity, `Id IN (${chunk})`)) {
         out.set(r.Id, { balance: Number(r.Balance), total: Number(r.TotalAmt) });
       }
+    }
+    return out;
+  };
+  /** Whole records by QuickBooks id. One that was deleted there just isn't in the answer. */
+  const byIds = async <T,>(entity: string, ids: string[]): Promise<T[]> => {
+    const out: T[] = [];
+    for (let i = 0; i < ids.length; i += 100) {
+      out.push(...(await query<T>(entity, `Id IN (${ids.slice(i, i + 100).map((x) => `'${esc(x)}'`).join(", ")}) MAXRESULTS 1000`)));
+    }
+    return out;
+  };
+  /** The id behind each name, by lowercase name. Looks only: makes nothing. */
+  const idsByName = async (entity: "Vendor" | "Customer", names: string[]): Promise<Map<string, string>> => {
+    const all = [...new Set(names.map((n) => n.trim().slice(0, 100)))];
+    const out = new Map<string, string>();
+    for (let i = 0; i < all.length; i += 30) {
+      const rows = await query<{ Id: string; DisplayName: string }>(entity, `DisplayName IN (${all.slice(i, i + 30).map((n) => `'${esc(n)}'`).join(", ")}) MAXRESULTS 1000`);
+      for (const r of rows) out.set(r.DisplayName.trim().toLowerCase(), r.Id);
     }
     return out;
   };
@@ -301,41 +349,43 @@ export async function qboClient(supabase: DB) {
     return own.Id;
   };
 
-  return { conn, call, query, queryAll, findOrCreate, findOrCreateJob, balances, findByName, byName, accountsNamed, accountByName, billAccount };
+  return { conn, call, query, queryAll, findOrCreate, findOrCreateJob, locationFor, tracksLocations, balances, byIds, idsByName, findByName, byName, accountsNamed, accountByName, billAccount };
 }
 
-export type BillInput = { vendor: string; job: string; client?: string | null; date: string; docNumber: string | null; amount: number; description: string };
+/** One account's part of a bill. */
+export type BillLine = { description: string; amount: number };
+export type BillInput = { vendor: string; job: string; client?: string | null; date: string; docNumber: string | null; amount: number; lines: BillLine[] };
 export type InvoiceInput = { customer: string; client?: string | null; date: string; dueDate: string | null; docNumber: string; lines: { description: string; amount: number }[] };
 
 export const SENT_NOTE = "Sent by Job Manager";
 
-/** The Bill as QuickBooks wants it: one expense line, tagged to the job (customer) for job costing. */
-export function billPayload(b: BillInput, ids: { vendorId: string; accountId: string; jobCustomerId: string }) {
+/** The Bill as QuickBooks wants it: one line per trade, each tagged to the job (customer) for job costing. */
+export function billPayload(b: BillInput, ids: { vendorId: string; accountIds: string[]; jobCustomerId: string; locationId: string }) {
   return {
     VendorRef: { value: ids.vendorId },
     // How the cost reader knows this bill is already a cost here, even if the link wasn't saved.
     PrivateNote: SENT_NOTE,
     TxnDate: b.date,
+    DepartmentRef: { value: ids.locationId },
     ...(b.docNumber ? { DocNumber: b.docNumber.slice(0, 21) } : {}),
-    Line: [
-      {
-        Amount: b.amount,
-        Description: b.description.slice(0, 4000),
-        DetailType: "AccountBasedExpenseLineDetail",
-        AccountBasedExpenseLineDetail: {
-          AccountRef: { value: ids.accountId },
-          CustomerRef: { value: ids.jobCustomerId },
-          BillableStatus: "NotBillable",
-        },
+    Line: b.lines.map((l, n) => ({
+      Amount: l.amount,
+      Description: l.description.slice(0, 4000),
+      DetailType: "AccountBasedExpenseLineDetail",
+      AccountBasedExpenseLineDetail: {
+        AccountRef: { value: ids.accountIds[n] },
+        CustomerRef: { value: ids.jobCustomerId },
+        BillableStatus: "NotBillable",
       },
-    ],
+    })),
   };
 }
 
-export function invoicePayload(i: InvoiceInput, ids: { customerId: string; itemId: string }) {
+export function invoicePayload(i: InvoiceInput, ids: { customerId: string; itemId: string; locationId: string }) {
   return {
     CustomerRef: { value: ids.customerId },
     TxnDate: i.date,
+    DepartmentRef: { value: ids.locationId },
     ...(i.dueDate ? { DueDate: i.dueDate } : {}),
     DocNumber: i.docNumber.slice(0, 21),
     Line: i.lines.map((l) => ({
@@ -364,11 +414,11 @@ const mdY = (iso: string) => {
   return `${m}/${d}/${y}`;
 };
 
-/** QuickBooks Online "Import bills" layout. */
-export function billsCsv(bills: (BillInput & { account: string })[]): string {
+/** QuickBooks Online "Import bills" layout: a bill with several lines repeats its own columns. */
+export function billsCsv(bills: (Omit<BillInput, "lines"> & { lines: (BillLine & { account: string })[] })[]): string {
   return toCsv([
     ["Bill No", "Supplier", "Bill Date", "Due Date", "Terms", "Location", "Memo", "Account", "Line Description", "Line Amount", "Customer/Project"],
-    ...bills.map((b) => [b.docNumber ?? "", b.vendor, mdY(b.date), mdY(b.date), "", "", b.job, b.account, b.description, b.amount.toFixed(2), b.job]),
+    ...bills.flatMap((b) => b.lines.map((l) => [b.docNumber ?? "", b.vendor, mdY(b.date), mdY(b.date), "", "", b.job, l.account, l.description, l.amount.toFixed(2), b.job])),
   ]);
 }
 

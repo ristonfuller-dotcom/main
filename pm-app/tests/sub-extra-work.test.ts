@@ -50,7 +50,7 @@ beforeAll(async () => {
   subId = (await one<{ id: string }>("insert into public.subs (name, email) values ('Dirt Co', 'dirt@sub.test') returning id")).id;
   await one("insert into public.subs (name, email) values ('Other Co', 'other@sub.test') returning id");
   const clientId = (await one<{ id: string }>("insert into public.clients (name, email) values ('Client', 'client@home.test') returning id")).id;
-  jobId = (await one<{ id: string }>("insert into public.projects (name, status, client_id) values ('Duplex', 'active', $1) returning id", [clientId])).id;
+  jobId = (await one<{ id: string }>("insert into public.projects (name, status, client_id, address, property_owner) values ('Duplex', 'active', $1, '1 Test Rd', 'Duplex LLC') returning id", [clientId])).id;
   await one("update public.company_settings set require_paperwork = false");
 }, 60000);
 
@@ -92,7 +92,7 @@ describe("extra work on an invoice", () => {
   it("approves the bill without the extra: lower amount everywhere, and a new waiver", async () => {
     await newContract();
     const id = await bill(20000, 3000, "Rock");
-    await run(subUser, "select public.sign_lien_waiver($1, 'conditional', 'Pat')", [id]);
+    await run(subUser, "select public.sign_lien_waiver($1, 'conditional', 'Pat', 'Owner')", [id]);
     await one("insert into public.documents (project_id, sub_invoice_id, file_name, content_type, size_bytes, storage_path, doc_kind) values ($1, $2, 'w.pdf', 'application/pdf', 1, 'waiver-1', 'waiver')", [jobId, id]);
     await expect(approve(id, " ")).rejects.toThrow(/Say why/);
     // The waiver rule is met by the waiver that came with the bill.
@@ -107,8 +107,8 @@ describe("extra work on an invoice", () => {
     // The $20,000 waiver no longer counts; the new one is for $17,000.
     const [{ b }] = await run<{ b: string[] }>(owner, "select public.sub_invoice_pay_blockers($1) as b", [id]);
     expect(b).toContain("Lien waiver for this invoice");
-    await run(subUser, "select public.sign_lien_waiver($1, 'conditional', 'Pat')", [id]);
-    expect(Number((await one<{ amount: number }>("select amount from public.lien_waivers where sub_invoice_id = $1", [id])).amount)).toBe(17000);
+    await run(subUser, "select public.sign_lien_waiver($1, 'conditional', 'Pat', 'Owner')", [id]);
+    expect(Number((await one<{ amount: number }>("select amount from public.lien_waivers where sub_invoice_id = $1 and voided_at is null", [id])).amount)).toBe(17000);
   });
 
   it("won't deny the extra when there is none, or when it's the whole bill", async () => {
