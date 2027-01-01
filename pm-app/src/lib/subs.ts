@@ -42,6 +42,8 @@ export type SubInvoice = {
   split?: SplitPart[] | null;
   /** Where a new bill's split came from and what to check. Null once the office saves its own. */
   split_note?: SplitNote | null;
+  /** What the PDF doesn't show of who it should be made out to. Empty = all there. Null = not read. */
+  made_out_missing?: ("owner" | "address")[] | null;
 };
 
 /** Extra work a sub asked about before billing it. */

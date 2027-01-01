@@ -72,8 +72,23 @@ export default async function ChangeOrdersPage({ params, searchParams }: { param
         )}
       </section>
 
+      <section className="card stack">
+        <h2 style={{ margin: 0 }}>{project.client_id ? "Only the sub's price changes?" : "Add a change order"}</h2>
+        <p className="small muted" style={{ margin: 0 }}>Add it on that sub&apos;s contract. What subs ask for themselves, you approve in <Link href="/bills">Bills</Link>.</p>
+        {contracts?.length ? (
+          <div className="row">
+            {contracts.map((c) => (
+              <Link key={c.id as string} className="btn small" href={`/projects/${id}/contracts/${c.id}#change-orders`}>{subName.get(c.sub_id as string) ?? "Sub"}: {c.title as string}</Link>
+            ))}
+          </div>
+        ) : (
+          <p className="small" style={{ margin: 0 }}>No sub contracts on this job yet.</p>
+        )}
+      </section>
+
+      {project.client_id && (
       <form action={saveChangeOrder} className="card stack">
-        <h2 style={{ margin: 0 }}>New change order</h2>
+        <h2 style={{ margin: 0 }}>New change order for the client</h2>
         <input type="hidden" name="project_id" value={id} />
         <ChangeOrderFields
           lines={(lines ?? []).map((l) => ({ id: l.id as string, label: ((l.category as string) || (l.name as string)) }))}
@@ -83,6 +98,7 @@ export default async function ChangeOrdersPage({ params, searchParams }: { param
         />
         <div><button className="btn primary">Save draft</button></div>
       </form>
+      )}
     </>
   );
 }

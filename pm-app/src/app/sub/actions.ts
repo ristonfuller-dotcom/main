@@ -1,12 +1,12 @@
 "use server";
 
+import { createHash } from "crypto";
 import { revalidatePath } from "next/cache";
-import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { requireSub } from "@/lib/auth";
 import { num, safePath, text } from "@/lib/form";
 import { createClient } from "@/lib/supabase/server";
-import { submitInvoiceFromForm } from "@/lib/sub-invoice";
+import { previewWaiver, submitInvoiceFromForm, type WaiverSignature } from "@/lib/sub-invoice";
 import { loadContract } from "@/lib/contract";
 import { pdfName, subcontractPdf } from "@/lib/contract-pdf";
 import { requestOrigin } from "@/lib/origin";
@@ -80,8 +80,47 @@ export async function sendInvoice(fd: FormData) {
   const backField = text(fd, "back");
   const back = backField === "home" ? "/sub" : backField ? subPath(backField) : `/sub/contracts/${contractId}`;
   const supabase = await createClient();
-  const error = await submitInvoiceFromForm(supabase, fd);
-  go(back, error ? `error=${encodeURIComponent(error)}` : "sent=1#waivers");
+  // They read and signed the waiver on the form: it goes with the invoice, or neither does.
+  const seen = text(fd, "seen");
+  let signature: WaiverSignature | undefined;
+  if (seen) {
+    const signed = await signatureFrom(fd, seen);
+    if (typeof signed === "string") go(back, `error=${encodeURIComponent(signed)}#invoice`);
+    else signature = signed;
+  }
+  const { error, id } = await submitInvoiceFromForm(supabase, fd, signature);
+  if (signature && id) {
+    const { data: w } = await supabase.from("lien_waivers").select("id").eq("sub_invoice_id", id).eq("kind", "conditional").maybeSingle();
+    if (w) await emailWaiverCopy(w.id as string, await requestOrigin());
+  }
+  go(back, error ? `error=${encodeURIComponent(error)}#invoice` : signature ? "sent=signed" : "sent=1#waivers");
+}
+
+/** The lien waiver for the invoice being typed, to read and sign before it's sent. */
+export async function previewInvoiceWaiver(fd: FormData): Promise<{ body: string; seen: string } | { error: string }> {
+  await requireSub();
+  const r = await previewWaiver(await createClient(), fd);
+  return "error" in r ? r : { body: r.body, seen: createHash("md5").update(r.body).digest("hex") };
+}
+
+/** What was filled in under a waiver, ready to sign with. A string is what's missing. */
+async function signatureFrom(fd: FormData, seen: string | null): Promise<WaiverSignature | string> {
+  if (fd.get("agree") !== "on") return "Tick the box to agree, then sign the waiver.";
+  const owe = text(fd, "owe");
+  if (owe !== "yes" && owe !== "no") return "Answer whether you still owe a supplier or sub.";
+  const amounts = fd.getAll("owe_amount").map((v) => String(v).replace(/[$,\s]/g, ""));
+  const owed = owe === "yes" ? fd.getAll("owe_name").map((v, i) => ({ name: String(v).trim(), amount: amounts[i] ?? "" })).filter((r) => r.name || r.amount) : [];
+  if (owe === "yes" && !owed.length) return "Enter who you still owe and how much.";
+  const from = await signedFrom();
+  return {
+    p_name: text(fd, "signed_name") ?? "",
+    p_title: text(fd, "signed_title"),
+    p_kept: text(fd, "kept"),
+    p_owed: owed,
+    p_seen: seen ?? "",
+    p_ip: from.ip,
+    p_user_agent: from.userAgent,
+  };
 }
 
 /** Ask for a change order before doing or billing extra work. */
@@ -234,6 +273,22 @@ export async function saveRegistration(fd: FormData) {
   go(path, error ? `error=${encodeURIComponent(error.message)}` : "registered=1");
 }
 
+/** First time in: the legal name their contracts use, and their state registration. Nothing else opens until it's answered. */
+export async function signUp(_prev: { error?: string }, fd: FormData): Promise<{ error?: string }> {
+  await requireSub();
+  const name = text(fd, "legal_name");
+  const has = text(fd, "license");
+  const no = has === "yes" ? text(fd, "license_no") : null;
+  if (!name) return { error: "Type your company's exact legal name." };
+  if (has !== "yes" && has !== "no" && has !== "later") return { error: "Pick the answer about your contractor registration." };
+  if (has === "yes" && !no) return { error: "Type your registration number, or pick \"I don't have it with me\"." };
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("sub_set_registration", { p_legal_name: name, p_license_no: no, p_not_needed: has === "no" });
+  if (error) return { error: error.message };
+  revalidatePath("/sub", "layout");
+  return {};
+}
+
 /** The signed waiver from an upload form. Lands back on the page with a message if there isn't a good one. */
 function waiverFile(fd: FormData, back: string): File {
   let file: File | null = null;
@@ -277,25 +332,15 @@ export async function signWaiver(fd: FormData) {
   const back = subPath(text(fd, "back"));
   const kind = text(fd, "kind") === "unconditional" ? "unconditional" : "conditional";
   const fail = (m: string): never => go(back, `error=${encodeURIComponent(m)}#waivers`);
-  if (fd.get("agree") !== "on") fail("Tick the box to agree, then sign the waiver.");
-  const owe = text(fd, "owe");
-  if (owe !== "yes" && owe !== "no") fail("Answer whether you still owe a supplier or sub.");
-  const amounts = fd.getAll("owe_amount").map((v) => String(v).replace(/[$,\s]/g, ""));
-  const owed = owe === "yes" ? fd.getAll("owe_name").map((v, i) => ({ name: String(v).trim(), amount: amounts[i] ?? "" })).filter((r) => r.name || r.amount) : [];
-  if (owe === "yes" && !owed.length) fail("Enter who you still owe and how much.");
-  const h = await headers();
+  const signature = await signatureFrom(fd, text(fd, "seen"));
+  if (typeof signature === "string") return fail(signature);
   const supabase = await createClient();
   const { data: id, error } = await supabase.rpc("sign_lien_waiver", {
     p_invoice_id: text(fd, "invoice_id"),
     p_kind: kind,
-    p_name: text(fd, "signed_name") ?? "",
-    p_title: text(fd, "signed_title"),
     p_cleared: fd.get("cleared") === "on",
-    p_kept: text(fd, "kept"),
-    p_owed: owed,
-    p_seen: text(fd, "seen"),
-    p_ip: h.get("x-forwarded-for")?.split(",")[0]?.trim() ?? h.get("x-real-ip"),
-    p_user_agent: h.get("user-agent"),
+    ...signature,
+    p_seen: signature.p_seen || null,
   });
   if (error) fail(error.message);
   await emailWaiverCopy(id as string, await requestOrigin());

@@ -10,6 +10,7 @@ import { ContractDoc } from "@/components/ContractDoc";
 import { needsSignature } from "@/lib/subs";
 import { WaiversNeeded } from "@/components/WaiversNeeded";
 import { requireSub } from "@/lib/auth";
+import { loadPortal, NO_PROPERTY } from "@/lib/sub-portal";
 import { paperworkStatus } from "@/lib/sub-paperwork";
 import { PaperworkRule } from "@/components/PaperworkBanner";
 import { docsForInvoices } from "@/lib/files";
@@ -43,7 +44,7 @@ export default async function SubContractPage({
   const docs = await docsForInvoices(supabase, inv.map((i) => i.id));
   const job = ((jobs as { id: string; name: string; address: string | null }[] | null) ?? []).find((j) => j.id === contract.project_id);
   const l = ledger([contract], inv);
-  const me = await requireSub();
+  const [me, portal] = await Promise.all([requireSub(), loadPortal()]);
   const paper = await paperworkStatus(supabase, me.sub_id);
   const view = await loadContract(supabase, id);
   const [{ data: changeRows }, { data: toAnswer }] = await Promise.all([
@@ -66,7 +67,7 @@ export default async function SubContractPage({
       <p className="muted" style={{ marginTop: 0 }}>{job?.name}{job?.address ? ` · ${job.address}` : ""}</p>
       {error && <p className="error">{error}</p>}
       <PaperworkRule />
-      {sent && <p className="success">Invoice sent. Sign the lien waiver we filled in from it (below) so it can be paid. You&apos;ll see it change to Approved, then Paid.</p>}
+      {sent && <p className="success">{sent === "signed" ? "Invoice sent and its lien waiver signed. We emailed you a copy." : "Invoice sent. If there's a lien waiver below, sign it so the invoice can be paid."} You&apos;ll see it change to Approved, then Paid.</p>}
       {change && <p className="success">{change === "yes" ? "Thanks. The change is on your contract now." : "Got it. We'll be in touch about the change."}</p>}
       {signed && <p className="success">Thanks, your contract is signed. We emailed you a copy. {paper.blocked ? "Next, finish your paperwork so you can send invoices." : "You can send invoices now."}</p>}
       {waiver && <p className="success">Thanks, the lien waiver is in. Signed here? We emailed you a link to your copy.</p>}
@@ -108,7 +109,7 @@ export default async function SubContractPage({
           ))}
         </section>
       )}
-      <WaiversNeeded invoices={inv} back={`/sub/contracts/${id}`} today={todayLocal()} action={sendWaiver} signAction={signWaiver} supplierAction={sendSupplierWaiver} titles={new Map([[contract.id, contract.title]])} />
+      <WaiversNeeded invoices={inv} back={`/sub/contracts/${id}`} today={todayLocal()} action={sendWaiver} signAction={signWaiver} supplierAction={sendSupplierWaiver} titles={new Map([[contract.id, contract.title]])} signer={portal.signer} />
 
       <div className="stats" style={{ marginBottom: "1rem" }}>
         <div className="stat"><div className="label">Contract</div><div className="value">{money(l.contract)}</div></div>
@@ -186,7 +187,7 @@ export default async function SubContractPage({
       {!unsigned && !paper.blocked && (
         <section className="card stack" id="invoice">
           <h2 style={{ margin: 0 }}>Send an invoice</h2>
-          <SendInvoiceForm contracts={[{ id, label: contract.title, left: l.remaining }]} back={`/sub/contracts/${id}`} />
+          <SendInvoiceForm contracts={[{ id, label: contract.title, left: l.remaining, ...(portal.invoiceTo.get(contract.project_id) ?? NO_PROPERTY) }]} back={`/sub/contracts/${id}`} min={portal.supplierMin} signer={portal.signer} />
         </section>
       )}
       {!unsigned && (

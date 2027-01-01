@@ -7,7 +7,8 @@ import { requireStaff } from "@/lib/auth";
 import { readSplit, splitRows } from "@/lib/bill-split";
 import { bool, num, text } from "@/lib/form";
 import { createClient } from "@/lib/supabase/server";
-import { emailChangeToAgree, emailContractChanged, emailContractSent } from "@/lib/sub-emails";
+import { waiverJobMissing } from "@/lib/waivers";
+import { emailChangeToAgree, emailContractChanged, emailContractSent, emailWaiversReady } from "@/lib/sub-emails";
 import { NEEDS_OUR_SIGNATURE, ourSignature } from "@/lib/signature";
 import { requestOrigin } from "@/lib/origin";
 
@@ -36,6 +37,30 @@ function check(f: ReturnType<typeof contractFields>): string | null {
   if (!f.title) return "Name the work (for example Framing).";
   if (!(f.amount > 0)) return "Enter the contract amount.";
   if (f.start_date && f.finish_date && f.finish_date < f.start_date) return "The finish date is before the start date.";
+  return null;
+}
+
+/**
+ * Saves the property owner and address typed on a contract form, and says what
+ * the job still needs before its first contract goes out. Null = ready to send.
+ */
+async function propertyReady(supabase: DB, projectId: string, fd: FormData): Promise<string | null> {
+  const columns = "property_owner, address, legal_description";
+  const { data: job } = await supabase.from("projects").select(columns).eq("id", projectId).maybeSingle();
+  if (!job) return "Job not found.";
+  const before = waiverJobMissing(job);
+  if (!before.length) return null;
+  // Only what was asked for and typed: this never changes what's already on the job.
+  const typed = Object.fromEntries(
+    columns.split(", ").map((k) => [k, job[k as keyof typeof job] ? null : text(fd, k)]).filter(([, v]) => v),
+  );
+  if (Object.keys(typed).length) {
+    const { error } = await supabase.from("projects").update(typed).eq("id", projectId);
+    if (error) return error.message;
+  }
+  const missing = waiverJobMissing({ ...job, ...typed });
+  if (missing.length) return `Before the first contract goes out, fill in the ${missing.join(" and the ")}. You enter it once per job.`;
+  await emailWaiversReady(projectId, await requestOrigin()); // For a job that was already being billed.
   return null;
 }
 
@@ -68,6 +93,8 @@ export async function createContract(fd: FormData) {
   const ours = send ? await ourSignature(fd) : null;
   if (send && !ours) fail(back, NEEDS_OUR_SIGNATURE);
   const supabase = await createClient();
+  const property = await propertyReady(supabase, projectId, fd);
+  if (send && property) fail(back, property);
   const { terms, ...rest } = f;
   const { data: row, error } = await supabase
     .from("subcontracts")
@@ -106,6 +133,8 @@ export async function saveContract(fd: FormData) {
   const out = send || !!before!.sent_at;
   const ours = out ? await ourSignature(fd) : null;
   if (out && !ours) fail(`${back}?edit=1`, NEEDS_OUR_SIGNATURE);
+  const property = await propertyReady(supabase, projectId, fd);
+  if (send && property) fail(`${back}?edit=1`, property);
   const { error } = await supabase
     .from("subcontracts")
     .update({ ...rest, ...(terms ? { terms } : {}), ...ours, ...(send && !before!.sent_at ? { sent_at: new Date().toISOString() } : {}) })
@@ -136,6 +165,8 @@ export async function sendContract(fd: FormData) {
   const ours = await ourSignature(fd);
   if (!ours) fail(back, NEEDS_OUR_SIGNATURE);
   const supabase = await createClient();
+  const property = await propertyReady(supabase, projectId, fd);
+  if (property) fail(back, property);
   const { error } = await supabase.from("subcontracts").update({ ...ours, sent_at: new Date().toISOString() }).eq("id", id).is("sent_at", null);
   if (error) fail(back, error.message);
   await emailContractSent(id, await requestOrigin());

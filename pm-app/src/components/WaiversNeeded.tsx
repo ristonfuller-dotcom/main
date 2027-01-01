@@ -1,9 +1,10 @@
 import { createHash } from "crypto";
-import { OwedFields } from "@/components/OwedFields";
+import { WaiverSignFields, WaiverWords } from "@/components/WaiverSign";
 import { date, money } from "@/lib/format";
 import { waiversToSign, type SubInvoice } from "@/lib/subs";
 import { supplierWaiverMissing, supplierWaivers } from "@/lib/waivers";
 import { createClient } from "@/lib/supabase/server";
+import type { Signer } from "@/lib/signature";
 
 type Action = (fd: FormData) => Promise<void>;
 
@@ -21,6 +22,7 @@ export async function WaiversNeeded({
   signAction,
   supplierAction,
   titles,
+  signer,
 }: {
   invoices: SubInvoice[];
   back: string;
@@ -29,6 +31,7 @@ export async function WaiversNeeded({
   signAction: Action;
   supplierAction: Action;
   titles: Map<string, string>;
+  signer: Signer;
 }) {
   const supabase = await createClient();
   const need = waiversToSign(invoices, today).sort((a, b) => Number(b.due) - Number(a.due));
@@ -60,7 +63,6 @@ export async function WaiversNeeded({
       )}
       {need.map(({ i, kind, due: now, lands }, n) => {
         const body = texts[n];
-        const [heading, ...paras] = (body ?? "").split("\n\n");
         const net = Number(i.amount) - Number(i.retainage_held ?? 0);
         const paid = `Paid${i.paid_date ? ` ${date(i.paid_date)}` : ""}${i.paid_ref ? ` (${i.paid_ref})` : ""}.`;
         const why = !body
@@ -86,35 +88,14 @@ export async function WaiversNeeded({
             {body && (
               <details className="waiver-open" open={n === 0 && now}>
                 <summary className="btn">{now ? "Read and sign" : "It already cleared, sign now"}</summary>
-                <div className="waiver-preview" style={{ background: "#fff", color: "#111", border: "1px solid #ccc", borderRadius: 6, padding: "0.75rem 1rem", maxHeight: "22rem", overflowY: "auto", marginBottom: "0.75rem" }}>
-                  <div style={{ fontWeight: 700, textAlign: "center", marginBottom: "0.5rem" }}>{heading}</div>
-                  {paras.map((p, k) => (
-                    <p key={k} className="small" style={{ whiteSpace: "pre-wrap", margin: "0 0 0.6rem" }}>{p}</p>
-                  ))}
-                </div>
+                <WaiverWords body={body} />
                 <form action={signAction} className="stack">
                   <input type="hidden" name="invoice_id" value={i.id} />
                   <input type="hidden" name="kind" value={kind} />
                   <input type="hidden" name="back" value={back} />
                   {/* The exact words on screen. If the numbers change before they sign, they're asked to read it again. */}
                   <input type="hidden" name="seen" value={createHash("md5").update(body).digest("hex")} />
-                  {i.is_final && !i.is_retainage_release && (
-                    <p className="notice small" style={{ margin: 0 }}>This is the <strong>final</strong> waiver: it says your work on this contract is finished. More to bill? Call the office before you sign.</p>
-                  )}
-                  <OwedFields min={money(min)} />
-                  <label>
-                    Anything else we owe you on this contract? List it with the amount, or leave blank
-                    <input name="kept" maxLength={300} defaultValue={listed.get(i.id) ?? ""} placeholder="e.g. $1,200 for the extra footing" />
-                  </label>
-                  <p className="small muted" style={{ margin: 0 }}>What you enter here is added to the waiver. Money you don&apos;t list, you give up{kind === "conditional" ? " when this payment clears" : ""}.</p>
-                  {kind === "unconditional" && (
-                    <label className="check"><input type="checkbox" name="cleared" required /> The money is in our bank and has cleared.</label>
-                  )}
-                  <label className="check"><input type="checkbox" name="agree" required /> I read this waiver, and I&apos;m allowed to sign it for my company.</label>
-                  <div className="form-grid">
-                    <label>Type your full name to sign<input name="signed_name" required autoComplete="name" /></label>
-                    <label>Your title<input name="signed_title" required placeholder="e.g. Owner" autoComplete="organization-title" /></label>
-                  </div>
+                  <WaiverSignFields kind={kind} final={!!i.is_final && !i.is_retainage_release} min={money(min)} kept={listed.get(i.id)} signer={signer} />
                   <div><button className="btn primary">Sign waiver</button></div>
                 </form>
               </details>

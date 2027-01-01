@@ -1163,7 +1163,7 @@ const compareCosts: Tool = {
     properties: {
       category: { type: "string", description: "Part of a cost category name, e.g. drywall. Leave out for totals only." },
       cost_type: { type: "string", enum: COST_TYPE_NAMES, description: "Only this cost type. Construction means hard + soft costs; Loan and financing means interest + loan fees." },
-      jobs: { type: "string", enum: ["pricing", "all"], description: "pricing (default) = jobs ticked 'use in the bid helper'; all = every job." },
+      jobs: { type: "string", enum: ["pricing", "all"], description: "pricing (default) = jobs ticked for pricing; all = every job." },
     },
     additionalProperties: false,
   },

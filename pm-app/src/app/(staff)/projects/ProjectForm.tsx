@@ -142,10 +142,10 @@ export function ProjectFields({
         <input name="lender" defaultValue={project?.lender ?? ""} placeholder="Northrim Bank" />
       </label>
       <label className="check" style={{ alignSelf: "end" }}>
-        <input type="checkbox" name="use_for_pricing" defaultChecked={project?.use_for_pricing ?? false} /> Use this job in the bid helper
+        <input type="checkbox" name="use_for_pricing" defaultChecked={project?.use_for_pricing ?? false} /> Claude can use this job&apos;s $/sf when you ask for prices
       </label>
       <label>
-        Bid helper uses
+        Claude goes by
         <select name="pricing_basis" defaultValue={project?.pricing_basis ?? "actual"}>
           <option value="actual">Actual costs (finished job)</option>
           <option value="budget">Budget (job still running)</option>

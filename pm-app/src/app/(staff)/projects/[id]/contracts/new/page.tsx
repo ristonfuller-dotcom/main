@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { getProfile } from "@/lib/auth";
 import { companyName } from "@/lib/contract";
 import { lastSigner } from "@/lib/signature";
+import { waiverJobMissing } from "@/lib/waivers";
 import { KeepForm } from "@/components/KeepForm";
 import { ContractForm } from "@/components/ContractForm";
 
@@ -20,7 +21,7 @@ export default async function NewContractPage({
   const { id } = await params;
   const { error, sub } = await searchParams;
   const supabase = await createClient();
-  const { data: project } = await supabase.from("projects").select("id, name, signing_company").eq("id", id).maybeSingle();
+  const { data: project } = await supabase.from("projects").select("id, name, signing_company, property_owner, address, legal_description").eq("id", id).maybeSingle();
   if (!project) notFound();
   const [{ data: subs }, { data: lines }, { data: tasks }, { data: company }, me] = await Promise.all([
     supabase.from("subs").select("id, name, trade").order("name"),
@@ -47,6 +48,7 @@ export default async function NewContractPage({
       <ContractForm
         projectId={id}
         signer={signer}
+        propertyMissing={waiverJobMissing(project)}
         company={(project.signing_company as string | null) || companyName(company as { name: string | null } | null)}
         subs={(subs ?? []).map((s) => ({ id: s.id as string, name: `${s.name as string}${s.trade ? ` (${s.trade as string})` : ""}` }))}
         lines={(lines ?? []).map((l) => ({ id: l.id as string, name: ((l.category as string) || (l.name as string)) }))}

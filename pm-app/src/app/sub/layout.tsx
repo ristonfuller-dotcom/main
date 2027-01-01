@@ -4,6 +4,7 @@ import { loadPortal } from "@/lib/sub-portal";
 import { PaperworkBanner } from "@/components/PaperworkBanner";
 import { Presence } from "@/components/Presence";
 import { KeepForm } from "@/components/KeepForm";
+import { SubSignUp } from "@/components/SubSignUp";
 
 export default async function SubLayout({ children }: { children: React.ReactNode }) {
   const p = await loadPortal();
@@ -22,8 +23,14 @@ export default async function SubLayout({ children }: { children: React.ReactNod
       {/* The signed-in sub's own company name, not ours */}
       <SideNav brand={p.subName} home="/sub" main={main} more={[]} who={p.me.email} />
       <main className="page">
-        {p.hasWon && <PaperworkBanner status={p.paper} />}
-        {children}
+        {p.needsSignUp ? (
+          <SubSignUp name={p.subName} />
+        ) : (
+          <>
+            {p.hasWon && <PaperworkBanner status={p.paper} />}
+            {children}
+          </>
+        )}
         {(p.company.phone || p.company.email) && (
           <p className="small muted no-print sub-help">
             Questions? {p.company.phone && <>Call {p.company.name ? `${p.company.name} at ` : ""}<a href={`tel:${p.company.phone.replace(/[^\d+]/g, "")}`}>{p.company.phone}</a></>}

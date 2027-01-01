@@ -47,7 +47,7 @@ export type ProjectStatus = (typeof PROJECT_STATUSES)[number];
 export const PROJECT_STATUS_LABEL: Record<ProjectStatus, string> = {
   lead: "Planning",
   bidding: "Getting bids",
-  signed: "Ready to build",
+  signed: "Planning, signed",
   active: "Building",
   punch_list: "Punch list",
   done: "Done",

@@ -40,7 +40,7 @@ export default async function ListPage({ searchParams }: { searchParams: Promise
     supabase.from("todos").select("*").not("parent_id", "is", null).order("created_at"),
     supabase.from("todos").select("*").gte("done_at", since).order("done_at", { ascending: false }),
     supabase.from("projects").select("id, name, status").order("name"),
-    supabase.from("subs").select("id, name"),
+    supabase.from("subs").select("id, name").order("name"),
     supabase.from("waiting_items").select("*").is("done_at", null).order("created_at"),
     supabase.from("waiting_items").select("*").gte("done_at", show ? "2000-01-01T00:00:00Z" : since).order("done_at", { ascending: false }).limit(50),
     supabase.from("profiles").select("id, email, full_name").in("role", ["owner", "crew"]),
@@ -119,7 +119,7 @@ export default async function ListPage({ searchParams }: { searchParams: Promise
           const count = wait.length + mine.reduce((s, n: TodoNode) => s + [n.item, ...n.kids].filter((t) => !t.done_at).length, 0);
           return [{
             key: id ?? "none", count,
-            name: id ? <Link href={`/projects/${id}/todos`}>{label(id)}</Link> : label(id),
+            name: id ? <Link href={`/projects/${id}`}>{label(id)}</Link> : label(id),
             // Soonest first, with a Waiting on item ahead of our own on the same day.
             body: [
               ...wait.map((w) => ({ day: w.due_date, el: waitRow(w) })),
@@ -161,7 +161,7 @@ export default async function ListPage({ searchParams }: { searchParams: Promise
       {show !== "email" && <AddSwitch
         key={`${job} ${show}`}
         start={show ? "waiting" : "todo"}
-        todo={<AddTodos jobs={pickJobs} mains={mains} job={job === "none" ? "" : job} />}
+        todo={<AddTodos jobs={pickJobs} mains={mains} subs={((subs.data ?? []) as { id: string; name: string }[])} job={job === "none" ? "" : job} />}
         waiting={
           <form action={addWaiting} className="card stack">
             <p className="small muted" style={{ margin: 0 }}>For things an agency, bank, engineer or anyone outside needs from us, or we need from them. The owner gets an email when it&apos;s handed to them.</p>

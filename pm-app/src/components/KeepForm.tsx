@@ -13,9 +13,12 @@ const controls = (form: HTMLFormElement) =>
       !!el.name && el.type !== "hidden" && el.type !== "password",
   );
 
-/** Which form this is: its hidden ids plus its button, since the page draws it fresh after an error. */
+/**
+ * Which form this is: its hidden ids plus its button, since the page draws it fresh after an error.
+ * A form that changes as it's filled in names itself with data-keep.
+ */
 const formKey = (form: HTMLFormElement) =>
-  [
+  form.dataset.keep ?? [
     ...Array.from(form.querySelectorAll<HTMLInputElement>("input[type=hidden]"))
       .filter((h) => h.name && !h.name.startsWith("$"))
       .map((h) => `${h.name}=${h.value}`),

@@ -48,15 +48,18 @@ function MainSelect({ value, onChange, mains, projectId, exclude }: { value: str
 }
 
 /** The add box at the top of the page. */
-export function AddTodos({ jobs, mains, job }: { jobs: Job[]; mains: MainPick[]; job: string }) {
+export function AddTodos({ jobs, mains, subs, job }: { jobs: Job[]; mains: MainPick[]; subs: Job[]; job: string }) {
   const [text, setText] = useState("");
   const [projectId, setProjectId] = useState(job);
   const [parentId, setParentId] = useState("");
   const [day, setDay] = useState("");
+  const [subId, setSubId] = useState("");
   const { error, pending, run } = useSave();
   const under = mains.find((m) => m.id === parentId);
+  // A subtask is always ours, so the sub only counts on an item of its own.
+  const sub = under ? "" : subId;
   return (
-    <form className="card stack quick-add" onSubmit={(e) => { e.preventDefault(); run(() => addItems({ text, projectId, parentId: under?.id, day }), () => setText("")); }}>
+    <form className="card stack quick-add" onSubmit={(e) => { e.preventDefault(); run(() => addItems({ text, projectId, parentId: under?.id, day, subId: sub }), () => setText("")); }}>
       <textarea rows={2} value={text} onChange={(e) => setText(e.target.value)} placeholder={"Add to the list, one per line\nCall the inspector about framing"} aria-label="New items" />
       <div className="todo-fields">
         <label>Job
@@ -66,9 +69,16 @@ export function AddTodos({ jobs, mains, job }: { jobs: Job[]; mains: MainPick[];
           </select>
         </label>
         <label>Under main task<MainSelect value={under?.id ?? ""} onChange={setParentId} mains={mains} /></label>
-        <label>Do it on<input type="date" value={day} onChange={(e) => setDay(e.target.value)} /></label>
+        <label>Who
+          <select value={sub} disabled={!!under} onChange={(e) => setSubId(e.target.value)}>
+            <option value="">Us</option>
+            {subs.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </select>
+        </label>
+        <label>{sub ? "Due" : "Do it on"}<input type="date" value={day} onChange={(e) => setDay(e.target.value)} /></label>
         <button className="btn primary" disabled={pending}>{pending ? "Adding" : "Add"}</button>
       </div>
+      {sub && <p className="small muted" style={{ margin: 0 }}>They see it in their portal and can mark it done.</p>}
       <Problem text={error} />
     </form>
   );
