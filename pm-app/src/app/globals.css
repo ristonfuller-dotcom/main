@@ -880,10 +880,7 @@ form[aria-busy="true"] button, form[aria-busy="true"] .btn { opacity: 0.6; curso
 .extra-q .sr-check { position: absolute; left: 50%; bottom: 0; width: 1px; height: 1px; min-height: 0; padding: 0; border: 0; opacity: 0; pointer-events: none; }
 
 /* Bid checklist: the whole box picks it, not just the small circle. */
-.bid-check td { position: relative; }
-.bid-check .tap { display: inline-block; margin: 0; }
-.bid-check .tap::after { content: ""; position: absolute; inset: 0; cursor: pointer; }
-.bid-check input { position: relative; z-index: 1; }
+.left-out { white-space: pre-wrap; border-left: 3px solid var(--bad); padding-left: 0.5rem; }
 
 /* Invoice tables: the buttons on the right must fit on a laptop. */
 .invoice-table .badge { white-space: normal; }
@@ -920,3 +917,15 @@ form[aria-busy="true"] button, form[aria-busy="true"] .btn { opacity: 0.6; curso
 .past-costs li { margin-bottom: 0.35rem; }
 .plan-flags { gap: 0.35rem; margin-top: 0.25rem; }
 .plan-flags .badge { white-space: normal; }
+/* Scope of work editor: two lists side by side, one under the other on a phone. */
+.scope-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 1.25rem 2rem; align-items: start; }
+.scope-list { display: flex; flex-direction: column; gap: 0.4rem; min-width: 0; }
+.scope-list h3 { margin: 0; }
+.scope-line { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.4rem; align-items: start; }
+.scope-line textarea, .scope-notes { width: 100%; min-height: 0; field-sizing: content; resize: none; }
+.scope-ideas { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; }
+.scope-idea { font: inherit; font-size: 0.85rem; padding: 0.3rem 0.6rem; border: 1.5px dashed #9a9993; border-radius: 999px; background: none; color: inherit; cursor: pointer; }
+.scope-idea:hover { border-style: solid; background: var(--gold-soft); }
+.scope-read { margin: 0.25rem 0 0; padding-left: 1.25rem; }
+.sent-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.3rem; }
+.enter-saves { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }

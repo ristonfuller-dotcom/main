@@ -1,13 +1,12 @@
 // "Who owns it": one map per job of every scope item and which awarded sub
-// carries it, built from the packages' checklists and the awarded subs'
-// answers. The expensive surprises are the gaps between trades (nobody did the
+// carries it, built from the packages' scopes and the awarded subs' bids. The expensive surprises are the gaps between trades (nobody did the
 // fire caulking) and the doubles (two subs were paid for the same blocking),
 // not the prices. Pure functions; the page loads the rows.
 
 export type MapPackage = { id: string; title: string; trade: string | null; status: string };
 export type MapItem = { id: string; scope_id: string; label: string; is_alternate: boolean };
-/** A signed or awarded subcontract on a package: who got the work. */
-export type MapAward = { scope_id: string; sub_id: string; sub: string; bid_id: string | null };
+/** A signed or awarded subcontract on a package: who got the work, and what their bid says it leaves out. */
+export type MapAward = { scope_id: string; sub_id: string; sub: string; bid_id: string | null; exclusions?: string | null };
 export type MapAnswer = { bid_id: string; item_id: string; answer: "in" | "out" | "price"; amount: number | null };
 export type MapOverride = { item_key: string; handled_by: string; note: string | null };
 
@@ -47,7 +46,7 @@ export function itemKey(label: string): string {
     .slice(0, 200);
 }
 
-/** The checklist items every trade gets for its own work (see COMMON_ITEMS in trades.ts). */
+/** Lines any trade may have for its own work, in the app's own words. */
 const PER_TRADE = [
   "permits and inspections for this trade",
   "all materials",
@@ -60,19 +59,33 @@ const PER_TRADE = [
   "cleanup",
 ];
 const PER_TRADE_KEYS = new Set(PER_TRADE.map(itemKey));
-export const isPerTrade = (label: string) => PER_TRADE_KEYS.has(itemKey(label));
+// The office writes these lines its own way ("Get your own permits"), so go by the word too.
+const PER_TRADE_WORDS = /\b(permits?|inspections?|warrant(y|ies)|clean ?up|debris|lifts?|your own)\b/;
+export const isPerTrade = (label: string) => PER_TRADE_KEYS.has(itemKey(label)) || PER_TRADE_WORDS.test(itemKey(label));
 
 export const STATE_LABEL: Record<ItemState, string> = {
   gap: "Nobody owns it",
   double: "Two subs carry it",
   extra: "Only priced extra",
-  unanswered: "Not answered",
+  unanswered: "Ask the sub",
   open: "Not awarded yet",
   handled: "Handled",
   owned: "Owned",
 };
 /** Worst first: what to look at before the work starts. */
 const ORDER: ItemState[] = ["gap", "double", "extra", "unanswered", "open", "handled", "owned"];
+
+const words = (s: string) => itemKey(s).split(/[\s/()]+/).filter((w) => w.length > 1 && !/^(for|of|to|in|on|at|all|any|by|or|your|our)$/.test(w)).map((w) => w.replace(/(?<=[a-z]{3})s$/, ""));
+
+/** True when what a sub says is left out names this line of the work, word for word. */
+export function namesLine(leftOut: string | null | undefined, label: string): boolean {
+  const want = words(label);
+  if (!want.length) return false;
+  return (leftOut ?? "").split(/\n/).some((l) => {
+    const has = new Set(words(l));
+    return want.every((w) => has.has(w));
+  });
+}
 
 export function buildScopeMap(input: {
   packages: MapPackage[];
@@ -83,6 +96,9 @@ export function buildScopeMap(input: {
 }): MapRow[] {
   const pkg = new Map(input.packages.map((p) => [p.id, p]));
   const answer = new Map(input.answers.map((a) => [`${a.bid_id}:${a.item_id}`, a]));
+  // Bids no longer answer line by line. Without answers, the price covers the whole
+  // scope (the contract says so too), less what the bid itself says is left out.
+  const answered = new Set(input.answers.map((a) => a.bid_id));
   const override = new Map(input.overrides.map((o) => [o.item_key, o]));
   const rows = new Map<string, MapRow>();
 
@@ -113,7 +129,8 @@ export function buildScopeMap(input: {
     for (const aw of input.awards.filter((a) => a.scope_id === it.scope_id)) {
       const who = { sub: aw.sub, package: p.title };
       const a = aw.bid_id ? answer.get(`${aw.bid_id}:${it.id}`) : undefined;
-      if (!a) row.unansweredBy.push(who);
+      if (!a && aw.bid_id && !answered.has(aw.bid_id)) (namesLine(aw.exclusions, it.label) ? row.leftOutBy : row.carriedBy).push(who);
+      else if (!a) row.unansweredBy.push(who);
       else if (a.answer === "in") row.carriedBy.push(who);
       else if (a.answer === "out") row.leftOutBy.push(who);
       else row.pricedBy.push({ ...who, amount: a.amount });

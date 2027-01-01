@@ -4,10 +4,11 @@
 import "server-only";
 import type { Transaction } from "@electric-sql/pglite";
 import { asUser } from "@/lib/local/db";
-import { checklistFor, tradeMatches } from "./trades";
+import { tradeMatches } from "./trades";
+import { readScopeText, writeScopeText } from "./scope-start";
 import { newLabels, packageText, tradeKey } from "./plan-scopes";
 
-export type PlanPick = { trade: string; title: string; summary: string; items: string[]; gaps: string[]; checklist: string[]; past?: string[]; notes?: string; sizes?: string };
+export type PlanPick = { trade: string; title: string; summary: string; items: string[]; gaps: string[]; past?: string[]; /** What we provided on the last job with this trade. */ provided?: string[]; notes?: string; sizes?: string };
 export type Made = { added: string[]; joined: string[]; skipped: string[]; invited: number };
 
 export async function makePackages(
@@ -36,22 +37,23 @@ export async function makePackages(
         out.skipped.push(p.title);
         continue;
       }
-      const text = packageText(p);
+      const text = packageText({ ...p, fromPlans: p.items.length > 0 });
       let scopeId: string;
       if (draft) {
-        // Never write over what's there: the plan items go underneath.
+        // Never write over what's there: the plan notes and lines go underneath.
         scopeId = draft.id;
-        await tx.query("update public.scopes set description = $2, bid_due = coalesce(bid_due, $3::date) where id = $1", [scopeId, [draft.description?.trim(), text].filter(Boolean).join("\n\n"), opts.bidDue]);
+        const mine = readScopeText(draft.description);
+        await tx.query("update public.scopes set description = $2, bid_due = coalesce(bid_due, $3::date) where id = $1", [scopeId, writeScopeText([mine.notes, text].filter(Boolean).join("\n\n"), mine.provided), opts.bidDue]);
         out.joined.push(draft.title);
       } else {
         const { rows } = await tx.query<{ id: string }>(
           "insert into public.scopes (project_id, title, trade, description, bid_due, status) values ($1, $2, $3, $4, $5::date, 'draft') returning id",
-          [projectId, p.title, p.trade, text, opts.bidDue],
+          [projectId, p.title, p.trade, writeScopeText(text, p.provided ?? []), opts.bidDue],
         );
         scopeId = rows[0].id;
         out.added.push(p.title);
       }
-      await addItems(tx, scopeId, draft ? [] : checklistFor(p.trade), [...p.checklist, ...(p.past ?? [])]);
+      await addLines(tx, scopeId, [...p.items, ...(p.past ?? [])]);
       for (const s of subs.filter((s) => tradeMatches(s.trade, p.trade))) {
         const r = await tx.query("insert into public.scope_invites (scope_id, sub_id) values ($1, $2) on conflict do nothing returning sub_id", [scopeId, s.id]);
         out.invited += r.rows.length;
@@ -63,11 +65,11 @@ export async function makePackages(
   });
 }
 
-/** The usual checklist for the trade (new packages), then the plan's own items. */
-async function addItems(tx: Transaction, scopeId: string, usual: string[], fromPlans: string[]) {
+/** Each ticked line becomes a scope line the subs price, after any already there. */
+async function addLines(tx: Transaction, scopeId: string, lines: string[]) {
   const { rows } = await tx.query<{ label: string; sort: number }>("select label, sort from public.scope_items where scope_id = $1", [scopeId]);
   let sort = Math.max(-1, ...rows.map((r) => r.sort)) + 1;
-  for (const label of newLabels(rows.map((r) => r.label), [...usual, ...fromPlans])) {
+  for (const label of newLabels(rows.map((r) => r.label), lines)) {
     await tx.query("insert into public.scope_items (scope_id, label, sort) values ($1, $2, $3)", [scopeId, label, sort++]);
   }
 }

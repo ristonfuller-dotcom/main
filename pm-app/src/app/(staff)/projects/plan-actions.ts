@@ -11,7 +11,9 @@ import { storedFileBlob } from "@/lib/files";
 import { runPlanRead, startPlanRead } from "@/lib/plan-reader";
 import { makePackages, type Made, type PlanPick } from "@/lib/plan-make";
 import { MAX_PAST_ITEMS } from "@/lib/plan-history";
-import { itemLine, type PlanResult } from "@/lib/plan-scopes";
+import type { PlanResult } from "@/lib/plan-scopes";
+import { loadEarlierPackages } from "@/lib/bid-package";
+import { startingScope } from "@/lib/scope-start";
 
 const go = (path: string, msg?: { error?: string; ok?: string }): never => {
   revalidatePath(path);
@@ -57,21 +59,19 @@ export async function makeFromPlans(fd: FormData) {
   if (!read) go(path, { error: "Those drafts are gone. Read the plans again." });
   const line = (k: string) => (text(fd, k) ?? "").replace(/\s+/g, " ").slice(0, 1000);
   const sizes = line("sizes");
+  const earlier = await loadEarlierPackages(supabase, projectId);
   const picks: PlanPick[] = [];
   (read!.result as PlanResult).trades.forEach((t, ti) => {
     if (fd.get(`t_${ti}`) !== "on") return;
     const items: string[] = [];
-    const checklist: string[] = [];
-    t.items.forEach((item, i) => {
+    t.items.forEach((_, i) => {
       const said = line(`x_${ti}_${i}`);
       if (fd.get(`i_${ti}_${i}`) !== "on" || !said) return;
       items.push(said);
-      // The checklist gets the short version, unless the line was rewritten.
-      if (item.checklist) checklist.push(said === itemLine(item) ? item.text : said);
     });
     const gaps = t.gaps.flatMap((_, i) => (fd.get(`g_${ti}_${i}`) === "on" ? [line(`y_${ti}_${i}`)] : [])).filter(Boolean);
     const past = Array.from({ length: MAX_PAST_ITEMS }, (_, i) => (fd.get(`p_${ti}_${i}`) === "on" ? line(`q_${ti}_${i}`) : "")).filter(Boolean);
-    picks.push({ trade: t.trade, title: t.title, summary: line(`s_${ti}`), items, gaps, checklist, past, notes: line(`n_${ti}`), sizes });
+    picks.push({ trade: t.trade, title: t.title, summary: line(`s_${ti}`), items, gaps, past, provided: startingScope(t.trade, earlier).provided, notes: line(`n_${ti}`), sizes });
   });
   if (!picks.length) go(path, { error: "Tick at least one trade." });
   const empty = picks.find((p) => !p.items.length && !p.gaps.length && !p.past?.length);

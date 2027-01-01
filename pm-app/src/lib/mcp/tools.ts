@@ -1246,7 +1246,7 @@ const getBids: Tool = {
   name: "get_bids",
   title: "Bids on a job",
   description:
-    "A job's bid packages: who was invited and what they answered, every bid with its amount and $/sf, what each bid left out of the scope checklist or priced separately, and who was awarded at what contract amount. Optionally one trade only.",
+    "A job's bid packages: who was invited and what they answered, every bid with its amount and $/sf, what each bid says it leaves out or prices separately, and who was awarded at what contract amount. Optionally one trade only.",
   inputSchema: {
     type: "object",
     properties: {

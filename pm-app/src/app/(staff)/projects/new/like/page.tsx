@@ -113,7 +113,7 @@ export default async function StartLikePage({ searchParams }: { searchParams: Pr
         </div>
         <fieldset className="stack" style={{ border: 0, padding: 0, margin: 0 }}>
           <legend className="small muted">Copy</legend>
-          <label className="check"><input type="checkbox" name="packages" defaultChecked={opts.packages} /> Bid packages with their scope checklists (as drafts)</label>
+          <label className="check"><input type="checkbox" name="packages" defaultChecked={opts.packages} /> Bid packages with their scopes of work (as drafts)</label>
           <label className="check" style={{ marginLeft: "1.5rem" }}><input type="checkbox" name="invite" defaultChecked={opts.invite} /> Invite the same subs</label>
           <label className="check"><input type="checkbox" name="schedule" defaultChecked={opts.schedule} /> Schedule, with the days each task really took</label>
           <label className="check"><input type="checkbox" name="budget" defaultChecked={opts.budget} /> Starting budget from what each category really cost</label>
@@ -181,7 +181,7 @@ export default async function StartLikePage({ searchParams }: { searchParams: Pr
                   <p className="muted">{src.name} has no bid packages.</p>
                 ) : (
                   <table>
-                    <thead><tr><th>Package</th><th>Trade</th><th className="right">Checklist items</th><th className="right">Subs invited</th></tr></thead>
+                    <thead><tr><th>Package</th><th>Trade</th><th className="right">Lines of work</th><th className="right">Subs invited</th></tr></thead>
                     <tbody>
                       {plan.packages.map((p, i) => (
                         <tr key={i}><td>{p.title}</td><td>{p.trade ?? "—"}</td><td className="right">{p.items}</td><td className="right">{opts.invite ? p.invited : 0}</td></tr>

@@ -1,5 +1,6 @@
 // Draft bid packages from the plans: the checks on Claude's answer, the money hold, and
 // turning ticked trades into draft packages. Made-up plans only.
+import { readScopeText } from "@/lib/scope-start";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 process.env.PM_LOCAL = "1";
@@ -62,8 +63,8 @@ describe("checking the drafts", () => {
     expect(readPlanResult({ trades: [null, { trade: "Siding", items: "x" }] }, 1).trades).toEqual([]);
   });
   it("writes the package text and doesn't repeat checklist items", () => {
-    expect(packageText({ summary: "Two walls.", items: ["One (A1)"], gaps: ["Paint color"], notes: "Verify on site", sizes: "New area 900 sf (A1)" })).toBe("Two walls.\n\nBuilding sizes on the plans: New area 900 sf (A1)\n\nFrom the plans (measure your own quantities unless one is given):\n- One (A1)\n\nNotes: Verify on site\n\nNot shown on the plans:\n- Paint color");
-    expect(packageText({ summary: "", items: ["One (A1)"], gaps: [] })).toBe("From the plans (measure your own quantities unless one is given):\n- One (A1)");
+    expect(packageText({ summary: "Two walls.", gaps: ["Paint color"], notes: "Verify on site", sizes: "New area 900 sf (A1)" })).toBe("Two walls.\n\nBuilding sizes on the plans: New area 900 sf (A1)\n\nThe sheet numbers in the scope are where it is on the plans. Measure your own quantities unless one is given.\n\nNotes: Verify on site\n\nNot shown on the plans:\n- Paint color");
+    expect(packageText({ summary: "Two walls.", gaps: [], fromPlans: false })).toBe("Two walls.");
     expect(newLabels(["Stairs"], ["stairs", "Set the beams", "Set the beams."])).toEqual(["Set the beams"]);
   });
 });
@@ -85,13 +86,10 @@ describe("past jobs", () => {
   it("names trades past jobs paid for that this job doesn't have", () => {
     expect(missingTrades(["plumbing", "Framing"], [homes, shop]).map((t) => [t.trade, t.jobs])).toEqual([["Mechanical", ["Lakeside"]], ["Paving", ["Lakeside"]]]);
   });
-  it("offers past checklist items the draft leaves out, once, without the usual ones", () => {
+  it("offers past lines the draft leaves out, the last job's first, without another job's plan lines or the old stock list", () => {
     const pack = (j: string, labels: string[], trade = "Roofing") => ({ trade, title: "Roof", job: j, labels });
-    const past = [pack("Lakeside", ["Snow guards", "Flashings and vents", "Permits and inspections for this trade", "Roof hatch"]), pack("Ridgeline", ["snow guards.", "Heat cable"]), pack("Ridgeline", ["Dock seals"], "Siding")];
-    expect(pastItems("Roofing", ["New roof hatch over the stair"], past)).toEqual([{ label: "Snow guards", jobs: ["Lakeside", "Ridgeline"] }, { label: "Heat cable", jobs: ["Ridgeline"] }]);
-  });
-  it("puts ticked items in the package without saying where they came from", () => {
-    expect(packageText({ summary: "", items: ["One (A1)"], gaps: [], past: ["Snow guards"] })).toBe("From the plans (measure your own quantities unless one is given):\n- One (A1)\n\nAlso include:\n- Snow guards");
+    const past = [pack("Lakeside", ["Snow guards", "Get your own permit", "Roof hatch", "2 roof drains (A1.02)"]), pack("Ridgeline", ["snow guards.", "Heat cable"]), pack("Older", ["Permits and inspections for this trade", "All materials", "Cleanup and haul-off of your debris", "Equipment and lifts", "One-year warranty", "Flashings"]), pack("Ridgeline", ["Dock seals"], "Siding")];
+    expect(pastItems("Roofing", ["New roof hatch over the stair"], past)).toEqual([{ label: "Snow guards", jobs: ["Lakeside", "Ridgeline"], last: true }, { label: "Get your own permit", jobs: ["Lakeside"], last: true }, { label: "Heat cable", jobs: ["Ridgeline"], last: false }]);
   });
 });
 
@@ -178,7 +176,7 @@ describe("reading the plans", () => {
 });
 
 describe("making draft packages", () => {
-  const pick = (o: Partial<PlanPick> = {}): PlanPick => ({ trade: "Windows", title: "Windows and exterior doors (supply)", summary: "Windows.", items: ["New windows (A2.01)"], gaps: [], checklist: ["Egress windows"], ...o });
+  const pick = (o: Partial<PlanPick> = {}): PlanPick => ({ trade: "Windows", title: "Windows and exterior doors (supply)", summary: "Windows.", items: ["New windows (A2.01)"], gaps: [], ...o });
   const opts = { bidDue: "2027-01-15", invite: true };
   const ready = async () => (await one<{ id: string }>("insert into public.plan_reads (project_id, status, result) values ($1, 'ready', '{}') returning id", [ids.job])).id;
   const scope = (trade: string) => one<{ id: string; status: string; description: string; sent: number; items: string[] }>(
@@ -187,10 +185,11 @@ describe("making draft packages", () => {
 
   it("makes a draft, lines up the trade's subs, sends nothing, and ignores a second press", async () => {
     const id = await ready();
-    expect(await makePackages(ids.owner, ids.job, id, [pick()], opts)).toMatchObject({ added: ["Windows and exterior doors (supply)"], invited: 1 });
+    expect(await makePackages(ids.owner, ids.job, id, [pick({ past: ["Snow guards"], provided: ["Dumpster on site"] })], opts)).toMatchObject({ added: ["Windows and exterior doors (supply)"], invited: 1 });
     const s = await scope("Windows");
     expect(s).toMatchObject({ status: "draft", sent: 0 });
-    expect(s.items).toEqual(expect.arrayContaining(["Screens", "Egress windows"]));
+    expect(s.items).toEqual(["New windows (A2.01)", "Snow guards"]);
+    expect(readScopeText(s.description).provided).toEqual(["Dumpster on site"]);
     expect(await makePackages(ids.owner, ids.job, id, [pick()], opts)).toMatchObject({ added: [], joined: [], skipped: ["Windows and exterior doors (supply)"] });
     expect((await scope("Windows")).description).toBe(s.description);
   });
@@ -202,10 +201,11 @@ describe("making draft packages", () => {
     expect(await makePackages(ids.owner, ids.job, id, p, opts)).toMatchObject({ added: ["Insulation"], skipped: [] });
   });
   it("adds under a draft that's already there, and leaves one that's out for bids alone", async () => {
-    await asAdmin((db) => db.query("insert into public.scopes (project_id, title, trade, description, status) values ($1, 'Roof', 'Roofing', 'My own words', 'draft'), ($1, 'Paint', 'Painting', 'Sent', 'bidding')", [ids.job]));
+    await asAdmin((db) => db.query("insert into public.scopes (project_id, title, trade, description, status) values ($1, 'Roof', 'Roofing', E'My own words\n\nWe provide:\n- Lifts', 'draft'), ($1, 'Paint', 'Painting', 'Sent', 'bidding')", [ids.job]));
     const r = await makePackages(ids.owner, ids.job, await ready(), [pick({ trade: "Roofing" }), pick({ trade: "Painting", title: "Painting" })], opts);
     expect(r).toMatchObject({ joined: ["Roof"], skipped: ["Painting"] });
-    expect((await scope("Roofing")).description).toBe("My own words\n\nWindows.\n\nFrom the plans (measure your own quantities unless one is given):\n- New windows (A2.01)");
+    expect((await scope("Roofing")).description).toMatch(/^My own words\n\nWindows\.\n\nThe sheet numbers[^\n]*\n\nWe provide:\n- Lifts$/);
+    expect((await scope("Roofing")).items).toEqual(["New windows (A2.01)"]);
     expect((await scope("Painting")).description).toBe("Sent");
   });
   it("keeps the drafts from anyone who isn't staff, and staff can't rewrite a reading", async () => {

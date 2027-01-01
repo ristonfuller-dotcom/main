@@ -53,7 +53,7 @@ export function ScorecardCard({ s, jobName }: { s: Scorecard; jobName: Map<strin
         <ul className="small" style={{ margin: 0, paddingLeft: "1.2rem" }}>
           {s.openInvites > 0 && <li>{s.openInvites} invite{s.openInvites === 1 ? "" : "s"} still open.</li>}
           {s.saidNo > 0 && <li>Said no to {s.saidNo} invite{s.saidNo === 1 ? "" : "s"}.</li>}
-          {s.ghosted > 0 && <li className="late">Never answered {s.ghosted} invite{s.ghosted === 1 ? "" : "s"}.</li>}
+          {s.ghosted > 0 && <li className="late">No price on {s.ghosted} invite{s.ghosted === 1 ? "" : "s"}.</li>}
           {s.lateNow > 0 && <li className="late">{s.lateNow} schedule task{s.lateNow === 1 ? " is" : "s are"} past the end date and not done.</li>}
           {s.billedOver > 0 && <li className="late">Billed {money(s.billedOver)} more than their contracts.</li>}
           {s.rejectedInvoices > 0 && <li>{s.rejectedInvoices} of {s.invoices} invoices rejected.</li>}

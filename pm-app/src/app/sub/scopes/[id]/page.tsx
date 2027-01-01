@@ -1,11 +1,11 @@
 import Link from "next/link";
-import { BidChecklist, type ChecklistItem } from "@/components/BidChecklist";
+import { BidForm } from "@/components/BidForm";
+import { ScopeSheet } from "@/components/ScopeSheet";
 import { PaperworkRule } from "@/components/PaperworkBanner";
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { date, money } from "@/lib/format";
 import { BID_STATUS_LABEL } from "@/lib/subs";
-import { bidIntent, sendBid } from "../../actions";
 
 export const metadata = { title: "Bid package" };
 
@@ -29,27 +29,21 @@ export default async function SubScopePage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ error?: string; sent?: string; intent?: string }>;
+  searchParams: Promise<{ error?: string; sent?: string }>;
 }) {
   const { id } = await params;
-  const { error, sent, intent } = await searchParams;
+  const { error, sent } = await searchParams;
   const supabase = await createClient();
   const { data: scope } = await supabase.from("scopes").select("id, project_id, title, trade, description, bid_due, status").eq("id", id).maybeSingle();
   if (!scope) notFound();
   // Let the office know this sub opened the package.
   await supabase.rpc("sub_open_scope", { p_scope_id: id });
-  const [{ data: bid }, { data: jobs }, { data: docs }, { data: items }, { data: invite }] = await Promise.all([
+  const [{ data: bid }, { data: jobs }, { data: docs }, { data: items }] = await Promise.all([
     supabase.from("sub_bids").select("id, amount, notes, exclusions, status, submitted_at").eq("scope_id", id).maybeSingle(),
     supabase.rpc("sub_projects"),
     supabase.from("documents").select("id, file_name, scope_id, created_at").eq("project_id", scope.project_id as string).eq("doc_kind", "bid_doc").order("created_at"),
     supabase.from("scope_items").select("id, label, is_alternate").eq("scope_id", id).order("sort"),
-    supabase.from("scope_invites").select("response, response_note").eq("scope_id", id).maybeSingle(),
   ]);
-  const { data: myAnswers } = bid
-    ? await supabase.from("bid_item_answers").select("item_id, answer, amount, note").eq("bid_id", bid.id as string)
-    : { data: [] as { item_id: string; answer: string; amount: number | null; note: string | null }[] };
-  const checklist = (items ?? []) as ChecklistItem[];
-  const response = (invite?.response as string | null) ?? null;
   const { data: myFiles } = bid
     ? await supabase.from("documents").select("id, file_name, scope_id, created_at").eq("sub_bid_id", bid.id as string).eq("doc_kind", "bid").order("created_at")
     : { data: [] };
@@ -85,38 +79,6 @@ export default async function SubScopePage({
           )}
         </p>
       )}
-      {intent === "will_bid" && <p className="success">Thanks, we&apos;ll look for your bid.</p>}
-      {intent === "wont_bid" && <p className="success">Thanks for letting us know. You won&apos;t get reminders for this one.</p>}
-
-      {canBid && !bid && (
-        <section className="card">
-          <h2 style={{ marginTop: 0 }}>Will you bid this?</h2>
-          {response === "wont_bid" ? (
-            <p style={{ marginTop: 0 }}>You said you&apos;re not bidding this one.{invite?.response_note ? ` (${invite.response_note as string})` : ""} Changed your mind? Press I&apos;ll bid, or just send your bid below.</p>
-          ) : response === "will_bid" ? (
-            <p style={{ marginTop: 0 }}>You said you&apos;ll bid. Send it below when it&apos;s ready.</p>
-          ) : (
-            <p style={{ marginTop: 0 }}>Let us know either way, so we know who to wait for.</p>
-          )}
-          <div className="row">
-            {response !== "will_bid" && (
-              <form action={bidIntent}>
-                <input type="hidden" name="scope_id" value={id} />
-                <input type="hidden" name="response" value="will_bid" />
-                <button className="btn primary">I&apos;ll bid</button>
-              </form>
-            )}
-            {response !== "wont_bid" && (
-              <form action={bidIntent} className="row">
-                <input type="hidden" name="scope_id" value={id} />
-                <input type="hidden" name="response" value="wont_bid" />
-                <input name="note" placeholder="Why not? (optional)" aria-label="Why not" />
-                <button className="btn">Not this time</button>
-              </form>
-            )}
-          </div>
-        </section>
-      )}
 
       <section className="card">
         <h2 style={{ marginTop: 0 }}>1. Look over the plans</h2>
@@ -142,8 +104,8 @@ export default async function SubScopePage({
       </section>
 
       <section className="card">
-        <h2 style={{ marginTop: 0 }}>2. What&apos;s included</h2>
-        <p style={{ whiteSpace: "pre-wrap", margin: 0 }}>{(scope.description as string) || "Everything for this trade shown on the plans. Call us with questions."}</p>
+        <h2 style={{ marginTop: 0 }}>2. Scope of work</h2>
+        <ScopeSheet who="Your work" description={scope.description as string | null} items={(items ?? []) as { label: string; is_alternate: boolean }[]} pdf={`/exports/scope/${id}`} />
       </section>
 
       {bid && (
@@ -157,35 +119,14 @@ export default async function SubScopePage({
       )}
 
       {canBid ? (
-        <form action={sendBid} className="card stack">
-          <h2 style={{ margin: 0 }}>3. {bid ? "Change your bid" : "Send your bid"}</h2>
-          <input type="hidden" name="scope_id" value={id} />
-          {checklist.length > 0 && (
-            <BidChecklist
-              items={checklist}
-              answers={Object.fromEntries((myAnswers ?? []).map((a) => [a.item_id as string, { answer: a.answer as string, amount: a.amount != null ? Number(a.amount) : null }]))}
-            />
-          )}
-          <div className="form-grid">
-            <label>
-              {checklist.length ? "Total price (everything marked \u201cin my price\u201d)" : "Total price"}
-              <input name="amount" inputMode="decimal" placeholder="$" required defaultValue={bid ? Number(bid.amount) : ""} />
-            </label>
-            <label>
-              Your bid as a PDF (optional)
-              <input type="file" name="file" accept="application/pdf,image/jpeg,image/png" />
-            </label>
-            <label className="wide">
-              Breakdown and notes (optional)
-              <textarea name="notes" placeholder="What your price covers, any breakdown you want to show" defaultValue={(bid?.notes as string) ?? ""} />
-            </label>
-            <label className="wide">
-              Not included (exclusions)
-              <textarea name="exclusions" placeholder="Anything you're leaving out" defaultValue={(bid?.exclusions as string) ?? ""} />
-            </label>
-          </div>
-          <div><button className="btn primary">{bid ? "Update my bid" : "Send my bid"}</button></div>
-        </form>
+        <section className="card">
+          <h2 style={{ marginTop: 0 }}>3. {bid ? "Change your bid" : "Send your bid"}</h2>
+          <BidForm
+            key={(bid?.submitted_at as string) ?? "new"}
+            scopeId={id}
+            bid={bid ? { amount: Number(bid.amount), notes: (bid.notes as string) ?? "", exclusions: (bid.exclusions as string) ?? "" } : null}
+          />
+        </section>
       ) : (
         !won && <p className="muted">This package is no longer taking bids.</p>
       )}

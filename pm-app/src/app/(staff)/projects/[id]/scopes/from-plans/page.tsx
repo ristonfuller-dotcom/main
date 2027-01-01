@@ -219,10 +219,10 @@ function Drafts({ read, projectId, docIds, scopes, jobs, packages, buildingType 
                     )}
                     {past.length > 0 && (
                       <>
-                        <strong className="small">On your past jobs, not in this draft. Tick any this job needs.</strong>
+                        <strong className="small">From your past jobs, not on these plans. Your last job&apos;s lines are ticked; untick any this job doesn&apos;t need.</strong>
                         {past.map((g, n) => (
                           <div key={n} className="plan-item">
-                            <input type="checkbox" name={`p_${ti}_${n}`} aria-label={`Add: ${g.label}`} />
+                            <input type="checkbox" name={`p_${ti}_${n}`} defaultChecked={g.last} aria-label={`Add: ${g.label}`} />
                             <div>
                               <textarea name={`q_${ti}_${n}`} rows={2} defaultValue={g.label} aria-label="From a past job" />
                               <div className="small muted">From {g.jobs.join(", ")}</div>

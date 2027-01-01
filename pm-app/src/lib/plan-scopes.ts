@@ -163,13 +163,12 @@ export function itemLine(i: PlanItem): string {
 /** Items that need a person's eye before they go out start unticked. */
 export const needsLook = (i: PlanItem) => i.sheets.length === 0;
 
-/** The package's "What's included", in the plain-text shape subs already see. */
-export function packageText({ summary, items, gaps, past = [], notes = "", sizes = "" }: { summary: string; items: string[]; gaps: string[]; past?: string[]; notes?: string; sizes?: string }): string {
+/** The notes above a package's scope lines: everything from the plans that isn't a line to price. */
+export function packageText({ summary, gaps, notes = "", sizes = "", fromPlans = true }: { summary: string; gaps: string[]; notes?: string; sizes?: string; fromPlans?: boolean }): string {
   return [
     summary.trim(),
     sizes ? `Building sizes on the plans: ${sizes}` : "",
-    items.length ? `From the plans (measure your own quantities unless one is given):\n${items.map((i) => `- ${i}`).join("\n")}` : "",
-    past.length ? `Also include:\n${past.map((i) => `- ${i}`).join("\n")}` : "",
+    fromPlans ? "The sheet numbers in the scope are where it is on the plans. Measure your own quantities unless one is given." : "",
     notes ? `Notes: ${notes}` : "",
     gaps.length ? `Not shown on the plans:\n${gaps.map((g) => `- ${g}`).join("\n")}` : "",
   ]
@@ -177,7 +176,7 @@ export function packageText({ summary, items, gaps, past = [], notes = "", sizes
     .join("\n\n");
 }
 
-/** Add checklist labels that aren't already there in other words. */
+/** Scope lines that aren't already there in other words. */
 export function newLabels(have: string[], more: string[]): string[] {
   const seen = new Set(have.map(itemKey));
   return more.filter((l) => {
