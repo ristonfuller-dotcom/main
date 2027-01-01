@@ -36,11 +36,18 @@ export type Project = {
   client_id: string | null;
   address: string | null;
   property_owner?: string | null;
+  signing_company?: string | null;
+  signing_company_license?: string | null;
+  legal_description?: string | null;
   status: ProjectStatus;
   contract_type: "fixed_price" | "cost_plus";
   tax_rate: number;
   start_date: string | null;
   target_date: string | null;
+  /** Substantial completion: the day the subs' one-year warranty started. */
+  warranty_start?: string | null;
+  /** Typed end of the subs' warranty; blank = one year. */
+  warranty_end?: string | null;
   contract_price: number | null;
   signed_estimate_id: string | null;
   notes: string | null;
@@ -168,11 +175,15 @@ export type CompanySettings = {
   require_waiver?: boolean;
   require_paperwork?: boolean;
   email_subs?: boolean;
+  reminder_emails?: boolean;
   require_signed_contract?: boolean;
   require_pay_waivers?: boolean;
   subcontract_terms?: string;
   waiver_conditional_text?: string;
   waiver_unconditional_text?: string;
+  waiver_final_conditional_text?: string;
+  waiver_final_unconditional_text?: string;
+  supplier_waiver_min?: number;
   retainage_enabled?: boolean;
   client_features?: boolean;
   owner_contract_terms?: string;

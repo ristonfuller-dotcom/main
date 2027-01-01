@@ -2,12 +2,15 @@ import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { date, todayLocal } from "@/lib/format";
 import { ProjectHeader } from "@/components/ProjectHeader";
+import { VoiceLog } from "@/components/VoiceLog";
+import { getProfile } from "@/lib/auth";
+import { voiceReady } from "@/lib/jarvis/voice";
 import { deleteDailyLog, saveDailyLog } from "../../field-actions";
 
 /* eslint-disable @next/next/no-img-element -- photos come from our own /files route */
 export const metadata = { title: "Daily logs" };
 
-type Log = { id: string; log_date: string; weather: string | null; temp_f: number | null; crew_count: number | null; work_done: string | null; issues: string | null };
+type Log = { id: string; log_date: string; weather: string | null; temp_f: number | null; crew_count: number | null; work_done: string | null; issues: string | null; updated_at: string };
 type Doc = { id: string; file_name: string; content_type: string | null; daily_log_id: string };
 
 export default async function LogsPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string; ok?: string; edit?: string }> }) {
@@ -18,9 +21,16 @@ export default async function LogsPage({ params, searchParams }: { params: Promi
   if (!project) notFound();
   const { data: rows } = await supabase.from("daily_logs").select("*").eq("project_id", id).order("log_date", { ascending: false }).limit(60);
   const logs = (rows ?? []) as Log[];
-  const { data: docRows } = logs.length
-    ? await supabase.from("documents").select("id, file_name, content_type, daily_log_id").in("daily_log_id", logs.map((l) => l.id))
-    : { data: [] };
+  const ids = logs.map((l) => l.id);
+  const [{ data: docRows }, { data: voiceRows }] = logs.length
+    ? await Promise.all([
+        supabase.from("documents").select("id, file_name, content_type, daily_log_id").in("daily_log_id", ids),
+        supabase.from("daily_log_voice").select("daily_log_id, heard").in("daily_log_id", ids).order("created_at"),
+      ])
+    : [{ data: [] }, { data: [] }];
+  const said = new Map<string, string[]>();
+  for (const v of (voiceRows ?? []) as { daily_log_id: string; heard: string }[]) said.set(v.daily_log_id, [...(said.get(v.daily_log_id) ?? []), v.heard]);
+  const me = await getProfile();
   const photos = new Map<string, Doc[]>();
   for (const d of (docRows ?? []) as Doc[]) photos.set(d.daily_log_id, [...(photos.get(d.daily_log_id) ?? []), d]);
   const today = todayLocal();
@@ -29,7 +39,16 @@ export default async function LogsPage({ params, searchParams }: { params: Promi
   return (
     <>
       <ProjectHeader id={id} name={project.name as string} title="Daily logs" active="logs" error={error} ok={ok} />
-      <form action={saveDailyLog} className="card stack">
+      {me?.role === "owner" && (
+        <VoiceLog
+          ownerId={me.id}
+          projectId={id}
+          job={project.name as string}
+          ready={Boolean(process.env.ANTHROPIC_API_KEY) && voiceReady()}
+          logs={logs.map(({ log_date, work_done, issues }) => ({ log_date, work_done, issues }))}
+        />
+      )}
+      <form key={`${editing?.id ?? "new"}:${editing?.updated_at ?? today}`} action={saveDailyLog} className="card stack">
         <h2 style={{ margin: 0 }}>{editing ? `Log for ${date(editing.log_date)}` : "Today's log"}</h2>
         <p className="small muted" style={{ margin: 0 }}>One log per day. Saving the same date again updates it and adds any new photos.</p>
         <input type="hidden" name="project_id" value={id} />
@@ -65,6 +84,12 @@ export default async function LogsPage({ params, searchParams }: { params: Promi
           </p>
           {l.work_done && <p style={{ margin: 0, whiteSpace: "pre-wrap" }}>{l.work_done}</p>}
           {l.issues && <p className="error" style={{ margin: 0, whiteSpace: "pre-wrap" }}>{l.issues}</p>}
+          {said.has(l.id) && (
+            <details className="small">
+              <summary>What was said</summary>
+              {said.get(l.id)!.map((h, i) => <p key={i} style={{ whiteSpace: "pre-wrap" }}>{h}</p>)}
+            </details>
+          )}
           {(photos.get(l.id) ?? []).length > 0 && (
             <div className="photo-grid">
               {photos.get(l.id)!.map((p) => (

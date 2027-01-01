@@ -226,11 +226,13 @@ export async function clientIp(): Promise<string | null> {
   return h.get("x-real-ip")?.trim() || h.get("x-forwarded-for")?.split(",")[0]?.trim() || null;
 }
 
+export type EmailFile = { filename: string; data: Buffer };
+
 /** Send an email through Resend. Throws with a plain message when it fails. */
-export async function sendEmail(to: string, subject: string, text: string, replyTo?: string | null): Promise<void> {
+export async function sendEmail(to: string, subject: string, text: string, replyTo?: string | null, attachments: EmailFile[] = []): Promise<void> {
   // For testing: write the email to the server log instead of sending it.
   if (process.env.PM_MAIL_TO_LOG === "1") {
-    console.log(`[mail] to=${to} subject=${subject}${replyTo ? ` reply-to=${replyTo}` : ""}\n${text}`);
+    console.log(`[mail] to=${to} subject=${subject}${replyTo ? ` reply-to=${replyTo}` : ""}${attachments.map((a) => ` file=${a.filename}`).join("")}\n${text}`);
     return;
   }
   const key = process.env.RESEND_API_KEY;
@@ -238,7 +240,8 @@ export async function sendEmail(to: string, subject: string, text: string, reply
   const res = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ from: process.env.MAIL_FROM || "Job Manager <onboarding@resend.dev>", to: [to], subject, text, ...(replyTo ? { reply_to: replyTo } : {}) }),
+    body: JSON.stringify({ from: process.env.MAIL_FROM || "Job Manager <onboarding@resend.dev>", to: [to], subject, text, ...(replyTo ? { reply_to: replyTo } : {}),
+      ...(attachments.length ? { attachments: attachments.map((a) => ({ filename: a.filename, content: a.data.toString("base64") })) } : {}) }),
   });
   if (!res.ok) {
     const body = await res.text().catch(() => "");

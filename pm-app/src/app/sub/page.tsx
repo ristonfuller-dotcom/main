@@ -17,7 +17,7 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
   const { today } = p;
 
   const steps: Step[] = [];
-  if (p.paper.blocked) {
+  if (p.billingLocked) {
     steps.push({
       key: "paperwork",
       tone: "bad",
@@ -25,6 +25,16 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
       detail: `Still needed: ${p.paper.missing.join("; ")}. No invoice can be sent or paid until this is done.`,
       href: "/sub/paperwork",
       cta: "Update paperwork",
+    });
+  }
+  if (p.needsRegistration) {
+    steps.push({
+      key: "registration",
+      tone: "info",
+      title: "Add your legal name and contractor registration",
+      detail: "They go on your contracts. We only ask once.",
+      href: "/sub/paperwork#registration",
+      cta: "Add them",
     });
   }
   for (const c of p.toSign) {
@@ -37,13 +47,23 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
       cta: "Read and sign",
     });
   }
+  for (const x of p.changes) {
+    steps.push({
+      key: `change-${x.id}`,
+      tone: "do",
+      title: `Change to your contract: ${x.title}`,
+      detail: `${p.contractTitle.get(x.subcontract_id) ?? ""} · ${Number(x.sub_change) > 0 ? "adds" : "takes off"} ${money(Math.abs(Number(x.sub_change)))}. It counts only if you agree.`,
+      href: `/sub/contracts/${x.subcontract_id}#changes`,
+      cta: "Say yes or no",
+    });
+  }
   if (p.waivers.length) {
     const n = p.waivers.length;
     steps.push({
       key: "waivers",
       tone: "do",
       title: `Sign ${n} lien waiver${n === 1 ? "" : "s"}`,
-      detail: `We filled ${n === 1 ? "it" : "them"} in for you. ${p.waivers.map(({ i }) => `#${i.invoice_no ?? "?"} ${money(i.amount)}`).join(", ")}. Your next payment waits until they're signed.`,
+      detail: `We filled ${n === 1 ? "it" : "them"} in for you. ${p.waivers.map(({ i }) => `${i.is_retainage_release ? "Retainage" : `#${i.invoice_no ?? "?"}`} ${money(Number(i.amount) - Number(i.retainage_held ?? 0))}`).join(", ")}. Your next payment waits until they're signed.`,
       href: "/sub/money#waivers",
       cta: "Sign waivers",
     });
@@ -164,12 +184,13 @@ export default async function SubHome({ searchParams }: { searchParams: Promise<
           )}
           {p.todos.length > 0 && (
             <>
-              <h3 style={{ margin: 0 }}>Punch list and to-dos ({p.todos.length})</h3>
+              <h3 style={{ margin: 0 }}>{p.todos.some((t) => t.kind === "warranty") ? "Punch list, repairs and to-dos" : "Punch list and to-dos"} ({p.todos.length})</h3>
               <ul className="plain-list">
                 {p.todos.map((t) => (
                   <li key={t.id}>
                     <div>
-                      <strong>{t.title}</strong>
+                      <strong>{t.title}</strong>{t.kind === "warranty" && <span className="badge open" style={{ marginLeft: 6 }}>Warranty repair</span>}
+                      {t.owner_note ? <div className="small crit-note">Not right yet: {t.owner_note}</div> : null}
                       <div className="small muted">
                         {p.jobName.get(t.project_id)}
                         {t.location ? ` · ${t.location}` : ""}

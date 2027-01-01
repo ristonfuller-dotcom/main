@@ -13,6 +13,8 @@ export const MAX_SPOKEN_CHARS = 1000;
 export const SPEAK_CENTS_PER_CHAR = 0.03;
 export const LISTEN_CENTS = 0.5;
 export const MAX_LISTEN_CENTS = 10;
+/** Listening to a recording this long: $0.40 an hour, and never less than a question. */
+export const listenCents = (seconds: number) => Math.max(LISTEN_CENTS, (seconds / 3600) * 40);
 
 /** At most max characters, cut at the end of a sentence when one ends in the second half. */
 export function clip(text: string, max: number): string {

@@ -410,6 +410,7 @@ d("database rules", () => {
       expect(roles).toEqual([{ role: "sub", sub_id: subA }, { role: "sub", sub_id: subB }]);
       // Paperwork on file, so these subs can bill (the rule itself is tested below).
       await admin("update subs set insurance_expires = current_date + 365, workers_comp_exempt = true, w9_received = true where id in ($1, $2)", [subA, subB]);
+      await admin("insert into documents (sub_id, doc_kind, file_name, content_type, size_bytes, storage_path) select id, 'insurance', 'coi.pdf', 'application/pdf', 10, 'subs/' || id || '/coi.pdf' from subs where id in ($1, $2)", [subA, subB]);
     });
 
     it("shows a sub only scopes they were invited to, without job prices", async () => {
@@ -472,8 +473,8 @@ d("database rules", () => {
       const doc = "insert into documents (project_id, sub_invoice_id, file_name, content_type, size_bytes, storage_path) values ($1, $2, 'inv.pdf', 'application/pdf', 10, $3)";
       await expect(as(subUserB, doc, [jobId, inv, "b/x.pdf"])).rejects.toThrow(/row-level security/);
       await as(subUserA, doc, [jobId, inv, "a/x.pdf"]);
-      expect(await as(subUserB, "select id from documents")).toHaveLength(0);
-      expect(await as(subUserA, "select file_name from documents")).toEqual([{ file_name: "inv.pdf" }]);
+      expect(await as(subUserB, "select id from documents where sub_invoice_id is not null")).toHaveLength(0);
+      expect(await as(subUserA, "select file_name from documents where sub_invoice_id is not null")).toEqual([{ file_name: "inv.pdf" }]);
       await as(crew, "select approve_sub_invoice($1)", [inv]);
       const [d] = await admin<{ linked: boolean }>("select cost_entry_id is not null as linked from documents where sub_invoice_id = $1", [inv]);
       expect(d.linked).toBe(true);
@@ -648,7 +649,7 @@ d("database rules", () => {
       const [p] = await as<{ id: string }>(crew, "insert into projects (name) values ('Paperwork job') returning id");
       const [s] = await as<{ id: string }>(crew, "insert into subs (name, email) values ('Nome Siding', 'n@siding.com') returning id");
       const n = await signUp("n@siding.com");
-      const [c] = await as<{ id: string }>(crew, "insert into subcontracts (project_id, sub_id, title, amount) values ($1, $2, 'Siding', 9000) returning id", [p.id, s.id]);
+      const [c] = await as<{ id: string }>(crew, "insert into subcontracts (project_id, sub_id, title, amount, sent_at) values ($1, $2, 'Siding', 9000, now()) returning id", [p.id, s.id]);
       const bill = (no = "S-1") => as(n, "select submit_sub_invoice($1, $2, null, 1000, null)", [c.id, no]);
       await expect(bill()).rejects.toThrow(/Liability insurance certificate.*Workers comp.*W-9/);
       // Staff can still enter one for them.
@@ -658,6 +659,9 @@ d("database rules", () => {
       await expect(as(n, "update subs set name = 'Hacked' where id = $1 returning id", [s.id])).resolves.toHaveLength(0);
       await expect(bill()).rejects.toThrow(/Still needed: W-9\./);
       await as(n, "insert into documents (sub_id, doc_kind, file_name, content_type, size_bytes, storage_path) values ($1, 'w9', 'w9.pdf', 'application/pdf', 10, 'subs/n/w9.pdf')", [s.id]);
+      // A typed date isn't enough: the certificate itself has to be in.
+      await expect(bill()).rejects.toThrow(/we have the date, send the file/);
+      await as(n, "insert into documents (sub_id, doc_kind, file_name, content_type, size_bytes, storage_path) values ($1, 'insurance', 'coi.pdf', 'application/pdf', 10, 'subs/n/coi.pdf')", [s.id]);
       await bill();
       // Expired insurance blocks again; turning the rule off lets it through.
       await admin("update subs set insurance_expires = current_date - 1 where id = $1", [s.id]);
@@ -890,6 +894,7 @@ d("database rules", () => {
     it("tracks each invite: sent when the package goes out, opened, won't bid", async () => {
       [{ id: job }] = await as<{ id: string }>(crew, "insert into projects (name) values ('Follow-up job') returning id");
       [{ id: sub }] = await as<{ id: string }>(crew, "insert into subs (name, trade, email, insurance_expires, workers_comp_exempt, w9_received) values ('Mat-Su Framing', 'Framing', 'f@frame.com', current_date + 200, true, true) returning id");
+      await admin("insert into documents (sub_id, doc_kind, file_name, content_type, size_bytes, storage_path) select id, 'insurance', 'coi.pdf', 'application/pdf', 10, 'subs/' || id || '/coi.pdf' from subs where id in ($1)", [sub]);
       const [other] = await as<{ id: string }>(crew, "insert into subs (name, trade, email) values ('Kenai Framing', 'Framing', 'k@frame.com') returning id");
       subUser = await signUp("f@frame.com");
       otherUser = await signUp("k@frame.com");
@@ -962,8 +967,7 @@ d("database rules", () => {
       // Signed: the wording is locked, but a change order can still move the price.
       await expect(as(crew, "update subcontracts set scope_of_work = 'Less' where id = $1", [contract])).rejects.toThrow(/wording is locked/);
       await expect(as(crew, "update subcontracts set finish_date = current_date + 90 where id = $1", [contract])).rejects.toThrow(/wording is locked/);
-      await as(crew, "update subcontracts set amount = amount + 1000 where id = $1", [contract]);
-      await as(crew, "update subcontracts set amount = amount - 1000 where id = $1", [contract]);
+      await expect(as(crew, "update subcontracts set amount = amount + 1000 where id = $1", [contract])).rejects.toThrow(/price is locked/);
     });
 
     it("shows a sub the live schedule of their jobs, their own work marked, other trades without names", async () => {
@@ -987,6 +991,16 @@ d("database rules", () => {
       expect(await as(subUser, "select name from schedule_tasks where project_id = $1", [job])).toEqual([{ name: "Framing" }]);
     });
 
+    /** Upload a waiver signed on paper, then record it. */
+    const paper = async (user: string, invoiceId: string, kind: string) => {
+      const [d] = await admin<{ id: string }>(
+        "insert into documents (project_id, sub_invoice_id, doc_kind, file_name, content_type, size_bytes, storage_path) select project_id, id, 'waiver', 'w.pdf', 'application/pdf', 10, 'w/' || gen_random_uuid() from sub_invoices where id = $1 returning id",
+        [invoiceId],
+      );
+      return as(user, "select record_paper_waiver($1, $2, $3)", [invoiceId, kind, d.id]);
+    };
+    const sign = (user: string, id: string, kind: string, name = "Pat Framer") => as(user, "select sign_lien_waiver($1, $2, $3, 'Owner', true)", [id, kind, name]);
+
     it("won't mark a bill paid until the checklist is green, including the last payment's unconditional waiver", async () => {
       const [i1] = await admin<{ id: string }>("select id from sub_invoices where subcontract_id = $1 and invoice_no = 'F-1'", [contract]);
       const [{ sub_invoice_pay_blockers: b0 }] = await as<{ sub_invoice_pay_blockers: string[] }>(crew, "select sub_invoice_pay_blockers($1)", [i1.id]);
@@ -994,16 +1008,16 @@ d("database rules", () => {
       await as(crew, "select approve_sub_invoice($1)", [i1.id]);
       const pay = "update sub_invoices set status = 'paid', paid_date = current_date where id = $1";
       await expect(as(crew, pay, [i1.id])).rejects.toThrow(/Not ready to pay Mat-Su Framing invoice F-1: Lien waiver for this invoice/);
-      await as(subUser, "select sub_set_waiver($1, 'conditional')", [i1.id]);
+      await paper(subUser, i1.id, "conditional");
       // An earlier payment (bills paid the same day count as one check, see pay-together.test.ts).
       await as(crew, "update sub_invoices set status = 'paid', paid_date = current_date - 3 where id = $1", [i1.id]);
 
       await as(subUser, "select submit_sub_invoice($1, 'F-2', current_date, 40000, 'Roof framing')", [contract]);
       const [i2] = await admin<{ id: string }>("select id from sub_invoices where subcontract_id = $1 and invoice_no = 'F-2'", [contract]);
       await as(crew, "select approve_sub_invoice($1)", [i2.id]);
-      await as(subUser, "select sub_set_waiver($1, 'conditional')", [i2.id]);
+      await paper(subUser, i2.id, "conditional");
       await expect(as(crew, pay, [i2.id])).rejects.toThrow(/Unconditional waiver for the last payment \(#F-1\)/);
-      await as(subUser, "select sub_set_waiver($1, 'unconditional')", [i1.id]);
+      await paper(subUser, i1.id, "unconditional");
       // Expired insurance blocks payment too.
       await admin("update subs set insurance_expires = current_date - 1 where id = $1", [sub]);
       await expect(as(crew, pay, [i2.id])).rejects.toThrow(/Paperwork: Liability insurance \(expired/);
@@ -1011,15 +1025,19 @@ d("database rules", () => {
       const [{ sub_invoice_pay_blockers: b2 }] = await as<{ sub_invoice_pay_blockers: string[] }>(crew, "select sub_invoice_pay_blockers($1)", [i2.id]);
       expect(b2).toEqual([]);
       await as(crew, "update sub_invoices set status = 'paid', paid_date = current_date - 1 where id = $1", [i2.id]);
-      await expect(as(otherUser, "select sub_set_waiver($1, 'unconditional')", [i2.id])).rejects.toThrow(/Invoice not found/);
+      await expect(paper(otherUser, i2.id, "unconditional")).rejects.toThrow(/Invoice not found/);
     });
 
-    it("takes an uploaded unconditional waiver only after payment, and never steps back to conditional", async () => {
+    it("takes a paper waiver only with its file, and an unconditional one only after payment", async () => {
       await as(subUser, "select submit_sub_invoice($1, 'F-U', current_date, 100, 'Blocking')", [contract]);
       const [iu] = await admin<{ id: string }>("select id from sub_invoices where subcontract_id = $1 and invoice_no = 'F-U'", [contract]);
-      await expect(as(subUser, "select sub_set_waiver($1, 'unconditional')", [iu.id])).rejects.toThrow(/only after you've been paid/);
+      await expect(paper(subUser, iu.id, "unconditional")).rejects.toThrow(/only after you've been paid/);
       const [i1] = await admin<{ id: string }>("select id from sub_invoices where subcontract_id = $1 and invoice_no = 'F-1'", [contract]);
-      await as(subUser, "select sub_set_waiver($1, 'conditional')", [i1.id]);
+      await expect(paper(subUser, i1.id, "conditional")).rejects.toThrow(/isn't waiting on a conditional/);
+      await expect(as(subUser, "select record_paper_waiver($1, 'unconditional', null)", [i1.id])).rejects.toThrow(/Add the signed waiver/);
+      // The newer file replaces the older one, which stays on record as void.
+      await paper(subUser, i1.id, "unconditional");
+      expect(await admin("select 1 from lien_waivers where sub_invoice_id = $1 and kind = 'unconditional'", [i1.id])).toHaveLength(2);
       const [st] = await admin<{ waiver_status: string }>("select waiver_status from sub_invoices where id = $1", [i1.id]);
       expect(st.waiver_status).toBe("unconditional");
       await admin("delete from sub_invoices where id = $1", [iu.id]);
@@ -1030,30 +1048,30 @@ d("database rules", () => {
       await as(crew, "update projects set address = '123 Spur Rd, Wasilla AK' where id = $1", [job]);
       await as(subUser, "select submit_sub_invoice($1, 'F-3', current_date, 12500, 'Decks', null, current_date - 10, current_date + 5)", [contract]);
       const [i3] = await admin<{ id: string }>("select id from sub_invoices where subcontract_id = $1 and invoice_no = 'F-3'", [contract]);
+      // Nothing to sign until the job says who owns the property.
+      await expect(as(subUser, "select lien_waiver_text($1, 'conditional')", [i3.id])).rejects.toThrow(/office still has to add the property owner/);
+      await as(crew, "update projects set property_owner = 'Spur Holdings LLC' where id = $1", [job]);
       const [{ lien_waiver_text: cond }] = await as<{ lien_waiver_text: string }>(subUser, "select lien_waiver_text($1, 'conditional')", [i3.id]);
-      expect(cond).toMatch(/^CONDITIONAL WAIVER AND RELEASE ON PROGRESS PAYMENT/);
-      expect(cond).toContain("Claimant: Mat-Su Framing");
-      expect(cond).toContain("Owner: MARS Investments LLC");
+      expect(cond).toMatch(/^CONDITIONAL WAIVER, PROGRESS PAYMENT/);
+      expect(cond).toContain("Signed by: Mat-Su Framing");
+      expect(cond).toContain("Paid by: MARS Investments LLC");
       expect(cond).toContain("Property: 123 Spur Rd, Wasilla AK");
       expect(cond).toContain("Invoice: #F-3");
-      expect(cond).toContain("payment of $12,500.00");
+      expect(cond).toContain("Once we receive $12,500.00 and it clears");
       // Alaska: never past the signing day, even if the invoice runs ahead.
       const [{ today }] = await admin<{ today: string }>("select to_char(current_date, 'FMMonth FMDD, YYYY') as today");
       expect(cond).toContain(`Work through: ${today}`);
-      // A job owned by its own LLC shows that owner instead.
-      await as(crew, "update projects set property_owner = 'Spur Holdings LLC' where id = $1", [job]);
-      const [{ lien_waiver_text: cond2 }] = await as<{ lien_waiver_text: string }>(crew, "select lien_waiver_text($1, 'conditional')", [i3.id]);
-      expect(cond2).toContain("Owner: Spur Holdings LLC");
+      expect(cond).toContain("Property owner: Spur Holdings LLC");
       await expect(as(otherUser, "select lien_waiver_text($1, 'conditional')", [i3.id])).rejects.toThrow(/Invoice not found/);
 
-      await expect(as(subUser, "select sign_lien_waiver($1, 'unconditional', 'Pat Framer')", [i3.id])).rejects.toThrow(/only after you've been paid/);
-      await expect(as(subUser, "select sign_lien_waiver($1, 'conditional', ' ')", [i3.id])).rejects.toThrow(/Type your full name/);
-      await expect(as(otherUser, "select sign_lien_waiver($1, 'conditional', 'Kenai Guy')", [i3.id])).rejects.toThrow(/Invoice not found/);
-      await as(subUser, "select sign_lien_waiver($1, 'conditional', 'Pat Framer', 'Owner')", [i3.id]);
-      await expect(as(subUser, "select sign_lien_waiver($1, 'conditional', 'Pat Framer')", [i3.id])).rejects.toThrow(/already signed/);
+      await expect(sign(subUser, i3.id, "unconditional", "Pat Framer")).rejects.toThrow(/only after you've been paid/);
+      await expect(sign(subUser, i3.id, "conditional", " ")).rejects.toThrow(/Type your full name/);
+      await expect(sign(otherUser, i3.id, "conditional", "Kenai Guy")).rejects.toThrow(/Invoice not found/);
+      await sign(subUser, i3.id, "conditional", "Pat Framer");
+      await expect(sign(subUser, i3.id, "conditional", "Pat Framer")).rejects.toThrow(/already signed/);
       const [w] = await as<{ body: string; signed_name: string; amount: string }>(crew, "select body, signed_name, amount from lien_waivers where sub_invoice_id = $1", [i3.id]);
       expect(w).toMatchObject({ signed_name: "Pat Framer", amount: "12500.00" });
-      expect(w.body).toContain("Owner: Spur Holdings LLC");
+      expect(w.body).toContain("Property owner: Spur Holdings LLC");
       expect(await as(otherUser, "select id from lien_waivers")).toHaveLength(0);
       await expect(as(subUser, "update lien_waivers set amount = 1")).resolves.toEqual([]); // no rows writable
       // The signed wording stays as signed even if the settings change.
@@ -1069,12 +1087,12 @@ d("database rules", () => {
       await expect(as(crew, pay, [i3.id])).rejects.toThrow(/Unconditional waiver for the last payment \(#F-2\)/);
       const [{ lien_waiver_text: uncond }] = await as<{ lien_waiver_text: string }>(subUser, "select lien_waiver_text($1, 'unconditional')", [i2.id]);
       expect(uncond).toMatch(/^UNCONDITIONAL WAIVER/);
-      expect(uncond).toContain("has been paid $40,000.00 (check #1043, paid");
-      await as(subUser, "select sign_lien_waiver($1, 'unconditional', 'Pat Framer')", [i2.id]);
+      expect(uncond).toContain("We received $40,000.00 by check #1043 on");
+      await sign(subUser, i2.id, "unconditional", "Pat Framer");
       await as(crew, pay, [i3.id]);
       const [{ lien_waiver_text: u3 }] = await as<{ lien_waiver_text: string }>(subUser, "select lien_waiver_text($1, 'unconditional')", [i3.id]);
-      expect(u3).toContain("(Check #1050, paid");
-      await as(subUser, "select sign_lien_waiver($1, 'unconditional', 'Pat Framer')", [i3.id]);
+      expect(u3).toContain("by Check #1050 on");
+      await sign(subUser, i3.id, "unconditional", "Pat Framer");
       const [st] = await admin<{ waiver_status: string }>("select waiver_status from sub_invoices where id = $1", [i3.id]);
       expect(st.waiver_status).toBe("unconditional");
       await admin("update company_settings set waiver_conditional_text = default");
@@ -1083,12 +1101,13 @@ d("database rules", () => {
     it("asks for a new waiver when the office changes an invoice amount", async () => {
       await as(subUser, "select submit_sub_invoice($1, 'F-4', current_date, 5000, 'Stairs')", [contract]);
       const [i4] = await admin<{ id: string }>("select id from sub_invoices where subcontract_id = $1 and invoice_no = 'F-4'", [contract]);
-      await as(subUser, "select sign_lien_waiver($1, 'conditional', 'Pat Framer')", [i4.id]);
+      await sign(subUser, i4.id, "conditional", "Pat Framer");
       await as(crew, "update sub_invoices set amount = 4500 where id = $1", [i4.id]);
       const [st] = await admin<{ waiver_status: string }>("select waiver_status from sub_invoices where id = $1", [i4.id]);
       expect(st.waiver_status).toBe("none");
-      expect(await admin("select id from lien_waivers where sub_invoice_id = $1", [i4.id])).toHaveLength(0);
-      await as(subUser, "select sign_lien_waiver($1, 'conditional', 'Pat Framer')", [i4.id]);
+      // The old one is void, not gone.
+      expect(await admin("select void_reason from lien_waivers where sub_invoice_id = $1", [i4.id])).toEqual([{ void_reason: "Replaced: the payment amount changed" }]);
+      await sign(subUser, i4.id, "conditional", "Pat Framer");
     });
 
     it("keeps the email log for staff only", async () => {
@@ -1233,6 +1252,93 @@ d("database rules", () => {
       expect(seen).toContain("Cancelled after sending");
       for (const t of ["Draft", "Cancelled before sending", "Viking extra work"]) expect(seen).not.toContain(t);
     });
+
+    it("stops a change order once the work it changes has started", async () => {
+      const [t] = await as<{ id: string }>(crew, "insert into schedule_tasks (project_id, name, start_date, end_date) values ($1, 'SECRET framing', '2027-02-01', '2027-02-10') returning id", [job]);
+      const add = async (title: string) =>
+        (await as<{ id: string }>(crew, "insert into change_orders (project_id, title, price_change, before_task_id) values ($1, $2, 900, $3) returning id", [job, title, t.id]))[0].id;
+      const late = await add("Late one");
+      const draft = await add("Never sent");
+      await as(crew, "update change_orders set status = 'sent', sent_at = now() where id = $1", [late]);
+      const see = async () => (await as<Record<string, unknown>>(clientUser, "select *, to_char(work_starts, 'YYYY-MM-DD') as s from client_change_orders()")).find((c) => c.id === late)!;
+      expect(await see()).toMatchObject({ s: "2027-02-01", work_started: false });
+      await as(crew, "update schedule_tasks set status = 'in_progress' where id = $1", [t.id]);
+      expect(await see()).toMatchObject({ work_started: true });
+      expect(JSON.stringify(await see())).not.toContain("SECRET");
+      await expect(as(clientUser, "select client_approve_change_order($1, 'Jane Smith', null, null)", [late])).rejects.toThrow(/already started/);
+      await expect(as(crew, "update change_orders set status = 'sent', sent_at = now() where id = $1", [draft])).rejects.toThrow(/already started/);
+      // Signed on paper before the work started: staff can still record it.
+      await as(crew, "select approve_change_order($1, 'Jane Smith')", [late]);
+      // Work from another job can't be picked.
+      await expect(as(crew, "insert into change_orders (project_id, title, before_task_id) values ($1, 'Wrong job', $2)", [projectId, t.id])).rejects.toThrow(/isn't on this job/);
+    });
+
+    it("shows a buyer only their own sale's warranty, and takes their reports until it ends", async () => {
+      const [s] = await as<{ id: string }>(crew, "insert into warranty_sales (project_id, unit, buyer, closed_on, client_id) values ($1, 'Unit 2', 'Jane', current_date - 30, $2) returning id", [projectId, clientId]);
+      const [other] = await as<{ id: string }>(crew, "insert into warranty_sales (project_id, unit, closed_on) values ($1, 'Unit 3', current_date) returning id", [projectId]);
+      await as(crew, "insert into todos (project_id, kind, title, warranty_sale_id) values ($1, 'warranty', 'SECRET ours', $2)", [projectId, s.id]);
+      const report = (who: string, sale: string) => as<{ p: string }>(who, "select owner_report_problem($1, ' Faucet drips ', 'Kitchen', '') as p", [sale]);
+      expect((await as<{ unit: string }>(clientUser, "select * from owner_warranties()")).map((r) => r.unit)).toEqual(["Unit 2"]);
+      expect(await as(otherClientUser, "select * from owner_warranties()")).toEqual([]);
+      expect(await as(clientUser, "select id from warranty_sales")).toEqual([]);
+      expect((await report(clientUser, s.id))[0].p).toBe(projectId);
+      expect((await as<{ title: string; done: boolean }>(clientUser, "select * from owner_warranty_reports()")).map((r) => [r.title, r.done])).toEqual([["Faucet drips", false]]);
+      expect(await as(otherClientUser, "select * from owner_warranty_reports()")).toEqual([]);
+      await expect(report(clientUser, other.id)).rejects.toThrow(/not found/);
+      await expect(report(otherClientUser, s.id)).rejects.toThrow(/not found/);
+      await as(crew, "update warranty_sales set ends_on = current_date - 3 where id = $1", [s.id]);
+      await expect(report(clientUser, s.id)).rejects.toThrow(/has ended/);
+      await admin("delete from todos where kind = 'warranty'");
+      await admin("delete from warranty_sales");
+    });
+
+    it("runs the walk-through list: the owner sees it once open, adds, sends back, then signs", async () => {
+      const [walkSub] = await as<{ id: string }>(owner, "insert into subs (name, email) values ('Walk Sub', 'walk@sub.com') returning id");
+      const walkSubUser = await signUp("walk@sub.com");
+      const [item] = await as<{ id: string }>(crew, "insert into todos (project_id, kind, title, notes, owner_shown, assigned_sub_id) values ($1, 'punch', 'Touch up paint', 'SECRET', true, $2) returning id", [job, walkSub.id]);
+      await as(crew, "insert into todos (project_id, kind, title) values ($1, 'punch', 'Not for them')", [job]);
+      const view = (who: string) => as<Record<string, unknown>>(who, "select * from owner_walkthrough_view()");
+      const sign = (who: string) => as(who, "select sign_owner_walkthrough($1, 'Jane Smith', '1.1.1.1', 'phone')", [job]);
+      const addTo = (who: string, titles: string[]) => as(who, "select owner_add_walkthrough($1, $2, 'Shop')", [job, titles]);
+      const ready = () => as(crew, "update owner_walkthroughs set ready_at = now() where project_id = $1", [job]);
+      expect(await view(clientUser)).toEqual([]); // not open yet
+      await expect(addTo(clientUser, ["Too early"])).rejects.toThrow(/not found/);
+      await as(crew, "insert into owner_walkthroughs (project_id, walk_on) values ($1, '2027-03-01')", [job]);
+      expect((await view(clientUser)).map((r) => r.title)).toEqual(["Touch up paint"]);
+      expect(JSON.stringify(await view(clientUser))).not.toContain("SECRET");
+      expect(Object.keys((await view(clientUser))[0])).not.toContain("assigned_sub_id");
+      expect(await as(clientUser, "select id from todos")).toEqual([]);
+      // Nobody else's owner, and no sub.
+      for (const who of [otherClientUser, walkSubUser]) {
+        expect(await view(who)).toEqual([]);
+        expect(await as(who, "select * from owner_walkthrough_view($1)", [job])).toEqual([]);
+        expect(await as(who, "select project_id from owner_walkthroughs")).toEqual([]);
+        await expect(addTo(who, ["Mine"])).rejects.toThrow(/not found/);
+        await expect(sign(who)).rejects.toThrow(/not found/);
+        await expect(as(who, "select owner_reopen_walkthrough_item($1, 'x')", [item.id])).rejects.toThrow(/not found/);
+      }
+      await expect(as(clientUser, "select my_open_walkthrough($1)", [job])).rejects.toThrow(/permission denied/);
+
+      await ready();
+      await addTo(clientUser, [" Door sticks ", ""]);
+      await expect(addTo(clientUser, [" "])).rejects.toThrow(/Type what/);
+      await expect(sign(clientUser)).rejects.toThrow(/still working/); // adding takes "ready" back
+      await ready();
+      await expect(sign(clientUser)).rejects.toThrow(/isn't finished/);
+      await as(crew, "update todos set done_at = now() where project_id = $1 and owner_shown", [job]);
+      await as(clientUser, "select owner_reopen_walkthrough_item($1, 'Still blotchy')", [item.id]);
+      expect((await view(clientUser)).find((r) => r.id === item.id)).toMatchObject({ done: false, owner_note: "Still blotchy" });
+      await as(crew, "update todos set done_at = now() where id = $1", [item.id]);
+      await ready();
+      // Staff can't write the signature in, only record it through the sign step.
+      await expect(as(crew, "update owner_walkthroughs set signed_at = now() where project_id = $1", [job])).rejects.toThrow(/owner signs/);
+      await sign(clientUser);
+      const [w] = await admin<{ signed_how: string; signed_items: unknown[] }>("select signed_how, signed_items from owner_walkthroughs where project_id = $1", [job]);
+      expect(w).toEqual({ signed_how: "portal", signed_items: [{ title: "Touch up paint", location: null }, { title: "Door sticks", location: "Shop" }] });
+      await expect(sign(clientUser)).rejects.toThrow(/already signed/);
+      await expect(addTo(clientUser, ["After"])).rejects.toThrow(/already signed/);
+      await expect(as(crew, "delete from owner_walkthroughs where project_id = $1", [job])).rejects.toThrow(/signed off/);
+    });
   });
 
   it("starts a new job like a past one in one step, and only for staff", async () => {
@@ -1324,12 +1430,31 @@ d("database rules", () => {
     await as(owner, "insert into qbo_connection (realm_id, access_token, refresh_token, access_expires_at) values ('1', 't', 'r', now())");
     const status = "select qbo_status() as s";
     const seen = (await as<{ s: Record<string, unknown> }>(crew, status))[0].s;
-    expect(seen).toMatchObject({ connected: true, auto_send_bills: false });
+    expect(seen).toMatchObject({ connected: true, auto_send_bills: false, left_out_job_ids: [] });
     expect(JSON.stringify(seen)).not.toContain("token");
-    await as(crew, "update qbo_connection set auto_send_bills = true");
-    expect((await as<{ s: Record<string, unknown> }>(owner, status))[0].s.auto_send_bills).toBe(false);
+    await as(crew, "update qbo_connection set auto_send_bills = true, left_out_job_ids = array[gen_random_uuid()]");
+    expect((await as<{ s: Record<string, unknown> }>(owner, status))[0].s).toMatchObject({ auto_send_bills: false, left_out_job_ids: [] });
     expect((await as<{ s: unknown }>(clientUser, status))[0].s).toBeNull();
     await admin("delete from qbo_connection");
+  });
+
+  it("keeps the owner's test sub and test client's jobs out of QuickBooks, and nobody else's", async () => {
+    const [{ email }] = await admin<{ email: string }>("select email from auth.users where id = $1", [owner]);
+    const alias = email.replace("@", "+qbo@");
+    const [testSub] = await admin<{ id: string }>("insert into subs (name, email) values ('Practice Plumbing', $1) returning id", [alias.toUpperCase()]);
+    const [realSub] = await admin<{ id: string }>("insert into subs (name, email) values ('Example Plumbing', 'office+bids@plumbing.example') returning id");
+    const [testClient] = await admin<{ id: string }>("insert into clients (name, email) values ('Practice Client', $1) returning id", [alias]);
+    const [testJob] = await admin<{ id: string }>("insert into projects (name, client_id) values ('Practice job', $1) returning id", [testClient.id]);
+    const [realJob] = await admin<{ id: string }>("insert into projects (name) values ('Real job') returning id");
+    const s = (await as<{ s: { test_sub_ids: string[]; test_job_ids: string[] } }>(crew, "select qbo_status() as s"))[0].s;
+    expect(s.test_sub_ids).toContain(testSub.id);
+    expect(s.test_sub_ids).not.toContain(realSub.id);
+    expect(s.test_job_ids).toContain(testJob.id);
+    expect(s.test_job_ids).not.toContain(realJob.id);
+    await expect(as(crew, "select * from qbo_test_records()")).rejects.toThrow(/permission/);
+    await admin("delete from projects where id in ($1, $2)", [testJob.id, realJob.id]);
+    await admin("delete from subs where id in ($1, $2)", [testSub.id, realSub.id]);
+    await admin("delete from clients where id = $1", [testClient.id]);
   });
 
   it("keeps the countertop quote for staff only, one at a time", async () => {

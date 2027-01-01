@@ -8,11 +8,16 @@ import { ExtraToAnswer, type ExtraFile } from "@/components/ExtraRequests";
 import { SubInvoiceTable } from "@/components/SubInvoiceTable";
 import { docsForInvoices } from "@/lib/files";
 import { payBlockers } from "@/lib/pay-check";
+import { supplierWaivers, waiverJobMissing } from "@/lib/waivers";
 import { getProfile } from "@/lib/auth";
 import { gatherBills } from "@/lib/qbo-sync";
 import { paysByAch, type SubPaySetup } from "@/lib/ach";
-import { enterInvoice } from "../subs/actions";
-import { markExportedAsSent, sendToQuickBooks } from "../settings/qbo-actions";
+import { enterInvoice, saveWaiverDetails } from "../subs/actions";
+import { CompareWithQuickBooks } from "@/components/CompareWithQuickBooks";
+import { QuickBooksMismatches } from "@/components/QuickBooksMismatches";
+import { checkMismatchesNow, hideMismatch, markExportedAsSent, sendToQuickBooks } from "../settings/qbo-actions";
+
+const CLIENT_JOB_NOTE = "This is a client's job. The client isn't charged for this unless you also send them a change order.";
 
 export const metadata = { title: "Bills" };
 
@@ -32,7 +37,7 @@ export default async function BillsPage({
     invQuery,
     supabase.from("subs").select("id, name, pay_method, ach_status"),
     supabase.from("subcontracts").select("id, sub_id, project_id, title, amount"),
-    supabase.from("projects").select("id, name"),
+    supabase.from("projects").select("id, name, client_id, property_owner, address, legal_description"),
     // The QuickBooks summary must not take the whole Bills page down if its read fails.
     gatherBills(supabase, true).catch(() => null),
     supabase.rpc("qbo_status"),
@@ -40,12 +45,17 @@ export default async function BillsPage({
     supabase.from("change_orders").select("subcontract_id, sub_change").eq("status", "approved"),
   ]);
   const qboConnected = !!(qboStatus as { connected?: boolean } | null)?.connected;
+  const { count: hidden } = isOwner && qboConnected
+    ? await supabase.from("qbo_mismatches").select("key", { count: "exact", head: true }).eq("hidden", true)
+    : { count: 0 };
   const inv = (invoices ?? []) as SubInvoice[];
   const cs = (contracts ?? []) as Subcontract[];
   const subName = new Map((subs ?? []).map((s) => [s.id as string, s.name as string]));
   const achSubs = new Set((subs ?? []).filter((s) => paysByAch(s as unknown as SubPaySetup)).map((s) => s.id as string));
   const achAsked = (subs ?? []).filter((s) => s.pay_method === "ach" && s.ach_status === "asked");
   const jobName = new Map((projects ?? []).map((p) => [p.id as string, p.name as string]));
+  // On a client's job, extra work comes out of our pocket unless the client gets a change order.
+  const clientJobs = new Set((projects ?? []).filter((p) => p.client_id).map((p) => p.id as string));
   const contractTitle = new Map(cs.map((c) => [c.id, c.title]));
   const rows = inv.map((i) => ({ ...i, subName: subName.get(i.sub_id), jobName: jobName.get(i.project_id), contractTitle: contractTitle.get(i.subcontract_id) }));
   const byOldest = (a: SubInvoice, b: SubInvoice) => a.invoice_date.localeCompare(b.invoice_date);
@@ -56,9 +66,13 @@ export default async function BillsPage({
   const paid = show === "all" ? paidAll : paidAll.slice(0, 15);
   const paidThisMonth = paidAll.filter((i) => (i.paid_date ?? "") >= monthStart);
   const rejected = rows.filter((i) => i.status === "rejected").slice(0, 10);
-  const [docs, blockers] = await Promise.all([
+  // Jobs with a waiver to sign that can't be filled in yet.
+  const needWaiver = new Set(rows.filter((i) => i.status !== "rejected" && i.waiver_status !== "unconditional").map((i) => i.project_id));
+  const incomplete = (projects ?? []).filter((p) => needWaiver.has(p.id as string)).map((p) => ({ p, missing: waiverJobMissing(p) })).filter((x) => x.missing.length);
+  const [docs, blockers, suppliers] = await Promise.all([
     docsForInvoices(supabase, [...toApprove, ...toPay, ...paid].map((i) => i.id)),
     payBlockers(supabase, toPay.map((i) => i.id)),
+    supplierWaivers(supabase, rows.map((i) => i.id)),
   ]);
   const notReady = toPay.filter((i) => (blockers.get(i.id)?.length ?? 0) > 0).length;
   const sum = (l: SubInvoice[]) => l.reduce((t, i) => t + Number(i.amount) - Number(i.retainage_held ?? 0), 0);
@@ -84,7 +98,11 @@ export default async function BillsPage({
       added.length ? `${money(added.reduce((t, x) => t + Number(x.sub_change), 0))} already added in ${added.length} change order${added.length === 1 ? "" : "s"}` : "",
       asked.length ? `${money(asked.reduce((t, r) => t + Number(r.amount), 0))} more asked for above` : "",
     ].filter(Boolean);
-    if (parts.length) extraSoFar.set(cid, `On this contract: ${parts.join(", ")}. Check it isn't the same work.`);
+    const notes = [
+      parts.length ? `On this contract: ${parts.join(", ")}. Check it isn't the same work.` : "",
+      clientJobs.has(contractOf.get(cid)?.project_id ?? "") ? CLIENT_JOB_NOTE : "",
+    ].filter(Boolean);
+    if (notes.length) extraSoFar.set(cid, notes.join(" "));
   }
 
   return (
@@ -102,6 +120,9 @@ export default async function BillsPage({
       {sentCounts && <p className="success">Sent {sentCounts[0]} bill(s) to QuickBooks.{sentCounts[2] && sentCounts[2] !== "0" ? ` ${sentCounts[2]} paid in QuickBooks, now marked paid here.` : ""}</p>}
       {qbo_marked && <p className="success">Marked {qbo_marked} item(s) as entered in QuickBooks.</p>}
       {qbo_error && <p className="error">{qbo_error}</p>}
+
+      {isOwner && qboConnected && <CompareWithQuickBooks />}
+      {isOwner && qboConnected && <QuickBooksMismatches />}
 
       <div className="steps">
         <a className={`step${toApprove.length ? " hot" : ""}`} href="#approve">
@@ -121,19 +142,37 @@ export default async function BillsPage({
         </a>
       </div>
 
+      {incomplete.map(({ p, missing }) => (
+        <form key={p.id as string} action={saveWaiverDetails} className="card stack waiver-details" id="waiver-details">
+          <input type="hidden" name="project_id" value={p.id as string} />
+          <input type="hidden" name="back" value={back} />
+          <div><strong>Lien waivers for {p.name as string} need the {missing.join(" and the ")}.</strong> The sub can&apos;t sign until it&apos;s in. You enter it once per job.</div>
+          <div className="form-grid">
+            {missing.includes("property owner") && <label className="wide">Property owner, exactly as on the deed<input name="property_owner" required placeholder="e.g. Example Holdings LLC" /></label>}
+            {missing.length > 1 || !missing.includes("property owner") ? (
+              <>
+                <label>Job address<input name="address" /></label>
+                <label>Or the legal description<input name="legal_description" placeholder="e.g. Lot 4, Block 2, Example Subdivision" /></label>
+              </>
+            ) : null}
+          </div>
+          <div><button className="btn primary">Save</button></div>
+        </form>
+      ))}
+
       <h2 id="approve">1. To approve</h2>
       <p className="small muted" style={{ marginTop: 0 }}>Open the PDF and check it. Approve what&apos;s right, or Reject with a reason the sub will see.</p>
       <ExtraToAnswer
         requests={asks}
         files={(askFiles ?? []) as ExtraFile[]}
         back={back}
-        who={(r) => ({ sub: subName.get(r.sub_id) ?? "A sub", work: `${jobName.get(r.project_id) ?? ""}: ${contractTitle.get(r.subcontract_id) ?? ""}`, contract: Number(contractOf.get(r.subcontract_id)?.amount ?? 0) })}
+        who={(r) => ({ sub: subName.get(r.sub_id) ?? "A sub", work: `${jobName.get(r.project_id) ?? ""}: ${contractTitle.get(r.subcontract_id) ?? ""}`, contract: Number(contractOf.get(r.subcontract_id)?.amount ?? 0), note: clientJobs.has(r.project_id) ? CLIENT_JOB_NOTE : undefined })}
       />
       <section className="card">
         {toApprove.length === 0 ? (
           <p className="muted" style={{ margin: 0 }}>Nothing to approve. When a sub sends an invoice, it shows up here and on Today.</p>
         ) : (
-          <SubInvoiceTable invoices={toApprove} back={back} docs={docs} showSub showJob={!job} bulk formKey="approve" extraSoFar={extraSoFar} />
+          <SubInvoiceTable invoices={toApprove} back={back} docs={docs} showSub showJob={!job} bulk formKey="approve" suppliers={suppliers} extraSoFar={extraSoFar} />
         )}
       </section>
 
@@ -176,6 +215,12 @@ export default async function BillsPage({
                 </>
               )}
             </div>
+            {qboConnected && (
+              <div className="row">
+                <form action={checkMismatchesNow}><button className="btn small">Check that bills match (sends nothing)</button></form>
+                {!!hidden && <form action={hideMismatch}><button className="btn small">Show {hidden} difference{hidden === 1 ? "" : "s"} you said {hidden === 1 ? "is" : "are"} fine</button></form>}
+              </div>
+            )}
             {!qboConnected && (
               <p className="small muted" style={{ margin: 0 }}>
                 In QuickBooks: Settings → Import data → Bills, then pick this file. Once QuickBooks is connected, payments made there get marked paid here by themselves.
@@ -192,11 +237,11 @@ export default async function BillsPage({
             {notReady > 0 && (
               <p className="notice small" style={{ marginTop: 0 }}>
                 <strong>{notReady} of {toPay.length} not ready to pay.</strong> Each bill shows what&apos;s missing: a signed contract, current paperwork, the
-                waiver for this invoice, or the unconditional waiver for the sub&apos;s last payment. The app fills in each waiver from the sub&apos;s invoice and the sub signs it in their portal. Got one on
+                waiver for this invoice, the unconditional waiver for the sub&apos;s last payment, or a waiver from one of their suppliers. The app fills in each waiver from the sub&apos;s invoice and the sub signs it in their portal. Got one on
                 paper? Add it under Lien waiver.
               </p>
             )}
-            <SubInvoiceTable invoices={toPay} back={back} docs={docs} showSub showJob={!job} bulk formKey="pay" blockers={blockers} achSubs={achSubs} />
+            <SubInvoiceTable invoices={toPay} back={back} docs={docs} showSub showJob={!job} bulk formKey="pay" suppliers={suppliers} blockers={blockers} achSubs={achSubs} />
           </>
         )}
       </section>
@@ -207,7 +252,7 @@ export default async function BillsPage({
           <p className="muted" style={{ margin: 0 }}>Nothing paid yet.</p>
         ) : (
           <>
-            <SubInvoiceTable invoices={paid} back={back} docs={docs} showSub showJob={!job} achSubs={achSubs} />
+            <SubInvoiceTable invoices={paid} back={back} docs={docs} showSub showJob={!job} suppliers={suppliers} achSubs={achSubs} />
             {paidAll.length > paid.length && (
               <p className="small" style={{ marginBottom: 0 }}>
                 <Link href={`${back}${back.includes("?") ? "&" : "?"}show=all#paid`}>Show all {paidAll.length} paid</Link>
@@ -242,6 +287,7 @@ export default async function BillsPage({
               <label className="wide">What it covers<input name="description" placeholder="e.g. Rough-in complete" /></label>
               <label className="wide">PDF or photo<input name="file" type="file" accept="application/pdf,image/jpeg,image/png" /></label>
             </div>
+            <label className="check"><input type="checkbox" name="is_final" /> This is the sub&apos;s last invoice on this contract</label>
             <div><button className="btn primary">Add invoice</button></div>
           </form>
         )}

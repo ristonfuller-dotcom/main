@@ -5,10 +5,11 @@ import { redirect } from "next/navigation";
 import { requireStaff } from "@/lib/auth";
 import { num, text } from "@/lib/form";
 import { createClient } from "@/lib/supabase/server";
-import { attachOwnerFile, MAX_PLAN_BYTES, pickedFiles } from "@/lib/files";
+import { NEEDS_OUR_SIGNATURE, ourSignature, signedFrom } from "@/lib/signature";
+import { attachContractScan, attachOwnerFile, MAX_PLAN_BYTES, pickedFile, pickedFiles } from "@/lib/files";
 import { emailOwner } from "@/lib/notify";
 import { requestOrigin } from "@/lib/origin";
-import { money } from "@/lib/format";
+import { date, money } from "@/lib/format";
 import { KIND_LABEL, type OwnerContractKind } from "@/lib/owner-portal";
 
 const back = (projectId: string, page: "owner" | "owner/contract", q = ""): never => {
@@ -46,8 +47,26 @@ export async function saveOwnerContract(fd: FormData) {
   if (f.kind !== "cost_plus" && !(f.amount > 0)) back(projectId, "owner/contract", err("Enter the contract amount."));
   const supabase = await createClient();
   if (id) {
-    const { error } = await supabase.from("owner_contracts").update(f).eq("id", id);
+    // Once it's in the owner's portal, a new version needs our signature and a word to them.
+    const { data: before } = await supabase.from("owner_contracts").select("sent_at").eq("id", id).maybeSingle();
+    const ours = before?.sent_at ? await ourSignature(fd) : null;
+    if (before?.sent_at && !ours) back(projectId, "owner/contract", `edit=1&${err(NEEDS_OUR_SIGNATURE)}`);
+    const { error } = await supabase.from("owner_contracts").update({ ...f, ...ours }).eq("id", id);
     if (error) back(projectId, "owner/contract", err(error.message));
+    if (before?.sent_at) {
+      const { data: p } = await supabase.from("projects").select("name").eq("id", projectId).maybeSingle();
+      const mail = await emailOwner(
+        {
+          kind: "owner_contract_changed",
+          projectId,
+          subject: `Your contract for ${p?.name ?? "your job"} changed`,
+          body: `We updated your construction contract for ${p?.name ?? "your job"}. Please read the new version and sign it online. It replaces the one we sent before.`,
+          linkPath: `/portal/contract/${id}`,
+        },
+        await requestOrigin(),
+      );
+      back(projectId, "owner/contract", `sent=${mail.status}`);
+    }
   } else {
     // A blank terms box on a new contract takes the standard terms from Settings.
     const { terms, ...rest } = f;
@@ -65,9 +84,13 @@ export async function sendOwnerContract(fd: FormData) {
   const supabase = await createClient();
   const { data: project } = await supabase.from("projects").select("name, client_id").eq("id", projectId).maybeSingle();
   if (!project?.client_id) back(projectId, "owner/contract", err("Pick the owner on the job first (Overview > Edit details), so they can see it."));
+  // "Email it again" keeps the signature that's already on it.
+  const { data: now } = await supabase.from("owner_contracts").select("company_signed_at").eq("id", id).maybeSingle();
+  const ours = now?.company_signed_at ? null : await ourSignature(fd);
+  if (!now?.company_signed_at && !ours) back(projectId, "owner/contract", err(NEEDS_OUR_SIGNATURE));
   const { data: c, error } = await supabase
     .from("owner_contracts")
-    .update({ sent_at: new Date().toISOString() })
+    .update({ ...ours, sent_at: new Date().toISOString() })
     .eq("id", id)
     .is("signed_at", null)
     .select("kind, amount")
@@ -110,9 +133,55 @@ export async function recordOwnerPaperSignature(fd: FormData) {
   const projectId = text(fd, "project_id")!;
   const name = text(fd, "signed_name");
   if (!name) back(projectId, "owner/contract", err("Type the name of the person who signed."));
+  let scan: File | null = null;
+  try {
+    scan = pickedFile(fd, "scan");
+  } catch (e) {
+    back(projectId, "owner/contract", err((e as Error).message));
+  }
+  const id = text(fd, "id")!;
   const supabase = await createClient();
-  const { error } = await supabase.rpc("sign_owner_contract", { p_id: text(fd, "id")!, p_name: name, p_ip: null, p_user_agent: null });
-  back(projectId, "owner/contract", error ? err(error.message) : "signed=1");
+  const { error } = await supabase.rpc("sign_owner_contract", { p_id: id, p_name: name, p_title: text(fd, "signed_title"), p_ip: null, p_user_agent: null });
+  if (error) back(projectId, "owner/contract", err(error.message));
+  if (scan) await saveScan(projectId, id, scan);
+  back(projectId, "owner/contract", "signed=1");
+}
+
+async function saveScan(projectId: string, id: string, scan: File) {
+  try {
+    await attachContractScan(await createClient(), scan, { project_id: projectId, owner_contract_id: id });
+  } catch (e) {
+    back(projectId, "owner/contract", err(`The scan didn't upload: ${(e as Error).message}`));
+  }
+}
+
+/** Add the scan of an owner contract that was signed on paper. */
+export async function addOwnerContractScan(fd: FormData) {
+  await requireStaff();
+  const projectId = text(fd, "project_id")!;
+  const supabase = await createClient();
+  const { data: c } = await supabase.from("owner_contracts").select("id, signed_how").eq("project_id", projectId).maybeSingle();
+  if (c?.signed_how !== "paper") back(projectId, "owner/contract", err("Only a contract signed on paper takes a scan."));
+  let scan: File | null = null;
+  try {
+    scan = pickedFile(fd, "scan");
+  } catch (e) {
+    back(projectId, "owner/contract", err((e as Error).message));
+  }
+  if (!scan) back(projectId, "owner/contract", err("Pick the scan first (PDF or photo)."));
+  await saveScan(projectId, c!.id as string, scan!);
+  back(projectId, "owner/contract", "scan=1");
+}
+
+/** Our signature on an owner contract that went out without one. */
+export async function signOwnerContractForCompany(fd: FormData) {
+  await requireStaff();
+  const projectId = text(fd, "project_id")!;
+  const ours = await ourSignature(fd);
+  if (!ours) back(projectId, "owner/contract", err("Type your name and title to sign for the company."));
+  const supabase = await createClient();
+  const { error } = await supabase.from("owner_contracts").update(ours!).eq("project_id", projectId).is("company_signed_at", null);
+  back(projectId, "owner/contract", error ? err(error.message) : "ours=1");
 }
 
 /** Upload files for the owner to see in their portal. */
@@ -270,4 +339,96 @@ export async function deleteOwnerUpdate(fd: FormData) {
   const { error: e1 } = await supabase.from("documents").update({ shared_with_client: false }).eq("owner_update_id", id).eq("project_id", projectId);
   const { error } = e1 ? { error: e1 } : await supabase.from("owner_updates").delete().eq("id", id).eq("project_id", projectId);
   back(projectId, "owner", error ? err(error.message) : "done=removed");
+}
+
+// ---------------------------------------------------------------------------
+// Walk-through list. Its items are punch list to-dos with owner_shown set.
+// ---------------------------------------------------------------------------
+const walkDone = (projectId: string, error: { message: string } | null | undefined, done: string): never => {
+  revalidatePath(`/projects/${projectId}/todos`);
+  return back(projectId, "owner", error ? err(error.message) : `done=${done}#walk`);
+};
+
+async function emailWalk(projectId: string, subject: string, body: string) {
+  const supabase = await createClient();
+  const { data: p } = await supabase.from("projects").select("name").eq("id", projectId).maybeSingle();
+  const job = (p?.name as string | undefined) ?? "your building";
+  await emailOwner({ kind: "owner_walkthrough", projectId, subject: `${job} - ${subject}`, body, linkPath: "/portal/walk-through" }, await requestOrigin());
+}
+
+/** Let the owner see the list and add to it, or change the day. */
+export async function openWalkthrough(fd: FormData) {
+  await requireStaff();
+  const projectId = text(fd, "project_id")!;
+  const walk_on = text(fd, "walk_on");
+  const supabase = await createClient();
+  const { data: was } = await supabase.from("owner_walkthroughs").select("project_id").eq("project_id", projectId).maybeSingle();
+  const { error } = was
+    ? await supabase.from("owner_walkthroughs").update({ walk_on }).eq("project_id", projectId)
+    : await supabase.from("owner_walkthroughs").insert({ project_id: projectId, walk_on });
+  if (!error && fd.get("email") === "on") {
+    await emailWalk(
+      projectId,
+      "your walk-through list",
+      `${walk_on ? `We'll walk the building with you on ${date(walk_on)}. ` : ""}Your walk-through list is open. It shows what's left to fix, and you can add anything you notice.`,
+    );
+  }
+  walkDone(projectId, error, was ? "walk_date" : "walk_open");
+}
+
+/** Take the list out of the owner's portal. The items stay on the punch list. */
+export async function closeWalkthrough(fd: FormData) {
+  await requireStaff();
+  const projectId = text(fd, "project_id")!;
+  const { error } = await (await createClient()).from("owner_walkthroughs").delete().eq("project_id", projectId);
+  walkDone(projectId, error, "walk_closed");
+}
+
+export async function addWalkthroughItems(fd: FormData) {
+  await requireStaff();
+  const projectId = text(fd, "project_id")!;
+  const titles = (text(fd, "titles") ?? "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  if (!titles.length) back(projectId, "owner", err("Type at least one item."));
+  const { error } = await (await createClient()).from("todos").insert(
+    titles.map((title) => ({
+      project_id: projectId, kind: "punch", title, owner_shown: true,
+      location: text(fd, "location"), assigned_sub_id: text(fd, "assigned_sub_id"),
+    })),
+  );
+  walkDone(projectId, error, "walk_added");
+}
+
+/** One item: done or not, who fixes it, or on and off the owner's list. */
+export async function changeWalkthroughItem(fd: FormData) {
+  const me = await requireStaff();
+  const projectId = text(fd, "project_id")!;
+  const to = text(fd, "to");
+  const f =
+    to === "done" ? { done_at: new Date().toISOString(), done_by_name: me.full_name || me.email }
+    : to === "open" ? { done_at: null, done_by_name: null }
+    : to === "sub" ? { assigned_sub_id: text(fd, "assigned_sub_id") }
+    : { owner_shown: to === "show" };
+  const { error } = await (await createClient()).from("todos").update(f).eq("id", text(fd, "id")!).eq("project_id", projectId).eq("kind", "punch");
+  walkDone(projectId, error, "walk_saved");
+}
+
+/** Everything is fixed: ask the owner to check it and sign off. */
+export async function walkthroughReady(fd: FormData) {
+  await requireStaff();
+  const projectId = text(fd, "project_id")!;
+  const supabase = await createClient();
+  const { data: left } = await supabase.from("todos").select("id").eq("project_id", projectId).eq("owner_shown", true).is("done_at", null).limit(1);
+  if (left?.length) back(projectId, "owner", err("Something on the list isn't done yet."));
+  const { error } = await supabase.from("owner_walkthroughs").update({ ready_at: new Date().toISOString() }).eq("project_id", projectId);
+  if (!error) await emailWalk(projectId, "your walk-through list is finished", "Everything on your walk-through list is fixed. Please look it over and sign off. If something isn't right yet, send it back from there.");
+  walkDone(projectId, error, "walk_ready");
+}
+
+/** The owner signs off in person, on your phone. */
+export async function signWalkthroughInPerson(fd: FormData) {
+  await requireStaff();
+  const projectId = text(fd, "project_id")!;
+  const from = await signedFrom();
+  const { error } = await (await createClient()).rpc("sign_owner_walkthrough", { p_project: projectId, p_name: text(fd, "signer_name"), p_ip: from.ip, p_user_agent: from.userAgent });
+  walkDone(projectId, error, "walk_signed");
 }

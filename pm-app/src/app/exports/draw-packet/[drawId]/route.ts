@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getProfile } from "@/lib/auth";
 import { WAIVER_TEXT, csvLine, drawBackup, drawSheet, safeName, subPaperwork, type Draw } from "@/lib/draw-packet";
 import { readStoredFile } from "@/lib/files";
-import { waiverHtml, type LienWaiver } from "@/lib/waivers";
+import { WAIVER_COLUMNS, waiverPdf, type LienWaiver } from "@/lib/waivers";
 import { createClient } from "@/lib/supabase/server";
 import { makeZip, type ZipEntry } from "@/lib/zip";
 
@@ -49,11 +49,10 @@ export async function GET(_req: Request, { params }: { params: Promise<{ drawId:
     const names: string[] = [];
     for (const d of i.docs) {
       if (d.href) {
-        // Signed in the portal: add it as a page that opens in any browser and prints.
-        const { data: w } = await supabase.from("lien_waivers").select("*").eq("id", d.id).maybeSingle();
+        const { data: w } = await supabase.from("lien_waivers").select(WAIVER_COLUMNS).eq("id", d.id).maybeSingle();
         if (!w) continue;
-        const name = `Backup/${prefix} - Lien waiver - ${safeName(d.file_name)}.html`;
-        entries.push({ name, data: waiverHtml(w as LienWaiver) });
+        const name = `Backup/${prefix} - Lien waiver - ${safeName(d.file_name)}.pdf`;
+        entries.push({ name, data: waiverPdf(w as unknown as LienWaiver) });
         names.push(name.slice("Backup/".length));
         continue;
       }

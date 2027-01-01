@@ -16,9 +16,10 @@ export async function payBlockers(supabase: DB, invoiceIds: string[]): Promise<M
 }
 
 /** The pay checklist shown on each bill, in a fixed order. */
-export const PAY_STEPS: { label: string; match: RegExp }[] = [
+export const PAY_STEPS: { label: string; match: RegExp; onlyIfMissing?: boolean }[] = [
   { label: "Contract signed", match: /^Subcontract not signed/ },
   { label: "Paperwork current", match: /^Paperwork/ },
   { label: "Waiver for this invoice", match: /^Lien waiver for this invoice/ },
   { label: "Unconditional waiver for last payment", match: /^Unconditional waiver/ },
+  { label: "Waivers from their suppliers", match: /^Waiver from supplier/, onlyIfMissing: true },
 ];

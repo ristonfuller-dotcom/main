@@ -1,7 +1,8 @@
 // The "Waiting on" list: outside things (DNR, DEC, the bank, the engineer)
 // that need one of us to act. Every item has one owner, a due date and the
-// email it came from. Owners are emailed when handed an item, the day before
-// it's due and every morning it's late, so nothing slips between people.
+// email it came from. Owners are emailed when handed an item. With "Send
+// reminder emails" on in Settings, also the day before it's due and every
+// morning it's late.
 // Tracked emails are the exception: they show in the app but send no reminders.
 import { date, todayLocal, APP_TIME_ZONE } from "./format";
 import type { EmailState } from "./email-track";
@@ -66,7 +67,7 @@ export function cleanLink(v: string | null): string | null {
 
 /** The email an owner gets. Everything they need to act without asking anyone. */
 export function waitingEmailBody(
-  i: Pick<WaitingItem, "id" | "title" | "details" | "waiting_for" | "contact" | "link" | "due_date" | "email_state">,
+  i: Pick<WaitingItem, "id" | "title" | "details" | "waiting_for" | "contact" | "link" | "due_date">,
   o: { ownerName: string; job: string | null; lead: string; base: string; today: string },
 ): string {
   const lines = [
@@ -83,8 +84,6 @@ export function waitingEmailBody(
     i.link ? `\nThe original email or page:\n${i.link}` : null,
     "",
     `Open it, add a note, hand it off or mark it done here:\n${o.base}/waiting/${i.id}`,
-    // Tracked emails send no reminders, so don't promise any.
-    i.email_state ? null : "\nYou get one email the day before it's due and one every morning it's late, until it's done or handed to someone else.",
   ];
   return lines.filter((l) => l !== null).join("\n");
 }

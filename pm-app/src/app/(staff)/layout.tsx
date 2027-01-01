@@ -113,6 +113,7 @@ export default async function StaffLayout({
     { href: "/cost-history", label: "Cost history ($/sf by job)" },
     { href: "/ballpark", label: "Ballpark a building" },
     { href: "/bid-helper", label: "Bid helper ($/sf)" },
+    { href: "/signed", label: "Signed papers" },
     { href: "/vendors", label: "Vendor ledgers" },
     { href: "/quickbooks-costs", label: "QuickBooks costs" },
     { href: "/schedule/history", label: "Schedule history" },

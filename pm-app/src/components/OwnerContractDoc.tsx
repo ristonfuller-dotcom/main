@@ -1,21 +1,15 @@
 import { date, money } from "@/lib/format";
-import { AMOUNT_LABEL, KIND_LABEL, type OwnerContract } from "@/lib/owner-portal";
-
-type Party = { name: string | null; address?: string | null; phone?: string | null; email?: string | null } | null;
+import { companyName as nameOf } from "@/lib/contract";
+import { AMOUNT_LABEL, KIND_LABEL } from "@/lib/owner-portal";
+import type { OwnerContractView } from "@/lib/owner-contract";
+import { COST_PLUS_NOTE, GMP_NOTE } from "@/lib/contract-pdf";
+import { SignatureLines } from "./SignatureLines";
 
 /** The owner contract as a printable page. Same for staff (preview) and the owner. */
-export function OwnerContractDoc({
-  c,
-  company,
-  owner,
-  job,
-}: {
-  c: OwnerContract;
-  company: Party;
-  owner: Party;
-  job: { name: string; address: string | null } | null;
-}) {
-  const companyName = company?.name && company.name !== "Your Company" ? company.name : "The Contractor";
+export function OwnerContractDoc({ view }: { view: OwnerContractView }) {
+  const c = view.doc;
+  const { company, owner, job } = c;
+  const companyName = nameOf(company);
   const block = (title: string, body: string | null) =>
     body?.trim() ? (
       <div>
@@ -28,6 +22,7 @@ export function OwnerContractDoc({
       <div className="small muted">Construction contract</div>
       <h2 style={{ margin: 0 }}>{job?.name ?? "Job"}</h2>
       {job?.address ? <div className="small muted">{job.address}</div> : null}
+      {job?.legal_description ? <div className="small muted">Legal description: {job.legal_description}</div> : null}
       <div className="grid-2">
         <div>
           <div className="small muted">Contractor</div>
@@ -35,6 +30,7 @@ export function OwnerContractDoc({
           {[company?.address, company?.phone, company?.email].filter(Boolean).map((x) => (
             <div key={x as string} className="small">{x}</div>
           ))}
+          {company?.license_no ? <div className="small">Alaska contractor registration {company.license_no}</div> : null}
         </div>
         <div>
           <div className="small muted">Owner</div>
@@ -53,36 +49,28 @@ export function OwnerContractDoc({
         </tbody>
       </table>
       {c.kind === "cost_plus" ? (
-        <p className="small" style={{ margin: 0 }}>The Owner pays the actual cost of the work (subcontractors, materials, equipment, permits and site costs) plus the Contractor&apos;s fee. Any estimated total is a budget, not a fixed price.</p>
+        <p className="small" style={{ margin: 0 }}>{COST_PLUS_NOTE}</p>
       ) : null}
       {c.kind === "gmp" ? (
-        <p className="small" style={{ margin: 0 }}>The Owner pays the actual cost of the work plus the Contractor&apos;s fee, but never more than the guaranteed maximum price, as changed by signed change orders.</p>
+        <p className="small" style={{ margin: 0 }}>{GMP_NOTE}</p>
       ) : null}
       {block("Payment terms", c.payment_terms)}
       {block("Scope of work", c.scope_of_work)}
       {block("Not included (exclusions)", c.exclusions)}
+      {c.allowances.length ? (
+        <div>
+          <h3 style={{ marginBottom: 4 }}>Allowances (included in the price)</h3>
+          <table>
+            <tbody>
+              {c.allowances.map((a, n) => <tr key={n}><td>{a.item}</td><td className="right">{money(a.amount)}</td></tr>)}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+      {block("Plans and files", c.plans.map((x) => `${x.name}, added ${date(x.added)}`).join("\n"))}
       {block("Special terms", c.special_terms)}
       {block("Terms and conditions", c.terms)}
-      <div className="grid-2" style={{ marginTop: 8 }}>
-        <div>
-          <div className="small muted">For the Owner</div>
-          {c.signed_at ? (
-            <>
-              <div className="signature">{c.signed_name}</div>
-              <div className="small muted">
-                Signed {date(c.signed_at)}
-                {c.signed_how === "paper" ? " (on paper)" : " in the owner portal"}
-              </div>
-            </>
-          ) : (
-            <div className="small muted">Not signed yet</div>
-          )}
-        </div>
-        <div>
-          <div className="small muted">For {companyName}</div>
-          {c.sent_at ? <div className="small">Offered {date(c.sent_at)}</div> : <div className="small muted">Draft, not sent</div>}
-        </div>
-      </div>
+      <SignatureLines s={view} us={companyName} them={owner?.name ?? "the Owner"} savedLater={c.saved_later} />
     </article>
   );
 }
