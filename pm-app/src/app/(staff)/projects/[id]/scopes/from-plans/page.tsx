@@ -9,6 +9,7 @@ import { itemLine, needsLook, tradeKey, type PlanItem, type PlanResult } from "@
 import { missingTrades, pastCosts, pastItems, type PastPackage } from "@/lib/plan-history";
 import { loadPastCosts, loadPastPackages } from "@/lib/plan-history-load";
 import type { JobSummary } from "@/lib/cost-history";
+import { AllTrades } from "@/components/AllTrades";
 import { PastCosts } from "@/components/PastCosts";
 import { PlanReadWait } from "@/components/PlanReadWait";
 import { makeFromPlans, readPlans } from "../../../plan-actions";
@@ -164,6 +165,7 @@ function Drafts({ read, projectId, docIds, scopes, jobs, packages, buildingType 
             </label>
           </section>
         )}
+        {open > 1 && <section className="card plan-trade"><AllTrades /></section>}
         {trades.map((t, ti) => {
           const st = state(t.trade);
           const locked = st === "used" || st === "out";
@@ -172,7 +174,7 @@ function Drafts({ read, projectId, docIds, scopes, jobs, packages, buildingType 
           return (
             <section key={t.trade} className="card plan-trade">
               <label className="check" style={{ fontSize: "1.1rem", fontWeight: 600 }}>
-                <input type="checkbox" name={`t_${ti}`} defaultChecked={!locked} disabled={locked} />
+                <input type="checkbox" name={`t_${ti}`} data-trade defaultChecked={!locked} disabled={locked} />
                 {t.title}
               </label>
               <div className="small muted">
