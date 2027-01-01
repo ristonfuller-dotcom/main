@@ -12,6 +12,7 @@ import { readSplit, splitRows } from "@/lib/bill-split";
 import { submitInvoiceFromForm } from "@/lib/sub-invoice";
 import { syncInvites } from "@/lib/bid-package";
 import { contractScope } from "@/lib/scope-start";
+import { namesLine } from "@/lib/scope-map";
 import { attachContractScan, attachToSub, pickedFile } from "@/lib/files";
 import { recordPaperWaiver, recordSupplierWaiver } from "@/lib/waiver-files";
 import { emailAwardResults, emailExtraAnswer, emailInvites, emailInvoiceStatus, emailPaymentCameBack, emailWaiversReady } from "@/lib/sub-emails";
@@ -107,13 +108,17 @@ export async function saveInvites(fd: FormData) {
 
 /** The contract starts with the package's scope in its own words, including lines the bid never answered. */
 async function copyScopeToContract(supabase: Awaited<ReturnType<typeof createClient>>, contractId: string, scopeId: string, bidId: string) {
-  const [{ data: scope }, { data: items }, { data: answers }] = await Promise.all([
+  const [{ data: scope }, { data: items }, { data: answers }, { data: bid }] = await Promise.all([
     supabase.from("scopes").select("description").eq("id", scopeId).maybeSingle(),
     supabase.from("scope_items").select("id, label").eq("scope_id", scopeId).eq("is_alternate", false).order("sort"),
     supabase.from("bid_item_answers").select("item_id").eq("bid_id", bidId),
+    supabase.from("sub_bids").select("exclusions").eq("id", bidId).maybeSingle(),
   ]);
   const answered = new Set((answers ?? []).map((a) => a.item_id as string));
-  const words = contractScope((scope?.description as string | null) ?? null, (items ?? []).filter((i) => !answered.has(i.id as string)).map((i) => i.label as string));
+  const words = contractScope((scope?.description as string | null) ?? null, (items ?? [])
+    // A line the bid leaves out is under "Not included", so it can't also be in the work.
+    .filter((i) => !answered.has(i.id as string) && !namesLine(bid?.exclusions as string | null, i.label as string))
+    .map((i) => i.label as string));
   if (words) await supabase.from("subcontracts").update({ scope_of_work: words }).eq("id", contractId).is("scope_of_work", null);
 }
 
@@ -397,7 +402,7 @@ export async function saveWaiver(fd: FormData) {
 export async function supplierWaiver(fd: FormData) {
   await requireStaff();
   const back = backTo(fd, "/bills");
-  const id = text(fd, "id");
+  const id = text(fd, "supplier_id"); // not "id": with a field named that, "Not needed" never arrives
   const supabase = await createClient();
   if (fd.get("skip") === "1") {
     const { error } = await supabase.rpc("skip_supplier_waiver", { p_id: id });

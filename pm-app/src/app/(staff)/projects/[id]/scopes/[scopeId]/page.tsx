@@ -94,6 +94,13 @@ export default async function ScopePage({
       <input type="hidden" name="id" value={scopeId} />
     </>
   );
+  // Not "id": a field with that name hides the form's own id, and React then drops which button was pressed.
+  const saveIds = (
+    <>
+      <input type="hidden" name="project_id" value={id} />
+      <input type="hidden" name="scope_id" value={scopeId} />
+    </>
+  );
   const statusButton = (to: string, label: string, primary = false) => (
     <form action={setScopeStatus}>
       {hidden}
@@ -107,7 +114,9 @@ export default async function ScopePage({
         {list.map((d) => (
           <li key={d.id}>
             <a href={`/files/${d.id}`} target="_blank" rel="noopener noreferrer">📄 {d.file_name}</a>
-            {removable && (
+            {/* On a draft it's all one form, so adding or removing a file never loses what's typed in the scope. */}
+            {removable && draft && <button className="btn small danger" name="remove_doc" value={d.id} aria-label={`Remove ${d.file_name}`}>×</button>}
+            {removable && !draft && (
               <form action={deleteBidDoc} style={{ display: "inline" }}>
                 <input type="hidden" name="project_id" value={id} /><input type="hidden" name="scope_id" value={scopeId} /><input type="hidden" name="doc_id" value={d.id} />
                 <button className="btn small danger" aria-label="Remove file">×</button>
@@ -141,6 +150,12 @@ export default async function ScopePage({
     </label>
   );
 
+  const filePick = (
+    <>
+      <input type="file" name="files" multiple accept="application/pdf,image/jpeg,image/png" aria-label="Plans and files" />
+      <label className="check small"><input type="checkbox" name="only_this" /> Only this trade sees it</label>
+    </>
+  );
   const plansCard = (
     <>
       {(jobDocs ?? []).length === 0 ? (
@@ -159,12 +174,18 @@ export default async function ScopePage({
       )}
       <details open={(jobDocs ?? []).length === 0}>
         <summary className="small">{(jobDocs ?? []).length ? "Add another file" : "Add the plans"}</summary>
-        <form action={uploadBidDocs} className="row" style={{ marginTop: "0.5rem" }}>
-          <input type="hidden" name="project_id" value={id} /><input type="hidden" name="scope_id" value={scopeId} />
-          <input type="file" name="files" multiple accept="application/pdf,image/jpeg,image/png" aria-label="Plans and files" />
-          <label className="check small"><input type="checkbox" name="only_this" /> Only this trade sees it</label>
-          <button className="btn small">Upload</button>
-        </form>
+        {draft ? (
+          <div className="row" style={{ marginTop: "0.5rem" }}>
+            {filePick}
+            <button className="btn small" name="next" value="stay">Upload</button>
+          </div>
+        ) : (
+          <form action={uploadBidDocs} className="row" style={{ marginTop: "0.5rem" }}>
+            <input type="hidden" name="project_id" value={id} /><input type="hidden" name="scope_id" value={scopeId} />
+            {filePick}
+            <button className="btn small">Upload</button>
+          </form>
+        )}
       </details>
     </>
   );
@@ -234,12 +255,14 @@ export default async function ScopePage({
 
       {draft ? (
         <>
-        <section className="card stack">
-          <h2 style={{ margin: 0 }}>1. Plans</h2>
-          {plansCard}
-        </section>
         <form action={savePackage} className="stack" style={{ gap: 0 }}>
-          {hidden}
+          {/* What pressing Enter in a box does: a plain save, not the first button on the page. */}
+          <button className="enter-saves" tabIndex={-1} aria-hidden="true">Save</button>
+          <section className="card stack">
+            <h2 style={{ margin: 0 }}>1. Plans</h2>
+            {plansCard}
+          </section>
+          {saveIds}
           <input type="hidden" name="with_invites" value="1" />
           <section className="card stack">
             <div className="row" style={{ justifyContent: "space-between" }}>
@@ -406,7 +429,7 @@ export default async function ScopePage({
             <details style={{ marginTop: "0.75rem" }}>
               <summary className="small">Change the scope or due date</summary>
               <form action={savePackage} className="stack" style={{ marginTop: "0.75rem" }}>
-                {hidden}
+                {saveIds}
                 {bids.length > 0 && (
                   <p className="small notice" style={{ margin: 0 }}>Subs already bid on this scope. If you change it, send it to them again so they can update their price.</p>
                 )}

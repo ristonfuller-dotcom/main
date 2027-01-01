@@ -105,7 +105,7 @@ export function bidLists(d: ContractContent, money: (n: number) => string) {
       ...d.checklist
         .filter((i) => !i.is_alternate && (i.answer === "out" || i.answer === "price"))
         .map((i) => (i.answer === "price" ? `${i.label} (offered separately at ${money(i.amount ?? 0)})` : i.label)),
-      ...(d.bid?.exclusions ? [d.bid.exclusions] : []),
+      ...(d.bid?.exclusions ?? "").split("\n").map((l) => l.trim()).filter(Boolean),
     ],
     alternates: d.checklist.filter((i) => i.is_alternate && i.answer === "price").map((i) => `${i.label} ${money(i.amount ?? 0)}`),
   };

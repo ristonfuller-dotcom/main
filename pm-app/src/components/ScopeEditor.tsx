@@ -109,7 +109,7 @@ export function ScopeEditor({
       )}
       {swapped && <p className="notice small" style={{ margin: 0 }}>{start?.from ? `This is the scope from ${start.from}.` : "This is a clean list."} Save to keep it, or reload the page to go back.</p>}
       <div className="scope-cols">
-        <LineList name="lines" title="The sub does" hint="One job per line. Each sub marks every line in their price, not included, or priced separately." rows={work} set={setWork} next={next} ideas={ideas} />
+        <LineList name="lines" title="The sub does" hint="One line for each part of the work. Their price covers all of it." rows={work} set={setWork} next={next} ideas={ideas} />
         <LineList name="provided" title="We provide" hint="What the sub should leave out of their price." rows={ours} set={setOurs} next={next} ideas={provideIdeas} />
       </div>
       <label>

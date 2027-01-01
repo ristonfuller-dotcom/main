@@ -234,14 +234,22 @@ export async function enterBidWithFile(fd: FormData) {
 export async function savePackage(fd: FormData) {
   await requireStaff();
   const projectId = text(fd, "project_id")!;
-  const scopeId = text(fd, "id")!;
+  const scopeId = text(fd, "scope_id")!;
   const path = `${bidsPath(projectId)}/${scopeId}`;
   const title = text(fd, "title");
   if (!title) go(path, { error: "Give the package a name." });
+  let fileErr: string | null = null;
   const supabase = await createClient();
   const { data: now } = await supabase.from("scopes").select("status").eq("id", scopeId).eq("project_id", projectId).maybeSingle();
   if (!now) go(bidsPath(projectId), { error: "That package isn't on this job anymore." });
   if (!["draft", "bidding"].includes(now!.status as string)) go(path, { error: "This one is awarded, so its scope is locked. Change the contract instead." });
+  // Plans picked on a draft go in with any of its buttons.
+  let files: File[] = [];
+  try {
+    files = pickedFiles(fd, "files", MAX_PLAN_BYTES);
+  } catch (e) {
+    fileErr = (e as Error).message;
+  }
   const list = (k: string) => cleanLines(fd.getAll(k).map(String));
   const { error } = await supabase
     .from("scopes")
@@ -261,9 +269,21 @@ export async function savePackage(fd: FormData) {
     const { error: invErr } = await syncInvites(supabase, scopeId, fd.getAll("sub_ids").map(String));
     if (invErr) go(path, { error: invErr });
   }
+  try {
+    for (const f of files) await attachBidDoc(supabase, f, projectId, fd.get("only_this") === "on" ? scopeId : null);
+  } catch (e) {
+    fileErr = (e as Error).message;
+  }
+  const gone = text(fd, "remove_doc");
+  if (gone) {
+    const { error: e } = await supabase.from("documents").delete().eq("id", gone).eq("scope_id", scopeId).eq("doc_kind", "bid_doc");
+    fileErr ??= e?.message ?? null;
+  }
+  if (fileErr) go(path, { error: `The scope is saved, but not the file: ${fileErr}` });
   revalidatePath(path);
+  if (fd.get("next") === "stay" && !files.length) go(path, { error: "Pick the files to upload." });
   if (fd.get("next") === "send") go(`${bidsPath(projectId)}/send`, { ok: `${title} is saved. Nothing is sent yet.` });
-  go(path, { ok: now!.status === "bidding" ? "Saved. Subs see the new scope in their portal now. They aren't emailed about it." : "Saved. Nothing is sent yet." });
+  go(path, { ok: now!.status === "bidding" ? "Saved. Subs see the new scope in their portal now. They aren't emailed about it." : `Saved${files.length ? `, with ${files.length} new file${files.length === 1 ? "" : "s"}` : ""}. Nothing is sent yet.` });
 }
 
 /** Email the package again: to one sub, or to everyone who hasn't bid or said no. */
