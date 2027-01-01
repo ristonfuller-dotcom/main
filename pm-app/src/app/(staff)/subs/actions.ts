@@ -10,6 +10,8 @@ import { todayLocal } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
 import { submitInvoiceFromForm } from "@/lib/sub-invoice";
 import { attachToSub, attachToSubInvoice, pickedFile } from "@/lib/files";
+import { syncInvites } from "@/lib/bid-package";
+import { contractScope } from "@/lib/scope-start";
 import { emailAwardResults, emailExtraAnswer, emailInvites, emailInvoiceStatus } from "@/lib/sub-emails";
 import { requestOrigin } from "@/lib/origin";
 import { autoSendBills, sentToQuickBooks } from "@/lib/qbo-sync";
@@ -70,34 +72,6 @@ export async function deleteSub(fd: FormData) {
 // Scopes of work
 // ---------------------------------------------------------------------------
 
-export async function saveScope(fd: FormData) {
-  await requireStaff();
-  const projectId = text(fd, "project_id")!;
-  const id = text(fd, "id");
-  const title = text(fd, "title");
-  const base = `/projects/${projectId}/scopes`;
-  if (!title) go(id ? `${base}/${id}` : base, "Give the package a name.");
-  const supabase = await createClient();
-  const fields = {
-    title,
-    trade: text(fd, "trade"),
-    description: text(fd, "description"),
-    budget_line_id: text(fd, "budget_line_id"),
-    bid_due: text(fd, "bid_due"),
-  };
-  if (id) {
-    const { error } = await supabase.from("scopes").update(fields).eq("id", id);
-    done(`${base}/${id}`, error?.message, "Saved.");
-  }
-  const { data, error } = await supabase
-    .from("scopes")
-    .insert({ ...fields, project_id: projectId })
-    .select("id")
-    .single();
-  if (error || !data) go(base, error?.message ?? "Could not add the scope.");
-  go(`${base}/${(data as { id: string }).id}`);
-}
-
 export async function deleteScope(fd: FormData) {
   await requireStaff();
   const projectId = text(fd, "project_id")!;
@@ -123,22 +97,22 @@ export async function saveInvites(fd: FormData) {
   const projectId = text(fd, "project_id")!;
   const scopeId = text(fd, "id")!;
   const path = `/projects/${projectId}/scopes/${scopeId}`;
-  const wanted = new Set(fd.getAll("sub_ids").map(String));
   const supabase = await createClient();
-  const { data: current } = await supabase.from("scope_invites").select("sub_id").eq("scope_id", scopeId);
-  const have = new Set((current ?? []).map((r) => r.sub_id as string));
-  const add = [...wanted].filter((s) => !have.has(s));
-  const remove = [...have].filter((s) => !wanted.has(s));
-  if (add.length) {
-    const { error } = await supabase.from("scope_invites").insert(add.map((sub_id) => ({ scope_id: scopeId, sub_id })));
-    if (error) go(path, error.message);
-    await emailInvites([scopeId], { subIds: add, origin: await requestOrigin() });
-  }
-  if (remove.length) {
-    const { error } = await supabase.from("scope_invites").delete().eq("scope_id", scopeId).in("sub_id", remove);
-    if (error) go(path, error.message);
-  }
-  go(path);
+  const { added, error } = await syncInvites(supabase, scopeId, fd.getAll("sub_ids").map(String));
+  if (added.length) await emailInvites([scopeId], { subIds: added, origin: await requestOrigin() });
+  go(path, error ?? undefined);
+}
+
+/** The contract starts with the package's scope in its own words, including lines the bid never answered. */
+async function copyScopeToContract(supabase: Awaited<ReturnType<typeof createClient>>, contractId: string, scopeId: string, bidId: string) {
+  const [{ data: scope }, { data: items }, { data: answers }] = await Promise.all([
+    supabase.from("scopes").select("description").eq("id", scopeId).maybeSingle(),
+    supabase.from("scope_items").select("id, label").eq("scope_id", scopeId).eq("is_alternate", false).order("sort"),
+    supabase.from("bid_item_answers").select("item_id").eq("bid_id", bidId),
+  ]);
+  const answered = new Set((answers ?? []).map((a) => a.item_id as string));
+  const words = contractScope((scope?.description as string | null) ?? null, (items ?? []).filter((i) => !answered.has(i.id as string)).map((i) => i.label as string));
+  if (words) await supabase.from("subcontracts").update({ scope_of_work: words }).eq("id", contractId).is("scope_of_work", null);
 }
 
 export async function awardBid(fd: FormData) {
@@ -148,6 +122,7 @@ export async function awardBid(fd: FormData) {
   const supabase = await createClient();
   const { data: contractId, error } = await supabase.rpc("award_bid", { p_bid_id: text(fd, "bid_id") });
   if (error || !contractId) go(`/projects/${projectId}/scopes/${scopeId}`, error?.message ?? "Couldn't award that bid.");
+  await copyScopeToContract(supabase, contractId as string, scopeId, text(fd, "bid_id")!);
   // The other bidders hear now. The winner hears once you send the filled-in contract.
   await emailAwardResults(contractId as string, await requestOrigin());
   done(

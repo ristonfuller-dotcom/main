@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireSub } from "@/lib/auth";
+import { readBid, type BidReading } from "@/lib/bid-reader";
 import { num, safePath, text } from "@/lib/form";
 import { createClient } from "@/lib/supabase/server";
 import { submitInvoiceFromForm } from "@/lib/sub-invoice";
@@ -19,6 +20,14 @@ const go = (path: string, q: string): never => {
   redirect(`${path}?${q}`);
 };
 
+/** What the picked bid PDF says, so the sub only has to check it. Nothing is saved here. */
+export async function readMyBid(fd: FormData): Promise<BidReading | null> {
+  await requireSub();
+  const f = fd.get("file");
+  if (!(f instanceof File) || f.type !== "application/pdf" || f.size === 0 || f.size > 25 * 1024 * 1024) return null;
+  return readBid(new Uint8Array(await f.arrayBuffer()));
+}
+
 export async function sendBid(fd: FormData) {
   await requireSub();
   const scopeId = text(fd, "scope_id")!;
@@ -32,19 +41,6 @@ export async function sendBid(fd: FormData) {
     go(path, `error=${encodeURIComponent((e as Error).message)}`);
   }
   const supabase = await createClient();
-  // The scope checklist: every item answered in, out, or with its own price.
-  const { data: items } = await supabase.from("scope_items").select("id, label").eq("scope_id", scopeId).order("sort");
-  const answers: { item_id: string; answer: string; amount: number | null; note: string | null }[] = [];
-  for (const it of items ?? []) {
-    const answer = String(fd.get(`ans_${it.id}`) ?? "");
-    const raw = String(fd.get(`amt_${it.id}`) ?? "").replace(/[$,\s]/g, "");
-    if (!["in", "out", "price"].includes(answer)) go(path, `error=${encodeURIComponent(`Answer every checklist item. Missing: ${it.label}.`)}`);
-    const amt = raw ? Number(raw) : null;
-    if (answer === "price" && (amt == null || !Number.isFinite(amt) || amt < 0)) {
-      go(path, `error=${encodeURIComponent(`Enter your price for "${it.label}", or mark it in or not included.`)}`);
-    }
-    answers.push({ item_id: it.id as string, answer, amount: answer === "price" ? amt : null, note: text(fd, `note_${it.id}`) });
-  }
   const { data: bidId, error } = await supabase.rpc("submit_bid", {
     p_scope_id: scopeId,
     p_amount: amount,
@@ -52,10 +48,6 @@ export async function sendBid(fd: FormData) {
     p_exclusions: text(fd, "exclusions"),
   });
   if (error) go(path, `error=${encodeURIComponent(error.message)}`);
-  if (answers.length) {
-    const { error: aErr } = await supabase.rpc("submit_bid_answers", { p_bid_id: bidId, p_answers: answers });
-    if (aErr) go(path, `error=${encodeURIComponent(`Your price was saved, but not your checklist: ${aErr.message}`)}`);
-  }
   if (file && bidId) {
     const { data: scope } = await supabase.from("scopes").select("project_id").eq("id", scopeId).maybeSingle();
     try {
@@ -150,15 +142,6 @@ export async function sendPaperwork(fd: FormData) {
   }
   revalidatePath("/sub", "layout");
   redirect(msg ? `/sub/paperwork?error=${encodeURIComponent(msg)}` : "/sub/paperwork?saved=1");
-}
-
-/** "I'll bid" or "Not this time". */
-export async function bidIntent(fd: FormData) {
-  await requireSub();
-  const scopeId = text(fd, "scope_id")!;
-  const supabase = await createClient();
-  const { error } = await supabase.rpc("sub_bid_intent", { p_scope_id: scopeId, p_response: text(fd, "response"), p_note: text(fd, "note") });
-  go(`/sub/scopes/${scopeId}`, error ? `error=${encodeURIComponent(error.message)}` : `intent=${text(fd, "response")}`);
 }
 
 /** Sign my contract by typing my name. */

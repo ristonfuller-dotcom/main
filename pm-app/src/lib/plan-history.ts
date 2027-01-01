@@ -2,9 +2,10 @@
 // for, and whole trades past jobs paid for that a plan set doesn't show. Staff only, and
 // never sent to Claude: subs see a past item only after someone ticks it.
 // Pure functions; plan-history-load.ts loads the rows.
-import { TRADES, checklistFor } from "./trades";
+import { TRADES, isOldStock } from "./trades";
 import { UNDER_WAY, pricingGroup, tradeOf, type JobSummary } from "./cost-history";
-import { isPerTrade, itemKey } from "./scope-map";
+import { itemKey } from "./scope-map";
+import { isPlanLine } from "./scope-start";
 import { tradeKey } from "./plan-scopes";
 
 /** Which cost history trades say something about a bid trade. Names are shown as they are, so a combined one like "Plumbing and HVAC" can't pass for one trade. */
@@ -72,25 +73,25 @@ export function missingTrades(have: string[], jobs: JobSummary[]): { trade: stri
 }
 
 export type PastPackage = { trade: string | null; title: string; job: string; labels: string[] };
-export const MAX_PAST_ITEMS = 15;
+export const MAX_PAST_ITEMS = 30;
 
 const words = (s: string) => itemKey(s).split(/[^a-z0-9]+/).filter((w) => w.length > 2);
 
-/** Checklist items from past packages for the trade that the draft and the usual checklist don't have. Most used first. */
-export function pastItems(trade: string, draft: string[], past: PastPackage[]): { label: string; jobs: string[] }[] {
-  const usual = new Set(checklistFor(trade).map(itemKey));
+/** Scope lines from past packages for the trade that the draft doesn't have. The last job's come first, and start ticked. `past` is newest first. */
+export function pastItems(trade: string, draft: string[], past: PastPackage[]): { label: string; jobs: string[]; last: boolean }[] {
   const lines = draft.map((d) => new Set(words(d)));
-  const found = new Map<string, { label: string; jobs: string[] }>();
-  for (const p of past.filter((p) => tradeKey(p.trade || p.title) === tradeKey(trade))) {
+  const found = new Map<string, { label: string; jobs: string[]; last: boolean }>();
+  const same = past.filter((p) => tradeKey(p.trade || p.title) === tradeKey(trade) && p.labels.length && !isOldStock(p.labels));
+  for (const p of same) {
     for (const label of p.labels) {
       const key = itemKey(label);
       const w = words(label);
       // Already there when one line of the draft has every word of it.
-      if (!key || usual.has(key) || isPerTrade(label) || lines.some((l) => w.length > 0 && w.every((x) => l.has(x)))) continue;
-      const have = found.get(key) ?? { label, jobs: [] };
+      if (!key || isPlanLine(label) || lines.some((l) => w.length > 0 && w.every((x) => l.has(x)))) continue;
+      const have = found.get(key) ?? { label, jobs: [], last: p === same[0] };
       if (!have.jobs.includes(p.job)) have.jobs.push(p.job);
       found.set(key, have);
     }
   }
-  return [...found.values()].sort((a, b) => b.jobs.length - a.jobs.length).slice(0, MAX_PAST_ITEMS);
+  return [...found.values()].sort((a, b) => Number(b.last) - Number(a.last) || b.jobs.length - a.jobs.length).slice(0, MAX_PAST_ITEMS);
 }

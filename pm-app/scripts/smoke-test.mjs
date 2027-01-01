@@ -13,6 +13,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { sampleInvoice } from "./sample-invoice.mjs";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
@@ -124,8 +125,8 @@ try {
   await o.go(`/projects/${job}/scopes`);
   await o.page.check('input[name=trades][value="Plumbing"]');
   await o.page.fill("input[name=bid_due]", "2030-01-15");
-  await o.submit('button:has-text("Add as drafts")');
-  check(/Added 1 draft/.test(o.url()), "adding a bid package: " + o.url());
+  await o.submit('button:has-text("Add these trades")');
+  check(/Added 1 trade/.test(o.url()) && /scopes\/[0-9a-f-]{36}/.test(o.url()), "adding a bid package: " + o.url());
   await o.page.setInputFiles("input[name=files]", pdf);
   await o.submit('button:has-text("Upload")');
   await o.go(`/projects/${job}/scopes/send`);
@@ -135,7 +136,7 @@ try {
   step("bid package sent to 2 plumbers");
 
   // 2. Subs: paperwork, then bid.
-  for (const [email, amount] of [["acme@smoke.test", "42,000"], ["north@smoke.test", "39500"]]) {
+  for (const [email, amount] of [["acme@smoke.test", "42,000"], ["north@smoke.test", "39,500"]]) {
     const s = await as(email);
     await s.go("/sub/paperwork");
     // North has no employees: one certificate and no workers comp must be enough to bill (step 4).
@@ -149,18 +150,18 @@ try {
     check(/You can send invoices/.test(await s.page.innerText("main")), `${email} should be clear to bill after paperwork`);
     await s.go("/sub/bids");
     await s.go((await s.page.getAttribute('a[href^="/sub/scopes/"]', "href")).split("#")[0]);
-    for (const n of await s.page.$$eval("input[type=radio][name^=ans_]", (rs) => [...new Set(rs.map((r) => r.name))])) {
-      await s.page.locator(`input[name="${n}"]`).first().check();
-    }
-    // The app says no to a bad price: the checklist, the notes and the PDF must still be there.
+    // Their own PDF: the app reads the total and what's left out, and they check it.
+    await s.page.setInputFiles("input[name=file]", { name: "bid.pdf", mimeType: "application/pdf", buffer: Buffer.from(sampleInvoice([["Plumbing, rough and finish", `$${amount}`], ["Total", `$${amount}`], "Excludes: trenching"])) });
+    await s.page.waitForSelector("text=off your PDF");
+    const read = [await s.page.inputValue("input[name=amount]"), await s.page.inputValue("textarea[name=exclusions]")];
+    check(read.join("|") === `${amount}|trenching`, `${email}: reading the bid PDF gave ${read.join("|")}`);
+    // The app says no to a bad price: the notes and the PDF must still be there.
     await s.page.fill("input[name=amount]", "abc");
     await s.page.fill("textarea[name=notes]", "Two trips");
-    await s.page.setInputFiles("input[name=file]", pdf);
-    const ticked = await s.page.locator("input[type=radio]:checked").count();
     await s.submit('button:has-text("Send my bid")');
     await s.page.waitForTimeout(400);
-    const kept = [await s.page.inputValue("textarea[name=notes]"), await s.page.locator("input[type=radio]:checked").count(), await s.page.$eval("input[name=file]", (f) => f.files.length)];
-    check(/error=/.test(s.url()) && kept.join() === `Two trips,${ticked},1`, `${email}: a refused bid lost what was typed: ${kept.join()}`);
+    const kept = [await s.page.inputValue("textarea[name=notes]"), await s.page.$eval("input[name=file]", (f) => f.files.length)];
+    check(/error=/.test(s.url()) && kept.join() === "Two trips,1", `${email}: a refused bid lost what was typed: ${kept.join()}`);
     await s.page.fill("input[name=amount]", amount);
     await s.submit('button:has-text("Send my bid")');
     check(/sent=1/.test(s.url()), `${email} sending a bid: ${s.url()}`);

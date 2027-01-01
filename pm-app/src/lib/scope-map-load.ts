@@ -15,7 +15,7 @@ export async function loadScopeMap(supabase: DB, projectId: string) {
   const [{ data: items }, { data: bids }, { data: subs }] = scopeIds.length
     ? await Promise.all([
         supabase.from("scope_items").select("id, scope_id, label, is_alternate").in("scope_id", scopeIds).order("sort"),
-        supabase.from("sub_bids").select("id, scope_id, sub_id, status").in("scope_id", scopeIds),
+        supabase.from("sub_bids").select("id, scope_id, sub_id, status, exclusions").in("scope_id", scopeIds),
         supabase.from("subs").select("id, name"),
       ])
     : [{ data: [] }, { data: [] }, { data: [] }];
@@ -28,7 +28,7 @@ export async function loadScopeMap(supabase: DB, projectId: string) {
     if (!scopeId || seen.has(`${scopeId}:${subId}`)) return;
     seen.add(`${scopeId}:${subId}`);
     const bid = (bids ?? []).find((b) => b.scope_id === scopeId && b.sub_id === subId);
-    awards.push({ scope_id: scopeId, sub_id: subId, sub: subName.get(subId) ?? "A sub", bid_id: (bid?.id as string | undefined) ?? null });
+    awards.push({ scope_id: scopeId, sub_id: subId, sub: subName.get(subId) ?? "A sub", bid_id: (bid?.id as string | undefined) ?? null, exclusions: (bid?.exclusions as string | null | undefined) ?? null });
   };
   for (const c of contracts ?? []) add(c.scope_id as string | null, c.sub_id as string);
   for (const b of bids ?? []) if (b.status === "awarded") add(b.scope_id as string, b.sub_id as string);

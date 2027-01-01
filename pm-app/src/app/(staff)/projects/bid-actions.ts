@@ -6,7 +6,9 @@ import { requireStaff } from "@/lib/auth";
 import { text } from "@/lib/form";
 import { createClient } from "@/lib/supabase/server";
 import { attachBidDoc, attachToBid, MAX_PLAN_BYTES, pickedFile, pickedFiles } from "@/lib/files";
-import { TRADES, checklistFor, tradeMatches } from "@/lib/trades";
+import { TRADES, tradeMatches } from "@/lib/trades";
+import { cleanLines, startingScope, writeScopeText } from "@/lib/scope-start";
+import { loadEarlierPackages, syncInvites, syncLines } from "@/lib/bid-package";
 import { emailInvites } from "@/lib/sub-emails";
 import { requestOrigin } from "@/lib/origin";
 
@@ -29,13 +31,7 @@ async function inviteByTrade(supabase: DB, scopeId: string, trade: string | null
   return ids.length;
 }
 
-/** Start a new package with the usual checklist for its trade. */
-async function addChecklist(supabase: DB, scopeId: string, trade: string | null) {
-  const labels = checklistFor(trade);
-  await supabase.from("scope_items").insert(labels.map((label, i) => ({ scope_id: scopeId, label, sort: i })));
-}
-
-/** Add several trade packages at once from the common list. */
+/** Add several trade packages at once. Each starts from the last scope written for that trade, if there is one. */
 export async function addPackages(fd: FormData) {
   await requireStaff();
   const projectId = text(fd, "project_id")!;
@@ -47,19 +43,23 @@ export async function addPackages(fd: FormData) {
   const invite = fd.get("invite_matching") === "on";
   const rows = [
     ...TRADES.filter((t) => picked.has(t.trade)),
-    ...custom.map((c) => ({ trade: c, title: c, description: "" })),
+    ...custom.map((c) => ({ trade: c, title: c })),
   ];
+  const earlier = await loadEarlierPackages(supabase, projectId);
   let invited = 0;
+  let remembered = 0;
   const made: string[] = [];
   if (sendNow) await supabase.from("projects").update({ status: "bidding" }).eq("id", projectId).eq("status", "lead");
   for (const t of rows) {
+    const start = startingScope(t.trade, earlier);
+    if (start.from) remembered++;
     const { data, error } = await supabase
       .from("scopes")
       .insert({
         project_id: projectId,
         title: t.title,
         trade: t.trade,
-        description: t.description || null,
+        description: writeScopeText("", start.provided),
         bid_due: text(fd, "bid_due"),
         status: sendNow ? "bidding" : "draft",
       })
@@ -67,15 +67,19 @@ export async function addPackages(fd: FormData) {
       .single();
     if (error || !data) go(bidsPath(projectId), { error: error?.message ?? "Could not add a package." });
     made.push((data as { id: string }).id);
-    await addChecklist(supabase, (data as { id: string }).id, t.trade);
+    const lineErr = await syncLines(supabase, (data as { id: string }).id, start.lines, start.alternates);
+    if (lineErr) go(bidsPath(projectId), { error: lineErr });
     if (invite) invited += await inviteByTrade(supabase, (data as { id: string }).id, t.trade);
   }
   if (sendNow) await emailInvites(made, { origin: await requestOrigin() });
-  go(bidsPath(projectId), {
-    ok: sendNow
-      ? `Added ${rows.length} package${rows.length === 1 ? "" : "s"} and sent them out for bids.`
-      : `Added ${rows.length} draft${rows.length === 1 ? "" : "s"}${invite ? ` and lined up ${invited} sub${invited === 1 ? "" : "s"} by trade` : ""}. Nothing is sent yet. Open each one to fill it out, then press Review and send.`,
-  });
+  if (sendNow) go(bidsPath(projectId), { ok: `Added ${rows.length} package${rows.length === 1 ? "" : "s"} and sent them out for bids.` });
+  const said = [
+    `Added ${rows.length} trade${rows.length === 1 ? "" : "s"}.`,
+    remembered ? `${remembered === rows.length ? (rows.length === 1 ? "It starts" : "They start") : `${remembered} start${remembered === 1 ? "s" : ""}`} from the scope you last used.` : "",
+    invite ? `Lined up ${invited} sub${invited === 1 ? "" : "s"}.` : "",
+    "Nothing is sent yet.",
+  ];
+  go(rows.length === 1 ? `${bidsPath(projectId)}/${made[0]}` : `${bidsPath(projectId)}/send`, { ok: said.filter(Boolean).join(" ") });
 }
 
 /** Copy the packages (names, trades, what's included, invited subs) from another job. */
@@ -118,6 +122,8 @@ export async function sendAllPackages(fd: FormData) {
   if (!ids.length) go(`${bidsPath(projectId)}/send`, { error: "Tick the packages to send." });
   if (fd.get("confirm") !== "on") go(`${bidsPath(projectId)}/send`, { error: "Tick the box to confirm you checked them." });
   const supabase = await createClient();
+  // A package pulled back to draft went out before: note who already has it, so only a ticked "email again" reaches them twice.
+  const { data: before } = await supabase.from("scope_invites").select("scope_id, sub_id").in("scope_id", ids).not("sent_at", "is", null);
   const { data: sent, error } = await supabase
     .from("scopes")
     .update({ status: "bidding" })
@@ -129,7 +135,14 @@ export async function sendAllPackages(fd: FormData) {
   if (!error) await supabase.from("projects").update({ status: "bidding" }).eq("id", projectId).eq("status", "lead");
   const n = (sent ?? []).length;
   if (error) go(bidsPath(projectId), { error: error.message });
-  const mail = await emailInvites((sent ?? []).map((r) => r.id as string), { origin: await requestOrigin() });
+  if (!n) go(bidsPath(projectId), { ok: "Those were already sent, so nothing went out twice." });
+  const origin = await requestOrigin();
+  const mail = await emailInvites((sent ?? []).map((r) => r.id as string), { origin });
+  for (const { id } of sent ?? []) {
+    if (fd.get(`again_${id}`) !== "on") continue;
+    const had = (before ?? []).filter((b) => b.scope_id === id).map((b) => b.sub_id as string);
+    if (had.length) mail.sent += (await emailInvites([id as string], { subIds: had, resend: "updated", origin })).sent;
+  }
   go(bidsPath(projectId), {
     ok: `Sent ${n} package${n === 1 ? "" : "s"}. The invited subs can see them and the plans in their portal now.${mail.sent ? ` Emailed ${mail.sent} invite${mail.sent === 1 ? "" : "s"}.` : mail.logged ? " Invite emails start once the app is online (see Settings > Emails)." : ""}`,
   });
@@ -147,11 +160,13 @@ export async function inviteTrade(fd: FormData) {
   go(`${bidsPath(projectId)}/${scopeId}`, n ? { ok: `Invited ${n} sub${n === 1 ? "" : "s"}.` } : { error: "No subs have that trade yet. Set each sub's trade on the Subs page." });
 }
 
-/** Plans, specs and scope sheets: for the whole job, or one package. */
+/** Plans and specs: for the whole job, or one package. */
 export async function uploadBidDocs(fd: FormData) {
   await requireStaff();
   const projectId = text(fd, "project_id")!;
   const scopeId = text(fd, "scope_id");
+  // From a package, files still go to the whole job unless they're ticked as only for this trade.
+  const only = scopeId && fd.get("only_this") === "on" ? scopeId : null;
   const back = scopeId ? `${bidsPath(projectId)}/${scopeId}` : bidsPath(projectId);
   let files: File[] = [];
   try {
@@ -162,7 +177,7 @@ export async function uploadBidDocs(fd: FormData) {
   if (!files.length) go(back, { error: "Pick the files to upload." });
   const supabase = await createClient();
   try {
-    for (const f of files) await attachBidDoc(supabase, f, projectId, scopeId);
+    for (const f of files) await attachBidDoc(supabase, f, projectId, only);
   } catch (e) {
     go(back, { error: (e as Error).message });
   }
@@ -215,36 +230,40 @@ export async function enterBidWithFile(fd: FormData) {
   go(path);
 }
 
-/**
- * Save the package's checklist: one item per line, alternates separately.
- * Items whose wording is unchanged keep the answers subs already gave.
- */
-export async function saveChecklist(fd: FormData) {
+/** Save a package: its name, due date and scope, and (on a draft) who gets it. Nothing is sent. */
+export async function savePackage(fd: FormData) {
   await requireStaff();
   const projectId = text(fd, "project_id")!;
   const scopeId = text(fd, "id")!;
   const path = `${bidsPath(projectId)}/${scopeId}`;
-  const lines = (k: string) =>
-    [...new Set(String(fd.get(k) ?? "").split(/\r?\n/).map((l) => l.replace(/^[-*•\s]+/, "").trim()).filter(Boolean))].slice(0, 60);
-  const want = [...lines("items").map((label) => ({ label, is_alternate: false })), ...lines("alternates").map((label) => ({ label, is_alternate: true }))];
+  const title = text(fd, "title");
+  if (!title) go(path, { error: "Give the package a name." });
   const supabase = await createClient();
-  const { data: have } = await supabase.from("scope_items").select("id, label, is_alternate").eq("scope_id", scopeId);
-  const key = (l: { label: string; is_alternate: boolean }) => `${l.is_alternate ? 1 : 0}:${l.label.toLowerCase()}`;
-  const keep = new Map((have ?? []).map((h) => [key(h as { label: string; is_alternate: boolean }), h.id as string]));
-  const wanted = new Set(want.map(key));
-  const drop = (have ?? []).filter((h) => !wanted.has(key(h as { label: string; is_alternate: boolean }))).map((h) => h.id as string);
-  if (drop.length) {
-    const { error } = await supabase.from("scope_items").delete().in("id", drop);
-    if (error) go(path, { error: error.message });
+  const { data: now } = await supabase.from("scopes").select("status").eq("id", scopeId).eq("project_id", projectId).maybeSingle();
+  if (!now) go(bidsPath(projectId), { error: "That package isn't on this job anymore." });
+  if (!["draft", "bidding"].includes(now!.status as string)) go(path, { error: "This one is awarded, so its scope is locked. Change the contract instead." });
+  const list = (k: string) => cleanLines(fd.getAll(k).map(String));
+  const { error } = await supabase
+    .from("scopes")
+    .update({
+      title,
+      trade: text(fd, "trade"),
+      bid_due: text(fd, "bid_due"),
+      budget_line_id: text(fd, "budget_line_id"),
+      description: writeScopeText(text(fd, "notes") ?? "", list("provided")),
+    })
+    .eq("id", scopeId);
+  if (error) go(path, { error: error.message });
+  const lines = list("lines");
+  const lineErr = await syncLines(supabase, scopeId, lines, list("alternates"));
+  if (lineErr) go(path, { error: lineErr });
+  if (now!.status === "draft" && fd.get("with_invites") === "1") {
+    const { error: invErr } = await syncInvites(supabase, scopeId, fd.getAll("sub_ids").map(String));
+    if (invErr) go(path, { error: invErr });
   }
-  for (const [i, w] of want.entries()) {
-    const id = keep.get(key(w));
-    const { error } = id
-      ? await supabase.from("scope_items").update({ sort: i }).eq("id", id)
-      : await supabase.from("scope_items").insert({ scope_id: scopeId, label: w.label, is_alternate: w.is_alternate, sort: i });
-    if (error) go(path, { error: error.message });
-  }
-  go(path, { ok: want.length ? `Checklist saved (${want.length} item${want.length === 1 ? "" : "s"}).` : "Checklist cleared. Subs will just send a total." });
+  revalidatePath(path);
+  if (fd.get("next") === "send") go(`${bidsPath(projectId)}/send`, { ok: `${title} is saved. Nothing is sent yet.` });
+  go(path, { ok: now!.status === "bidding" ? "Saved. Subs see the new scope in their portal now. They aren't emailed about it." : "Saved. Nothing is sent yet." });
 }
 
 /** Email the package again: to one sub, or to everyone who hasn't bid or said no. */

@@ -22,18 +22,17 @@ async function company(): Promise<string> {
   return c?.name && c.name !== "Your Company" ? c.name : "us";
 }
 
-type Invite = { scope_id: string; sub_id: string; project_id: string; title: string; bid_due: string | null; job: string; address: string | null; items: number; days: number | null };
+type Invite = { scope_id: string; sub_id: string; project_id: string; title: string; bid_due: string | null; job: string; address: string | null; days: number | null };
 
 const inviteSql = `
   select i.scope_id, i.sub_id, s.project_id, s.title, s.bid_due, p.name as job, p.address,
-         (select count(*)::int from public.scope_items x where x.scope_id = s.id) as items,
          (s.bid_due - current_date) as days
     from public.scope_invites i
     join public.scopes s on s.id = i.scope_id
     join public.projects p on p.id = s.project_id
    where s.status = 'bidding'`;
 
-function inviteBody(i: Invite, from: string, lead: string) {
+function inviteBody(i: Invite, lead: string) {
   return [
     lead,
     "",
@@ -41,7 +40,7 @@ function inviteBody(i: Invite, from: string, lead: string) {
     `Package: ${i.title}`,
     i.bid_due ? `Bids due: ${day(i.bid_due)}` : null,
     "",
-    `The plans and what's included are in your portal. ${i.items ? `There's a short checklist to fill in with your price, so every bid covers the same scope. ` : ""}Please press "I'll bid" or "Not this time" so ${from === "us" ? "we know" : `${from} knows`} either way.`,
+    "The plans and the scope of work are in your portal, and you can print them. To bid, upload your own bid as a PDF there, or just type your total.",
   ]
     .filter((l) => l !== null)
     .join("\n");
@@ -51,7 +50,7 @@ function inviteBody(i: Invite, from: string, lead: string) {
  * Invite emails for packages that are out for bids. Each sub gets one per
  * package unless `resend` is set (the Resend button).
  */
-export async function emailInvites(scopeIds: string[], opts: { subIds?: string[]; resend?: boolean; origin?: string } = {}) {
+export async function emailInvites(scopeIds: string[], opts: { subIds?: string[]; resend?: boolean | "updated"; origin?: string } = {}) {
   if (!scopeIds.length) return { sent: 0, logged: 0 };
   const rows = await q<Invite>(`${inviteSql} and i.scope_id = any($1::uuid[]) ${opts.subIds ? "and i.sub_id = any($2::uuid[])" : ""}`,
     opts.subIds ? [scopeIds, opts.subIds] : [scopeIds]);
@@ -63,8 +62,8 @@ export async function emailInvites(scopeIds: string[], opts: { subIds?: string[]
         kind: opts.resend ? "invite_again" : "invite",
         subId: i.sub_id,
         projectId: i.project_id,
-        subject: `${opts.resend ? "Reminder: " : ""}Bid request: ${i.title} at ${i.job}${i.bid_due ? `, due ${day(i.bid_due)}` : ""}`,
-        body: inviteBody(i, from, `${from === "us" ? "We'd" : `${from} would`} like your bid on this work.`),
+        subject: `${opts.resend === "updated" ? "Updated: " : opts.resend ? "Reminder: " : ""}Bid request: ${i.title} at ${i.job}${i.bid_due ? `, due ${day(i.bid_due)}` : ""}`,
+        body: inviteBody(i, `${from === "us" ? "We'd" : `${from} would`} like your bid on this work.`),
         linkPath: `/sub/scopes/${i.scope_id}`,
         dedupeKey: opts.resend ? `invite_again:${i.scope_id}:${i.sub_id}:${Date.now()}` : `invite:${i.scope_id}:${i.sub_id}`,
       },
@@ -232,7 +231,7 @@ export async function runDailyChecks(origin?: string) {
         subId: i.sub_id,
         projectId: i.project_id,
         subject: `Bid due ${Number(i.days) === 1 ? "tomorrow" : `in ${i.days} days`}: ${i.title} at ${i.job}`,
-        body: inviteBody(i, from, `Just a reminder: bids for ${i.title} are due ${day(i.bid_due)}. We don't have yours yet.`),
+        body: inviteBody(i, `Just a reminder: bids for ${i.title} are due ${day(i.bid_due)}. We don't have yours yet.`),
         linkPath: `/sub/scopes/${i.scope_id}`,
         dedupeKey: `bid_due:${i.scope_id}:${i.sub_id}:${i.days}`,
       },

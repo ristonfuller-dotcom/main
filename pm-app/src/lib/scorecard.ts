@@ -76,7 +76,7 @@ export type Scorecard = {
   opened: number;
   bids: number;
   saidNo: number;
-  /** Invited, package is closed or past due, and they never answered. */
+  /** Invited, package is closed or past due, and they never sent a price. */
   ghosted: number;
   /** Invites still open (package taking bids, not past due, no answer yet). */
   openInvites: number;
@@ -284,7 +284,7 @@ export function scorecards(d: ScorecardData, today: string, soon: string): Score
         label: "Shows up",
         // A "no thanks" counts half: better than silence, but no price.
         score: clamp(((bidsOnInvites + saidNo * 0.5) / decidedInvites) * 100),
-        why: `Sent a price on ${bidsOnInvites} of ${decidedInvites} invites${saidNo ? `, said no to ${saidNo}` : ""}${ghosted ? `, never answered ${ghosted}` : ""}${speed != null ? `, usually in ${Math.round(speed)} day${Math.round(speed) === 1 ? "" : "s"}` : ""}.`,
+        why: `Sent a price on ${bidsOnInvites} of ${decidedInvites} invites${saidNo ? `, said no to ${saidNo}` : ""}${ghosted ? `, no price on ${ghosted}` : ""}${speed != null ? `, usually in ${Math.round(speed)} day${Math.round(speed) === 1 ? "" : "s"}` : ""}.`,
       });
     }
     if (vsLow != null && compared >= 1) {
@@ -429,7 +429,7 @@ export function inviteHint(s: Scorecard): string {
   if (s.invited) bits.push(`bid ${Math.min(s.bids, s.invited)} of ${s.invited}`);
   else if (s.bids) bits.push(`${s.bids} bid${s.bids === 1 ? "" : "s"}`);
   if (s.wins) bits.push(`won ${s.wins}`);
-  if (s.ghosted >= 2 && s.bidRate != null && s.bidRate < 0.5) bits.push("often no answer");
+  if (s.ghosted >= 2 && s.bidRate != null && s.bidRate < 0.5) bits.push("often doesn't bid");
   if (s.paperwork === "missing") bits.push("paperwork missing");
   return bits.join(" · ");
 }

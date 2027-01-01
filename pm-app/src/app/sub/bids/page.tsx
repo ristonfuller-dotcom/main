@@ -25,7 +25,7 @@ export default async function SubBidsPage() {
   return (
     <>
       <h1>Bids</h1>
-      <p className="muted" style={{ marginTop: 0 }}>Open a package to see the plans, answer the checklist and send your price. You can change your price until the work is awarded.</p>
+      <p className="muted" style={{ marginTop: 0 }}>Open a package to see the plans and the scope, and send your price. You can change your price until the work is awarded.</p>
       <PaperworkRule />
       {rows.length === 0 ? (
         <section className="card"><p className="muted" style={{ margin: 0 }}>Nothing to bid on right now. We&apos;ll email you when a new package comes in.</p></section>
