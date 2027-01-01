@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { date, money } from "@/lib/format";
 import { SCOPE_BADGE, SCOPE_STATUS_LABEL, ledger, type SubInvoice, type Subcontract } from "@/lib/subs";
+import { AllTrades } from "@/components/AllTrades";
 import { SubInvoiceTable } from "@/components/SubInvoiceTable";
 import { docsForInvoices } from "@/lib/files";
 import { addPackages, copyPackages, deleteBidDoc, uploadBidDocs } from "../../bid-actions";
@@ -198,12 +199,13 @@ export default async function ScopesPage({ params, searchParams }: { params: Pro
       <form action={addPackages} className="card stack" id="add">
         <h2 style={{ margin: 0 }}>Add trades to bid</h2>
         <input type="hidden" name="project_id" value={id} />
+        {TRADES.some((t) => !have.has(t.trade.toLowerCase())) && <AllTrades />}
         <div className="trade-grid">
           {TRADES.map((t) => {
             const already = have.has(t.trade.toLowerCase());
             return (
               <label key={t.trade} className="check" title={t.description}>
-                <input type="checkbox" name="trades" value={t.trade} disabled={already} />
+                <input type="checkbox" name="trades" data-trade value={t.trade} disabled={already} />
                 {t.title}{already ? <span className="small muted"> (added)</span> : null}
               </label>
             );
