@@ -370,7 +370,7 @@ try {
 
   // Warranty: the date, a repair for the sub, and the sub marks it done.
   await o.go(`/projects/${job}/warranty`);
-  await o.page.fill("input[name=warranty_start]", new Date().toISOString().slice(0, 8) + "01");
+  await o.page.fill("input[name=warranty_start]", new Date().toLocaleDateString("en-CA", { timeZone: "America/Anchorage" }).slice(0, 8) + "01");
   await o.submit('form:has(input[name=warranty_start]) button:has-text("Save")');
   await o.page.click('summary:has-text("Add a sale")');
   await o.page.fill('form:has(button:has-text("Add sale")) input[name=closed_on]', new Date(Date.now() + 40 * 86400000).toISOString().slice(0, 10));
