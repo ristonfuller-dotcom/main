@@ -101,36 +101,51 @@ export default async function StaffLayout({
     { href: "/bills", label: "Bills", count: waiting },
     { href: "/schedule", label: "Schedule" },
     { href: "/subs", label: "Subs" },
-    { href: "/equipment", label: "Equipment" },
   ];
-  const more = [
-    ...(clients
-      ? [
-          { href: "/clients", label: "Clients" },
-          { href: "/catalog", label: "Price list" },
-        ]
-      : []),
-    { href: "/cost-history", label: "Cost history ($/sf by job)" },
-    { href: "/ballpark", label: "Ballpark a building" },
-    { href: "/bid-helper", label: "Bid helper ($/sf)" },
-    { href: "/signed", label: "Signed papers" },
-    { href: "/vendors", label: "Vendor ledgers" },
-    { href: "/quickbooks-costs", label: "QuickBooks costs" },
-    { href: "/schedule/history", label: "Schedule history" },
-    { href: "/wind", label: "Wind" },
-    { href: "/subs/paperwork", label: "Sub paperwork report" },
-    { href: "/import", label: "Import from Yardi" },
-    ...(isOwner
-      ? [
-          { href: "/activity", label: "Sign-in activity" },
-          { href: "/choose", label: "Test logins" },
-        ]
-      : []),
-    { href: "/settings", label: "Settings" },
+  const groups = [
+    {
+      title: "Pricing",
+      items: [
+        { href: "/cost-history", label: "Cost history" },
+        { href: "/ballpark", label: "Ballpark a building" },
+        { href: "/bid-helper", label: "Bid helper" },
+        ...(clients ? [{ href: "/catalog", label: "Price list" }] : []),
+      ],
+    },
+    {
+      title: "Money",
+      items: [
+        { href: "/vendors", label: "Vendor ledgers" },
+        { href: "/quickbooks-costs", label: "QuickBooks costs" },
+        { href: "/signed", label: "Signed papers" },
+        { href: "/import", label: "Import from Yardi" },
+      ],
+    },
+    {
+      title: "Job site",
+      items: [
+        { href: "/equipment", label: "Equipment" },
+        { href: "/schedule/history", label: "Schedule history" },
+        { href: "/wind", label: "Wind" },
+      ],
+    },
+    {
+      title: "People",
+      items: [
+        ...(clients ? [{ href: "/clients", label: "Clients" }] : []),
+        { href: "/subs/paperwork", label: "Sub paperwork" },
+        ...(isOwner
+          ? [
+              { href: "/activity", label: "Sign-in activity" },
+              { href: "/choose", label: "Test logins" },
+            ]
+          : []),
+      ],
+    },
   ];
   return (
     <div className="shell">
-      <SideNav brand={brand} main={main} more={more} who={who} />
+      <SideNav brand={brand} main={main} groups={groups} foot={[{ href: "/settings", label: "Settings" }]} who={who} />
       <main className="page">{children}</main>
       <Presence watch={isOwner} />
       {isOwner ? (

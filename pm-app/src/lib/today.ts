@@ -28,6 +28,26 @@ export function myList<T extends ListTodo>(open: T[], today: string) {
   };
 }
 
+/**
+ * The jobs Today shows. Ready to build, Building and Punch list always. A job
+ * still marked Planning or Getting bids shows too once a contract has gone out
+ * or money is spent, because nothing moves an in-house job's status by itself.
+ */
+export function jobsOnToday<T extends { id: string; status: string }>(jobs: T[], moving: Set<string>): T[] {
+  return jobs.filter((j) => ["signed", "active", "punch_list"].includes(j.status) || (["lead", "bidding"].includes(j.status) && moving.has(j.id)));
+}
+
+/** Late schedule tasks as one line per job, so eight late tasks aren't eight lines. */
+export function lateTaskNeeds(late: { project_id: string; name: string; end_date: string }[], jobName: Map<string, string>): Need[] {
+  const byJob = new Map<string, typeof late>();
+  for (const t of late) byJob.set(t.project_id, [...(byJob.get(t.project_id) ?? []), t]);
+  return [...byJob].map(([id, ts]) => {
+    const job = jobName.get(id) ?? "A job";
+    const text = ts.length === 1 ? `${job}: ${ts[0].name} is late, was due ${date(ts[0].end_date)}` : `${job}: ${ts.length} schedule tasks are late`;
+    return { text, href: `/projects/${id}/schedule`, tone: "bad" as const };
+  });
+}
+
 export type NeedsInput = {
   today: string;
   in3: string;

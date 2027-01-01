@@ -355,10 +355,10 @@ a:hover { color: #111; }
 .sidenav { position: sticky; top: 0; height: 100vh; overflow-y: auto; background: #111; color: #fff; border-right: 5px solid var(--gold); padding: 1rem 0.6rem; display: flex; flex-direction: column; gap: 2px; }
 .sidenav .brand { color: var(--gold); font-weight: 800; font-size: 1.15rem; padding: 0 0.6rem 1rem; text-decoration: none; }
 .sidenav nav { display: flex; flex-direction: column; gap: 2px; }
-.sidenav nav a, .tab-menu a { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; color: #fff; padding: 0.55rem 0.7rem; border-radius: 3px; font-weight: 800; font-size: 0.86rem; text-transform: uppercase; letter-spacing: 0.04em; opacity: 0.88; text-decoration: none; }
-.sidenav nav a:hover { opacity: 1; background: rgba(255, 255, 255, 0.1); color: #fff; }
-.sidenav nav a.on { background: var(--gold); color: #111; opacity: 1; }
-.sidenav .side-more a { font-size: 0.78rem; font-weight: 600; text-transform: none; letter-spacing: 0; padding: 0.4rem 0.7rem; opacity: 0.75; }
+.sidenav nav a, .side-more > summary, .tab-menu a { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; color: #fff; padding: 0.55rem 0.7rem; border-radius: 3px; font-weight: 800; font-size: 0.86rem; text-transform: uppercase; letter-spacing: 0.04em; opacity: 0.88; text-decoration: none; }
+.sidenav nav a:hover, .side-more > summary:hover { opacity: 1; background: rgba(255, 255, 255, 0.1); color: #fff; }
+.sidenav nav a.on, .side-more.on:not([open]) > summary { background: var(--gold); color: #111; opacity: 1; }
+.sidenav .side-more .side-panel a { font-size: 0.78rem; font-weight: 600; text-transform: none; letter-spacing: 0; padding: 0.4rem 0.7rem; opacity: 0.75; }
 .side-label { margin: 1.2rem 0.7rem 0.3rem; font-size: 0.72rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; color: var(--gold); }
 .side-who { margin-top: auto; padding: 1rem 0.7rem 0; font-size: 0.78rem; color: #bdbdbd; display: flex; flex-direction: column; gap: 0.4rem; align-items: flex-start; }
 .side-who button, .topbar .who button { background: transparent; color: #fff; border: 1.5px solid rgba(255, 255, 255, 0.45); border-radius: 3px; padding: 0.25rem 0.6rem; cursor: pointer; font: inherit; font-weight: 700; }
@@ -379,6 +379,13 @@ a:hover { color: #111; }
   .tab-menu { position: fixed; left: 0.5rem; right: 0.5rem; bottom: calc(4.6rem + env(safe-area-inset-bottom, 0px)); background: #111; border: 2px solid var(--gold); border-radius: 4px; padding: 0.4rem; display: flex; flex-direction: column; gap: 2px; max-height: 70vh; overflow-y: auto; }
   .tab-menu a { padding: 0.8rem 0.8rem; font-size: 0.95rem; }
   .tab-menu a.on { background: var(--gold); color: #111; }
+  .tab-menu .nav-row { display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1px solid #444; }
+  .tab-menu form.nav-row { border-bottom: 0; border-top: 1px solid #444; }
+  .tab-menu .side-label { margin: 0.6rem 0.8rem 0.1rem; }
+  .tab-menu .nav-group a { padding: 0.65rem 0.8rem; text-transform: none; letter-spacing: 0; font-weight: 700; }
+  /* Two groups side by side, so every page shows without scrolling. */
+  .tab-menu.grouped { display: grid; grid-template-columns: 1fr 1fr; align-items: start; max-height: calc(100dvh - 6rem); }
+  .tab-menu.grouped > .nav-row { grid-column: 1 / -1; }
   .tab-menu form button { width: 100%; text-align: left; background: transparent; color: #bdbdbd; border: 0; padding: 0.8rem; font: inherit; font-weight: 700; cursor: pointer; }
 }
 
@@ -920,3 +927,55 @@ form[aria-busy="true"] button, form[aria-busy="true"] .btn { opacity: 0.6; curso
 .past-costs li { margin-bottom: 0.35rem; }
 .plan-flags { gap: 0.35rem; margin-top: 0.25rem; }
 .plan-flags .badge { white-space: normal; }
+
+/* ---- One menu: everyday pages, then More with the rest in groups (Dec 31 2026) ---- */
+.pop { position: relative; }
+.pop > summary { list-style: none; cursor: pointer; }
+.pop > summary::-webkit-details-marker, .pop > summary::before { display: none; content: none; }
+.pop-panel { position: absolute; right: 0; top: calc(100% + 4px); z-index: 15; min-width: 10rem; padding: 0.3rem; background: #111; border: 2px solid var(--gold); border-radius: 4px; display: flex; flex-direction: column; }
+.pop-panel a, .pop-panel button { display: block; width: 100%; padding: 0.55rem 0.8rem; background: none; border: 0; color: #fff; font: inherit; font-size: 0.9rem; font-weight: 700; text-align: left; text-decoration: none; cursor: pointer; }
+.pop-panel a:hover, .pop-panel button:hover { background: rgba(255, 255, 255, 0.15); color: #fff; }
+.side-more > summary::after { content: "▾"; margin-left: auto; }
+.side-more[open] > summary::after { content: "▴"; }
+.side-foot { display: flex; align-items: center; gap: 0.75rem; }
+.side-foot a { color: inherit; font-weight: 700; }
+.side-foot a.on { color: var(--gold); }
+
+/* Jarvis folded up: one strip */
+.jv-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 0.8rem; padding: 0.6rem 1rem; margin-bottom: 1rem; background: #0b0b0b; color: #fff; border-top: 4px solid var(--gold); }
+.jv-strip.is-open { margin-bottom: 0; }
+.jv-strip.is-open + .jv-deck { border-top: 1px solid #2a2a2a; margin-bottom: 1rem; }
+.jv-strip-orb { display: flex; padding: 0; background: none; border: 0; cursor: pointer; }
+.jv-strip-text { display: flex; flex-direction: column; font-size: 0.9rem; font-weight: 600; }
+.jv-strip-text .jv-mono { color: var(--gold); }
+.jv-strip-text a { color: #fff; }
+.jv-strip-text em { font-style: normal; color: #ff7a59; font-size: 0.8rem; font-weight: 700; }
+.jv-strip-end { display: flex; gap: 0.6rem; margin-left: auto; }
+.jv-strip-note { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; color: #bbb; font-size: 0.9rem; }
+.jv-log > summary, a.jv-sq { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+.jv-log > summary { min-height: 44px; padding: 0 1rem; border: 1px solid #444; font-size: 0.9rem; font-weight: 600; }
+
+/* Today: a job's facts under its bar, and the add line in My list */
+.money-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 0.1rem 0.9rem; margin-top: 0.25rem; }
+.money-facts a { color: inherit; text-decoration: none; }
+.money-facts a:hover { text-decoration: underline; }
+.money-facts a.late { color: var(--bad); }
+.today-links { display: flex; gap: 1rem; font-weight: 700; }
+.today-add { margin: 0.75rem 0; }
+.today-add-line { display: flex; gap: 0.6rem; align-items: flex-start; }
+.today-add-line textarea { flex: 1; min-width: 0; min-height: 44px; resize: none; }
+.today-add-line .btn { min-height: 44px; }
+.today-item .move { flex: none; width: auto; padding-left: 0; opacity: 1; }
+.today-item .move > summary { padding: 0.3rem 0.6rem; font-size: 0.85rem; font-weight: 700; }
+/* The phone's own More tab has Settings and Sign out. */
+@media (max-width: 760px) { .sidenav .side-who { display: none; } }
+@media (max-width: 640px) {
+  .jv-strip-orb, .jv-strip-text, .jv-strip > .jv-typed { display: none; }
+  .jv-strip { padding: 0.5rem 0.75rem; }
+  .jv-strip-end { flex: 1; margin: 0; }
+  .jv-strip-end > * { flex: 1; }
+  .jv-log > summary { width: 100%; }
+  .jv-log .pop-panel { right: auto; left: 0; width: max-content; max-width: 80vw; }
+  .today-item { flex-wrap: nowrap; }
+  .today-item .move > summary { min-height: 44px; display: flex; align-items: center; }
+}

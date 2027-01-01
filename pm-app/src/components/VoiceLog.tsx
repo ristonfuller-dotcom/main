@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { Pop } from "./Pop";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { saveVoiceLog } from "@/app/(staff)/projects/field-actions";
@@ -461,8 +462,20 @@ function Elsewhere({ takes, onDrop }: { takes: Take[]; onDrop: (id: string) => v
   );
 }
 
-/** On Today: a way straight to the Talk button for each job being built, and any log not saved yet. */
-export function VoiceLogStrip({ ownerId, jobs }: { ownerId: string; jobs: { id: string; name: string; logged: boolean }[] }) {
+/** On Today: a way straight to the Talk button for each job being built. */
+export function DailyLogButton({ jobs }: { jobs: { id: string; name: string; logged: boolean }[] }) {
+  if (!jobs.length) return null;
+  const to = (j: { id: string }) => `/projects/${j.id}/logs#talk`;
+  if (jobs.length === 1) return <Link className="jv-sq" href={to(jobs[0])}>{jobs[0].logged ? "\u2713 " : ""}Daily log</Link>;
+  return (
+    <Pop label={"Daily log \u25be"} className="jv-log">
+      {jobs.map((j) => <Link key={j.id} href={to(j)}>{j.logged ? "\u2713 " : ""}{j.name}</Link>)}
+    </Pop>
+  );
+}
+
+/** On Today: any recorded log that isn't saved yet. Nothing when there's none. */
+export function UnsavedLogs({ ownerId }: { ownerId: string }) {
   const [takes, setTakes] = useState<Take[]>([]);
   const load = useCallback(async () => {
     const all = await (await takeStore()).all(ownerId).catch(() => []);
@@ -470,16 +483,10 @@ export function VoiceLogStrip({ ownerId, jobs }: { ownerId: string; jobs: { id: 
     setTakes(all.filter((t) => t.state !== "recording" || cutOff(t, Date.now())));
   }, [ownerId]);
   useEffect(() => void load(), [load]);
-  if (!jobs.length && !takes.length) return null;
+  if (!takes.length) return null;
   return (
-    <section className="card vl-strip" aria-label="Daily logs">
-      <span className="small muted">Daily log by voice</span>
-      <div className="row">
-        {jobs.map((j) => (
-          <Link key={j.id} className="btn small" href={`/projects/${j.id}/logs#talk`}>{j.logged ? "✓ " : ""}{j.name}</Link>
-        ))}
-      </div>
-      {takes.length > 0 && <Elsewhere takes={takes} onDrop={(id) => void takeStore().then((s) => s.remove(id)).then(load)} />}
+    <section className="card vl-strip" aria-label="Daily logs not saved yet">
+      <Elsewhere takes={takes} onDrop={(id) => void takeStore().then((s) => s.remove(id)).then(load)} />
     </section>
   );
 }

@@ -20,7 +20,7 @@ export default async function SubLayout({ children }: { children: React.ReactNod
   return (
     <div className="shell sub-portal">
       {/* The signed-in sub's own company name, not ours */}
-      <SideNav brand={p.subName} home="/sub" main={main} more={[]} who={p.me.email} />
+      <SideNav brand={p.subName} home="/sub" main={main} who={p.me.email} />
       <main className="page">
         {p.hasWon && <PaperworkBanner status={p.paper} />}
         {children}
