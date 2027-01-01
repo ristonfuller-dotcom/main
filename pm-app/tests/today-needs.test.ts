@@ -1,6 +1,6 @@
 // "Needs you" on the Today page: what's waiting on the office.
 import { describe, expect, it } from "vitest";
-import { needsAttention, type NeedsInput } from "@/lib/today";
+import { jobsOnToday, lateTaskNeeds, needsAttention, type NeedsInput } from "@/lib/today";
 
 const base: NeedsInput = {
   today: "2026-12-19",
@@ -39,5 +39,27 @@ describe("needsAttention", () => {
     const needs = needsAttention({ ...base, contracts: [{ id: "k", sub_id: "s", project_id: "j", title: "Plumbing", sent_at: null }] });
     expect(needs[0].text).toMatch(/^Contract for North Plumbing \(Plumbing\) not sent yet/);
     expect(needs[0].href).toBe("/projects/j/contracts/k");
+  });
+});
+
+describe("jobsOnToday", () => {
+  const jobs = ["lead", "bidding", "signed", "active", "punch_list", "done", "lost"].map((status) => ({ id: status, status }));
+  it("shows jobs ready to build, building and on punch", () => {
+    expect(jobsOnToday(jobs, new Set()).map((j) => j.id)).toEqual(["signed", "active", "punch_list"]);
+  });
+  it("shows a job still marked Getting bids once it has a contract or money spent, never a finished one", () => {
+    expect(jobsOnToday(jobs, new Set(["bidding", "done", "lost"])).map((j) => j.id)).toEqual(["bidding", "signed", "active", "punch_list"]);
+  });
+});
+
+describe("lateTaskNeeds", () => {
+  it("gives one line per job", () => {
+    const names = new Map([["a", "Duplex"], ["b", "Shop"]]);
+    const t = (project_id: string, name: string) => ({ project_id, name, end_date: "2026-12-10" });
+    expect(lateTaskNeeds([t("a", "Roof"), t("b", "Paint"), t("a", "Siding")], names)).toEqual([
+      { text: "Duplex: 2 schedule tasks are late", href: "/projects/a/schedule", tone: "bad" },
+      { text: "Shop: Paint is late, was due Dec 10, 2026", href: "/projects/b/schedule", tone: "bad" },
+    ]);
+    expect(lateTaskNeeds([], names)).toEqual([]);
   });
 });

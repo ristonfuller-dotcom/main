@@ -60,6 +60,13 @@ describe("an invoice and its first waiver in one step", () => {
     await expect(preview(no, 100)).rejects.toThrow(/already sent/);
   });
 
+  it("is signed by the sub's legal name, like the contract", async () => {
+    await one("update public.subs set legal_name = 'Frame Company LLC' where id = $1", [subId]);
+    expect(await preview(`S-${++n}`, 500)).toContain("Signed by: Frame Company LLC\n");
+    await one("update public.subs set legal_name = null where id = $1", [subId]);
+    expect(await preview(`S-${n}`, 500)).toContain("Signed by: Frame Co\n");
+  });
+
   it("sends neither when the waiver can't be signed", async () => {
     const no = `S-${++n}`;
     const t = await preview(no, 12000);
@@ -109,7 +116,10 @@ describe("the job's status", () => {
   const status = async () => (await one<{ s: string }>("select status as s from public.projects where id = $1", [jobId])).s;
   const set = (s: string) => one("update public.projects set status = $2 where id = $1", [jobId, s]);
   it("stays in planning when a sub signs, and is Building once work starts", async () => {
-    await set("bidding");
+    await set("lead");
+    await one("insert into public.scopes (project_id, title, status) values ($1, 'Roof', 'draft')", [jobId]);
+    expect(await status()).toBe("lead");
+    await one("update public.scopes set status = 'bidding' where project_id = $1", [jobId]);
     const c = (await one<{ id: string }>("insert into public.subcontracts (project_id, sub_id, title, amount, sent_at) values ($1, $2, 'Roof', 100, now()) returning id", [jobId, subId])).id;
     const t = (await one<{ id: string }>("insert into public.schedule_tasks (project_id, name, start_date, end_date) values ($1, 'Roof', current_date, current_date) returning id", [jobId])).id;
     expect(await status()).toBe("bidding");

@@ -81,27 +81,35 @@ function putBack(form: HTMLFormElement, kept: Kept, ticks: boolean) {
   }
 }
 
+// Outside the component: a page that's drawn fresh after the error starts this over too.
+const last: { kept: Kept | null; until: number } = { kept: null, until: 0 };
+
 /**
- * Sub portal: when the app says no to a form (a used invoice number, a file too
+ * When the app says no to a form (a used invoice number, a file too
  * big), everything typed and every file picked is put back. Nobody fills in a
  * long bid twice on a phone. Kept in this tab's memory only, never saved.
  */
 export function KeepForm() {
-  const kept = useRef<Kept | null>(null);
   const timer = useRef(0);
 
   useEffect(() => {
     // From the moment a form goes out, watch for it to come back empty with an error in
     // the address. The page redraws the form or clears it, and the same error twice keeps
     // the same address, so neither one alone is a signal. Slow uploads can take a while.
-    const watch = (k: Kept, until: number) => {
-      if (kept.current !== k || Date.now() > until) return;
+    const watch = (k: Kept) => {
+      if (last.kept !== k || Date.now() > last.until) return;
       const form = emptied(k);
       if (!form) {
-        timer.current = window.setTimeout(() => watch(k, until), 50);
+        timer.current = window.setTimeout(() => watch(k), 50);
         return;
       }
-      if (!new URLSearchParams(location.search).has("error")) return;
+      if (!new URLSearchParams(location.search).has("error")) {
+        // Saved fine, or the address hasn't caught up with the page yet: look again for a moment.
+        last.until = Math.min(last.until, Date.now() + 2000);
+        timer.current = window.setTimeout(() => watch(k), 50);
+        return;
+      }
+      last.kept = null; // Once per try.
       // Picks first: some answers open more fields.
       putBack(form, k, true);
       timer.current = window.setTimeout(() => putBack(form, k, false), 50);
@@ -110,12 +118,17 @@ export function KeepForm() {
       if (!(e.target instanceof HTMLFormElement)) return;
       window.clearTimeout(timer.current);
       const k = remember(e.target);
-      kept.current = k;
-      timer.current = window.setTimeout(() => watch(k, Date.now() + 5 * 60_000), 50);
+      last.kept = k;
+      last.until = Date.now() + 5 * 60_000;
+      timer.current = window.setTimeout(() => watch(k), 50);
     };
     const onReset = (e: Event) => {
-      if (kept.current && kept.current.el === e.target) kept.current.cleared = true;
+      if (last.kept?.el === e.target) last.kept.cleared = true;
     };
+    if (last.kept) {
+      const k = last.kept;
+      timer.current = window.setTimeout(() => watch(k), 50);
+    }
     window.addEventListener("submit", onSubmit, true);
     window.addEventListener("reset", onReset, true);
     return () => {
